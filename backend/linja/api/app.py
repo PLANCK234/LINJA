@@ -26,6 +26,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from linja import __version__, services
+from linja.core.db import record_event
+from linja.pet import pet_state
 from linja.scheduler.executor import Executor
 from linja.scheduler.scheduler import Scheduler
 from linja.scheduler.sync import SyncAuthError
@@ -252,6 +254,20 @@ def create_app(
     @app.delete("/api/sources/canvas/login", dependencies=[Auth])
     def canvas_logout() -> dict[str, Any]:
         return services.canvas_logout(ctx)
+
+    @app.get("/api/pet", dependencies=[Auth])
+    def pet(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return pet_state(c, focus=focus).to_dict()
+
+    @app.post("/api/system/wake", dependencies=[Auth])
+    def wake() -> dict[str, Any]:
+        """The desktop shell reports a resume from sleep: catch up now (§11, §14)."""
+        c = ctx.connect()
+        try:
+            record_event(c, "wake_reported")
+        finally:
+            c.close()
+        return {"done": scheduler.tick()}
 
     @app.get("/api/settings", dependencies=[Auth])
     def settings() -> dict[str, Any]:

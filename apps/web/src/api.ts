@@ -65,6 +65,13 @@ export type Today = {
   recently_finished: { run_id: number; status: string; finished_at: string; assignment_id: number; title: string; course_code: string }[];
 };
 
+export type PetState = {
+  state: "idle" | "new_assignment" | "working" | "done" | "needs_you" | "deadline" | "submission";
+  urgent: boolean;
+  target: string;
+  bubble: { text: string; actions: { label: string; href: string }[]; sticky: boolean } | null;
+};
+
 export type Settings = {
   trigger: "ask" | "manual";
   workspace: string;
@@ -153,6 +160,7 @@ export const api = {
     call<Fallback>("PUT", `/api/assignments/${id}/fallback`, { mode, minutes }),
   todoDone: (id: number) => call<{ done: number }>("POST", `/api/todos/${id}/done`),
   files: () => call<FileEntry[]>("GET", "/api/files"),
+  pet: (focus = false) => call<PetState>("GET", `/api/pet${focus ? "?focus=true" : ""}`),
   settings: () => call<Settings>("GET", "/api/settings"),
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
   canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),

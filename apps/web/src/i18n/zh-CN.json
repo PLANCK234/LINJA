@@ -124,5 +124,13 @@
   "settings.packs": "可用的 Prompt Pack：{names}",
   "settings.save": "保存",
   "settings.saved": "已保存。",
-  "settings.workspace": "作业文件夹：{path}"
+  "settings.workspace": "作业文件夹：{path}",
+  "pet.dismiss": "收起",
+  "pet.state.idle": "LINJA 待机中，点击打开 Dashboard",
+  "pet.state.new_assignment": "发现新作业",
+  "pet.state.working": "正在做作业",
+  "pet.state.done": "刚做完一份作业",
+  "pet.state.needs_you": "有事需要你",
+  "pet.state.deadline": "有作业临近截止",
+  "pet.state.submission": "提交结果需要你查看"
 }

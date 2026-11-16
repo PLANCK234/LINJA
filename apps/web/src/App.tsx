@@ -3,6 +3,7 @@ import { t } from "./i18n";
 import { AssignmentDetailPage } from "./pages/AssignmentDetail";
 import { AssignmentsPage } from "./pages/Assignments";
 import { FilesPage } from "./pages/Files";
+import { PetPage } from "./pages/Pet";
 import { SettingsPage } from "./pages/Settings";
 import { TodayPage } from "./pages/Today";
 
@@ -27,6 +28,8 @@ const NAV = [
 export function App() {
   const route = useRoute();
   const detail = route.match(/^\/assignments\/(\d+)$/);
+  // The pet window has no navigation chrome (it is a small transparent window in the shell).
+  if (route.startsWith("/pet")) return <PetPage />;
 
   let page;
   if (detail?.[1]) page = <AssignmentDetailPage id={Number(detail[1])} />;

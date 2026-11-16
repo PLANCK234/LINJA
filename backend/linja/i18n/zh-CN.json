@@ -1,6 +1,5 @@
 {
   "ai.output_language": "简体中文",
-
   "assignment.md.course": "课程",
   "assignment.md.due": "截止时间（UTC）",
   "assignment.md.lock": "关闭时间（UTC）",
@@ -12,7 +11,6 @@
   "assignment.md.local": "本地添加（需要你自己提交）",
   "assignment.md.none": "无",
   "assignment.md.empty": "（Canvas 上没有作业说明。）",
-
   "state.DISCOVERED": "新发现",
   "state.AWAITING_GO": "待开始",
   "state.IDLE": "未开始",
@@ -25,7 +23,6 @@
   "state.READY_PARTIAL": "部分完成",
   "state.BLOCKED": "需要你来做",
   "state.FAILED": "运行出错",
-
   "todo.level.blocking": "需要你处理（影响提交）",
   "todo.level.info": "提醒",
   "todo.md.title": "{title}：需要你的事",
@@ -47,7 +44,6 @@
   "todo.fallback_missed": "兜底提交的时间点已经错过（截止已过，可能是电脑在休眠），没有提交。请到 Canvas 查看。",
   "todo.fallback_blocked": "兜底提交暂停了：还有需要你处理的事。处理完后会在截止前再尝试。",
   "todo.unfinished": "未完成：{item}。原因：{reason}",
-
   "cli.description": "LINJA：从 Canvas 取作业，AI 能做的做好，做不了的整理成待办。",
   "cli.help.init": "设置 Canvas 地址、登录方式和工作区",
   "cli.help.login": "保存 Canvas 凭据到系统钥匙串",
@@ -110,5 +106,14 @@
   "cli.todo_global": "全局",
   "cli.todo_need_id": "请给出待办编号，例如 linja todo done 12。",
   "cli.todo_resolved": "已标记为完成。",
-  "cli.todo_not_open": "编号 {id} 不是未完成的待办。"
+  "cli.todo_not_open": "编号 {id} 不是未完成的待办。",
+  "pet.open": "查看",
+  "pet.submission.UNCONFIRMED": "{title} 的提交未确认，请到 Canvas 查看。",
+  "pet.submission.FAILED": "{title} 没有交上去，需要你处理。",
+  "pet.needs_you": "有 {n} 件事需要你，先看 {title}。",
+  "pet.deadline": "{title} 3 小时内截止，还没有提交。",
+  "pet.deadline_day": "{title} 明天之前截止。",
+  "pet.new": "发现 {n} 份新作业：{title}。要开始做吗？",
+  "pet.done.done": "{title} 做完了。",
+  "pet.done.partial": "{title} 做了一部分，有些需要你来做。"
 }
