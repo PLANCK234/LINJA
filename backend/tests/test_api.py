@@ -213,3 +213,52 @@ def test_candidate_submit_and_fallback_endpoints(client: TestClient, ctx: servic
     assert client.put(f"/api/assignments/{aid}/fallback", json=bad, headers=H).status_code == 422
     assert client.put(f"/api/teams/{aid}/fallback", json={"mode": "off"}, headers=H).status_code == 404
     assert client.get(f"/api/assignments/{aid}/fallback", headers=H).json()["minutes"] == 30
+
+
+def test_documents_and_dashboard_static(ctx: services.Context, tmp_path: Path) -> None:
+    web = tmp_path / "dist"
+    web.mkdir()
+    (web / "index.html").write_text("<!doctype html><title>LINJA</title>", "utf-8")
+    c = TestClient(create_app(ctx, TOKEN, run_workers=False, dashboard_dir=web))
+    aid = c.post("/api/assignments", json={"title": "T", "text": "Prove it."}, headers=H).json()["id"]
+    docs = c.get(f"/api/assignments/{aid}/documents", headers=H).json()
+    assert "Prove it." in docs["task"] and docs["study"] == [] and docs["attachments"] == []
+    assert c.get(f"/api/assignments/{aid}/documents").status_code == 401
+    assert "LINJA" in c.get("/").text  # dashboard served from the same origin
+    assert c.get("/api/health").json()["ok"] is True  # API still wins over the static mount
+
+
+def test_event_stream_from_now_skips_history(client: TestClient, ctx: services.Context) -> None:
+    client.post("/api/assignments", json={"title": "Old", "text": "x"}, headers=H)
+    conn = ctx.connect()
+    from linja.core.db import record_event
+
+    record_event(conn, "marker_after_subscribe")  # recorded before streaming, so -1 skips it too
+
+    def newest() -> int:
+        return int(conn.execute("SELECT MAX(id) FROM event").fetchone()[0])
+
+    before = newest()
+    record_event(conn, "fresh_event")
+    with client.stream("GET", f"/api/events?after={before}&limit=1", headers=H) as r:
+        [data] = [json.loads(line[5:]) for line in r.iter_lines() if line.startswith("data:")]
+    assert data["type"] == "fresh_event"
+    assert client.get("/api/events?after=-2&limit=1", headers=H).status_code == 422
+
+
+def test_web_follows_design_checklist() -> None:
+    """DESIGN.md §10: colours only from tokens; copy without exclamation marks or emoji."""
+    import re
+
+    web = Path(__file__).resolve().parents[2] / "apps" / "web" / "src"
+    if not web.is_dir():
+        pytest.skip("web app not present")
+    for f in list(web.rglob("*.css")) + list(web.rglob("*.tsx")):
+        if f.name == "tokens.css":
+            continue
+        text = f.read_text("utf-8")
+        assert not re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", text), f"raw colour in {f.name}"
+    copy = json.loads((web / "i18n" / "zh-CN.json").read_text("utf-8"))
+    for key, text in copy.items():
+        assert "!" not in text and "！" not in text, key
+        assert not re.search(r"[\U0001F300-\U0001FAFF]", text), key

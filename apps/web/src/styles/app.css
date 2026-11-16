@@ -1,0 +1,362 @@
+/* Layout and components. Only tokens from tokens.css (DESIGN.md checklist). */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-body);
+}
+
+h1,
+h2,
+h3 {
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-title);
+  margin: 0;
+}
+
+h1 {
+  font-size: var(--font-size-lg);
+}
+
+h2 {
+  font-size: var(--font-size-md);
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* ---- shell: narrow left nav, content on the right ---- */
+.shell {
+  display: grid;
+  grid-template-columns: var(--nav-width) 1fr;
+  min-height: 100vh;
+}
+
+.nav {
+  border-right: 1px solid var(--color-border);
+  padding: var(--space-5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.nav-brand {
+  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-md);
+  padding: 0 var(--space-3) var(--space-4);
+}
+
+.nav a {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  text-decoration: none;
+  color: var(--color-text-muted);
+}
+
+.nav a[aria-current="page"] {
+  color: var(--color-text);
+  font-weight: var(--font-weight-bold);
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+
+.content {
+  padding: var(--space-6) var(--space-6) var(--space-7);
+  max-width: calc(var(--reading-width) + var(--space-7) * 2);
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  /* DESIGN §9: usable at 360px width */
+  .shell {
+    grid-template-columns: 1fr;
+  }
+
+  .nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+    padding: var(--space-3);
+  }
+
+  .nav-brand {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .content {
+    padding: var(--space-4);
+  }
+}
+
+/* ---- building blocks ---- */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.summary {
+  font-size: var(--font-size-lg);
+  margin: var(--space-2) 0 0;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.small {
+  font-size: var(--font-size-xs);
+}
+
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.card-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.button {
+  font: inherit;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+  transition: border-color var(--duration-ui) var(--ease);
+}
+
+.button:hover {
+  border-color: var(--color-text-muted);
+}
+
+.button-primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-surface);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  color: var(--color-text-muted);
+}
+
+.quote {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text);
+  white-space: pre-wrap;
+}
+
+.quote-source {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  margin-top: var(--space-1);
+}
+
+.doc {
+  white-space: pre-wrap;
+  font-size: var(--font-size-md);
+  max-width: var(--reading-width);
+}
+
+.attention {
+  color: var(--color-attention);
+}
+
+.urgent {
+  color: var(--color-urgent);
+}
+
+/* ---- status: text plus a glyph, never colour alone (DESIGN §2, §5) ---- */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  display: inline-block;
+}
+
+.dot-filled {
+  background: currentColor;
+}
+
+.dot {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Left half filled with a solid block: no gradients (DESIGN.md checklist). */
+.dot-half::after {
+  content: "";
+  position: absolute;
+  inset: 0 50% 0 0;
+  background: currentColor;
+}
+
+.dot-breathing {
+  animation: breathe 2.4s var(--ease) infinite alternate;
+}
+
+@keyframes breathe {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-breathing {
+    animation: none;
+  }
+}
+
+.status-done {
+  color: var(--color-primary);
+}
+
+.status-attention {
+  color: var(--color-attention);
+}
+
+.status-urgent {
+  color: var(--color-urgent);
+}
+
+.status-idle {
+  color: var(--color-text-muted);
+}
+
+/* ---- origin tags: square "AI", round "我", combined "混合" (DESIGN §5) ---- */
+.tag {
+  display: inline-block;
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.tag-ai {
+  border-radius: 0;
+}
+
+.tag-user {
+  border-radius: var(--radius-card);
+}
+
+.tag-mixed {
+  border-radius: 0 var(--radius-card) var(--radius-card) 0;
+}
+
+/* ---- tabs on the assignment page: fixed order, TODO first (DESIGN §5) ---- */
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+  margin-top: var(--space-5);
+  overflow-x: auto;
+}
+
+.tab {
+  font: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab[aria-selected="true"] {
+  color: var(--color-text);
+  border-bottom-color: var(--color-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+.tab-panel {
+  padding-top: var(--space-5);
+}
+
+.notice {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+}
+
+.loading {
+  /* DESIGN §7: show progress only after 400 ms, no flashing skeletons */
+  animation: appear 0ms 400ms both;
+  color: var(--color-text-muted);
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+
+.stack-tight {
+  gap: var(--space-1);
+}

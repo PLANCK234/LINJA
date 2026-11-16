@@ -145,6 +145,12 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
     ]
     detail["todos"] = [dict(r) for r in todos.open_todos(conn, aid)]
     detail["can_start"] = State(a["state"]) in STARTABLE
+    last = conn.execute(
+        "SELECT id, status, trigger, updated_at FROM submission WHERE assignment_id = ? ORDER BY id DESC LIMIT 1",
+        (aid,),
+    ).fetchone()
+    detail["submission"] = dict(last) if last else None
+    detail["fallback"] = fallback_info(conn, "assignment", aid)
     return detail
 
 
@@ -374,3 +380,26 @@ def fallback_info(conn: sqlite3.Connection, scope: str, scope_id: int) -> dict[s
         info["allowed_attempts"] = attempts
         info["can_resubmit_later"] = attempts in (None, -1) or (isinstance(attempts, int) and attempts > 1)
     return info
+
+
+# ----------------------------------------------------------------- documents
+
+MAX_DOC_CHARS = 200_000
+
+
+def documents(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    """Read-only text for the Dashboard: the archived task and the study material.
+    Only files LINJA itself wrote under source/ and learn/ are returned."""
+    row = conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()
+    if row is None:
+        raise NotFound(f"assignment {aid}")
+    adir = Path(row["dir"])
+    task = adir / "source" / "assignment.md"
+    learn = sorted((adir / "learn").glob("*.md")) if (adir / "learn").is_dir() else []
+    return {
+        "task": task.read_text("utf-8", errors="replace")[:MAX_DOC_CHARS] if task.is_file() else "",
+        "study": [{"name": p.name, "text": p.read_text("utf-8", errors="replace")[:MAX_DOC_CHARS]} for p in learn],
+        "attachments": sorted(p.name for p in (adir / "source" / "attachments").glob("*"))
+        if (adir / "source" / "attachments").is_dir()
+        else [],
+    }

@@ -337,9 +337,33 @@ def cmd_serve(args: argparse.Namespace) -> int:
         pass
     _out(t("cli.serve_start", url=f"http://{args.host}:{args.port}", info=info))
     try:
-        uvicorn.run(create_app(ctx, token), host=args.host, port=args.port, log_level="warning")
+        web = Path(__file__).resolve().parents[2] / "apps" / "web" / "dist"
+        app = create_app(ctx, token, dashboard_dir=web if web.is_dir() else None)
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     finally:
         info.unlink(missing_ok=True)
+    return 0
+
+
+def cmd_dashboard(args: argparse.Namespace) -> int:
+    """Open the Dashboard of a running `linja serve` in the browser. The token goes in
+    the URL fragment, which browsers never send to the server."""
+    import json
+    import webbrowser
+
+    from linja.services import default_context
+
+    info = default_context().data_dir / "run" / "api.json"
+    if not info.is_file():
+        _err(t("cli.dashboard_not_running"))
+        return 2
+    data = json.loads(info.read_text(encoding="utf-8"))
+    url = f"{data['url']}/#token={data['token']}"
+    if args.print_url:
+        _out(url)
+    else:
+        webbrowser.open(url)
+        _out(t("cli.dashboard_opened", url=data["url"]))
     return 0
 
 
@@ -379,6 +403,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
     s.set_defaults(fn=cmd_serve)
+    s = sub.add_parser("dashboard", help=t("cli.help.dashboard"))
+    s.add_argument("--print-url", action="store_true")
+    s.set_defaults(fn=cmd_dashboard)
     s = sub.add_parser("show", help=t("cli.help.show"))
     s.add_argument("assignment", type=int)
     s.set_defaults(fn=cmd_show)

@@ -1,0 +1,147 @@
+/** Thin client for the LINJA backend. No business logic lives here (ARCHITECTURE §1). */
+
+export type Todo = {
+  id: number;
+  assignment_id: number | null;
+  kind: string;
+  level: "blocking" | "info";
+  body: string;
+  excerpt: string | null;
+  source_ref: string | null;
+  assignment_title: string | null;
+  course_code: string | null;
+  due_at: string | null;
+};
+
+export type AssignmentSummary = {
+  id: number;
+  title: string;
+  due_at: string | null;
+  state: string;
+  course_code: string;
+  blocking_todos: number;
+};
+
+export type Version = {
+  id: number;
+  origin: "ai" | "user" | "mixed";
+  version: number;
+  path: string;
+  is_candidate: number;
+  created_at: string;
+};
+
+export type Review = {
+  id: number;
+  round: number;
+  estimated_score: string;
+  needs_revision: number;
+  summary: string;
+  issues: { severity: "major" | "minor"; criterion: string; problem: string; suggestion: string }[];
+};
+
+export type Fallback = {
+  mode: "off" | "on_done" | "before_deadline";
+  minutes: number;
+  allowed_attempts?: number | null;
+  can_resubmit_later?: boolean;
+};
+
+export type AssignmentDetail = AssignmentSummary & {
+  course_name: string;
+  html_url: string | null;
+  allowed_attempts: number | null;
+  can_start: boolean;
+  versions: Version[];
+  reviews: Review[];
+  todos: Todo[];
+  submission: { id: number; status: string } | null;
+  fallback: Fallback;
+};
+
+export type Today = {
+  needs_you: Todo[];
+  due_soon: { id: number; title: string; due_at: string; state: string; course_code: string }[];
+  recently_finished: { run_id: number; status: string; finished_at: string; assignment_id: number; title: string; course_code: string }[];
+};
+
+export type Documents = { task: string; study: { name: string; text: string }[]; attachments: string[] };
+
+export class AuthError extends Error {}
+
+const TOKEN_KEY = "linja-token";
+
+/** `linja dashboard` opens /#token=...; the fragment never reaches the server. */
+export function captureToken(): void {
+  const match = window.location.hash.match(/token=([^&]+)/);
+  if (match?.[1]) {
+    try {
+      sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(match[1]));
+    } catch {
+      // Storage can be unavailable (private mode); the token then lives for this page only.
+      memoryToken = decodeURIComponent(match[1]);
+    }
+    history.replaceState(null, "", window.location.pathname + "#/");
+  }
+}
+
+let memoryToken: string | null = null;
+
+function token(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) ?? memoryToken ?? "";
+  } catch {
+    return memoryToken ?? "";
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: { Authorization: `Bearer ${token()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) throw new AuthError();
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(typeof detail.detail === "string" ? detail.detail : res.statusText);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  today: () => call<Today>("GET", "/api/today"),
+  assignments: () => call<AssignmentSummary[]>("GET", "/api/assignments"),
+  assignment: (id: number) => call<AssignmentDetail>("GET", `/api/assignments/${id}`),
+  documents: (id: number) => call<Documents>("GET", `/api/assignments/${id}/documents`),
+  start: (id: number, fresh = false) => call<{ queued: number }>("POST", `/api/assignments/${id}/start`, { fresh }),
+  setCandidate: (id: number, artifactId: number) =>
+    call<{ candidate: number }>("POST", `/api/assignments/${id}/candidate/${artifactId}`),
+  submit: (id: number) =>
+    call<{ outcome: string; reason: string }>("POST", `/api/assignments/${id}/submit`),
+  setFallback: (id: number, mode: Fallback["mode"], minutes: number) =>
+    call<Fallback>("PUT", `/api/assignments/${id}/fallback`, { mode, minutes }),
+  todoDone: (id: number) => call<{ done: number }>("POST", `/api/todos/${id}/done`),
+};
+
+/** Re-run `onChange` whenever the backend records an event (SSE, no polling). */
+export function subscribe(onChange: () => void): () => void {
+  const source = new EventSource(`/api/events?token=${encodeURIComponent(token())}&after=-1`);
+  let timer: number | undefined;
+  const handler = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(onChange, 300); // coalesce bursts of events
+  };
+  source.onmessage = handler;
+  // Named events (state_changed, todo_added, ...) arrive with their type; listen to all.
+  source.addEventListener("state_changed", handler);
+  source.addEventListener("todo_added", handler);
+  source.addEventListener("todo_resolved", handler);
+  source.addEventListener("run_finished", handler);
+  source.addEventListener("submission_status", handler);
+  source.addEventListener("teacher_reviewed", handler);
+  return () => {
+    window.clearTimeout(timer);
+    source.close();
+  };
+}

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -153,12 +154,30 @@ def utcnow() -> str:
 
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, isolation_level=None)  # autocommit; explicit transactions where needed
+    # autocommit; explicit transactions where needed. The busy timeout lets the server's
+    # threads (API, executor, scheduler) wait for each other's writes instead of failing.
+    conn = sqlite3.connect(path, isolation_level=None, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    _ensure_wal(conn)
     migrate(conn)
     return conn
+
+
+def _ensure_wal(conn: sqlite3.Connection, attempts: int = 50) -> None:
+    """WAL is persistent once set. Switching needs exclusive access and fails at once
+    (it ignores the busy timeout) while another connection is busy, so it is retried
+    briefly; this only happens when a fresh database is opened concurrently."""
+    for _ in range(attempts):
+        try:
+            if conn.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                conn.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as err:
+            if "locked" not in str(err):
+                raise
+            time.sleep(0.05)
+    raise sqlite3.OperationalError("could not switch the database to WAL mode: still locked")
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -169,8 +188,13 @@ def migrate(conn: sqlite3.Connection) -> None:
         )
     for version in range(current, len(MIGRATIONS)):
         # executescript() would COMMIT implicitly; running statements one by one keeps
-        # the whole migration inside a single transaction.
-        conn.execute("BEGIN")
+        # the whole migration inside a single transaction. BEGIN IMMEDIATE takes the
+        # write lock up front, and the version is re-read under it: several threads or
+        # processes opening a fresh database at once must not all migrate (found live, M3).
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("PRAGMA user_version").fetchone()[0] > version:
+            conn.execute("COMMIT")
+            continue
         try:
             for statement in MIGRATIONS[version].split(";"):
                 if statement.strip():

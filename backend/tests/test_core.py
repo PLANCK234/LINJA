@@ -177,3 +177,25 @@ def test_catalog_follows_copy_rules() -> None:
     for key, text in _catalog("zh-CN").items():
         assert "!" not in text and "！" not in text, key
         assert not re.search(r"[\U0001F300-\U0001FAFF]", text), key
+
+
+def test_concurrent_first_connections_migrate_once(tmp_path: Path) -> None:
+    """The server opens the same fresh database from several threads at once."""
+    import threading
+
+    errors: list[BaseException] = []
+
+    def open_db() -> None:
+        try:
+            db.connect(tmp_path / "shared.db").close()
+        except BaseException as err:  # noqa: BLE001 - collected and asserted below
+            errors.append(err)
+
+    threads = [threading.Thread(target=open_db) for _ in range(8)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert errors == []
+    c = db.connect(tmp_path / "shared.db")
+    assert c.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)

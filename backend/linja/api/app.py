@@ -17,10 +17,12 @@ import json
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from linja import __version__, services
@@ -51,7 +53,9 @@ class SyncBody(BaseModel):
     courses: list[str] | None = None
 
 
-def create_app(ctx: services.Context, token: str, run_workers: bool = True) -> FastAPI:
+def create_app(
+    ctx: services.Context, token: str, run_workers: bool = True, dashboard_dir: Path | None = None
+) -> FastAPI:
     if len(token) < 16:
         raise ValueError("API token too short")
     executor = Executor(ctx)
@@ -120,6 +124,13 @@ def create_app(ctx: services.Context, token: str, run_workers: bool = True) -> F
     def assignment(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         try:
             return services.assignment_detail(c, aid)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.get("/api/assignments/{aid}/documents", dependencies=[Auth])
+    def documents(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.documents(c, aid)
         except Exception as err:
             raise translate(err) from err
 
@@ -210,11 +221,17 @@ def create_app(ctx: services.Context, token: str, run_workers: bool = True) -> F
     @app.get("/api/events", response_class=EventSourceResponse, dependencies=[Depends(events_auth)])
     async def events(
         request: Request,
-        after: int = 0,
+        after: int = Query(default=0, ge=-1, description="-1 = only new events"),
         limit: int = Query(default=0, ge=0, description="stop after N events (0 = stream forever)"),
     ) -> AsyncIterator[ServerSentEvent]:
         """Push every new Event row. Reconnecting clients resume via Last-Event-ID."""
         last = int(request.headers.get("last-event-id") or after)
+        c0 = ctx.connect()
+        try:
+            if last < 0:  # -1: only events from now on
+                last = int(c0.execute("SELECT COALESCE(MAX(id), 0) FROM event").fetchone()[0])
+        finally:
+            c0.close()
         sent = 0
         c = ctx.connect()
         try:
@@ -240,5 +257,10 @@ def create_app(ctx: services.Context, token: str, run_workers: bool = True) -> F
                     await asyncio.sleep(1.0)
         finally:
             c.close()
+
+    # The built Dashboard (apps/web/dist), if present, is served from the same origin
+    # so the browser needs no CORS. Mounted last so /api routes take precedence.
+    if dashboard_dir is not None and (dashboard_dir / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dashboard_dir, html=True), name="dashboard")
 
     return app

@@ -28,7 +28,11 @@ uv run linja sync
 uv run linja list
 uv run linja run <编号>
 uv run linja todo
+
+uv run linja serve       # 后端服务；另开终端运行 linja dashboard 打开网页界面
 ```
+
+网页界面需要先在 `apps/web` 下执行 `npm install && npm run build`。
 
 `linja run` 需要 `packs/general/` 下的 Prompt Pack。目前只有 [packs/general](packs/general)：由 AI 起草，尚待人逐行审定。
 

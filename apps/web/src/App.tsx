@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import { t } from "./i18n";
+import { AssignmentDetailPage } from "./pages/AssignmentDetail";
+import { AssignmentsPage } from "./pages/Assignments";
+import { TodayPage } from "./pages/Today";
+
+/** Hash routes keep the static build servable from any path without a router dependency. */
+function useRoute(): string {
+  const [route, setRoute] = useState(() => window.location.hash.slice(1) || "/");
+  useEffect(() => {
+    const onHash = () => setRoute(window.location.hash.slice(1) || "/");
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  return route;
+}
+
+const NAV = [
+  { href: "#/", key: "nav.today", match: (r: string) => r === "/" },
+  { href: "#/assignments", key: "nav.assignments", match: (r: string) => r.startsWith("/assignments") },
+  { href: "#/files", key: "nav.files", match: (r: string) => r === "/files" },
+  { href: "#/settings", key: "nav.settings", match: (r: string) => r === "/settings" },
+];
+
+export function App() {
+  const route = useRoute();
+  const detail = route.match(/^\/assignments\/(\d+)$/);
+
+  let page;
+  if (detail?.[1]) page = <AssignmentDetailPage id={Number(detail[1])} />;
+  else if (route === "/assignments") page = <AssignmentsPage />;
+  else if (route === "/files" || route === "/settings") page = <p className="muted">{t("placeholder")}</p>;
+  else page = <TodayPage />;
+
+  return (
+    <div className="shell">
+      <nav className="nav" aria-label="LINJA">
+        <span className="nav-brand">LINJA</span>
+        {NAV.map((n) => (
+          <a key={n.href} href={n.href} aria-current={n.match(route) ? "page" : undefined}>
+            {t(n.key)}
+          </a>
+        ))}
+      </nav>
+      <main className="content">{page}</main>
+    </div>
+  );
+}
