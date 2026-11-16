@@ -182,6 +182,42 @@ def create_app(
             raise HTTPException(404, "unknown scope")
         return services.fallback_info(c, scope, scope_id)
 
+    @app.get("/api/assignments/{aid}/mine", dependencies=[Auth])
+    def mine_status(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.mine_status(c, aid)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.post("/api/assignments/{aid}/mine/seed/{artifact_id}", dependencies=[Auth])
+    def mine_seed(aid: int, artifact_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.mine_seed(c, aid, artifact_id)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.post("/api/assignments/{aid}/mine/snapshot", status_code=201, dependencies=[Auth])
+    def mine_snapshot(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.mine_snapshot(c, aid)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.post("/api/artifacts/{artifact_id}/review", status_code=202, dependencies=[Auth])
+    def review(artifact_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.request_review(c, artifact_id)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.get("/api/files", dependencies=[Auth])
+    def files(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        out = []
+        for f in services.list_files(c):
+            f["manifest"] = json.loads(f.pop("manifest_json"))
+            out.append(f)
+        return out
+
     @app.get("/api/todos", dependencies=[Auth])
     def todo_list(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
         return services.list_todos(c)

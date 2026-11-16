@@ -128,9 +128,10 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
         {**dict(r), "issues": json.loads(r["issues_json"])}
         for r in conn.execute(
             "SELECT rv.id, rv.artifact_id, rv.run_id, rv.round, rv.estimated_score, rv.needs_revision, rv.summary, "
-            "rv.issues_json, rv.created_at FROM review rv JOIN run ON run.id = rv.run_id "
-            "WHERE run.assignment_id = ? ORDER BY rv.id",
-            (aid,),
+            "rv.issues_json, rv.created_at, ar.origin, ar.version FROM review rv "
+            "LEFT JOIN artifact ar ON ar.id = rv.artifact_id LEFT JOIN run ON run.id = rv.run_id "
+            "WHERE ar.assignment_id = ? OR run.assignment_id = ? ORDER BY rv.id",
+            (aid, aid),
         )
     ]
     for r in detail["reviews"]:
@@ -403,3 +404,69 @@ def documents(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
         if (adir / "source" / "attachments").is_dir()
         else [],
     }
+
+
+# ------------------------------------------------------------ user versions
+
+
+def _adir(conn: sqlite3.Connection, aid: int) -> Path:
+    row = conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()
+    if row is None:
+        raise NotFound(f"assignment {aid}")
+    return Path(row["dir"])
+
+
+def mine_status(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    from linja.workspace import mine
+
+    adir = _adir(conn, aid)
+    st = mine.status(conn, aid, adir)
+    return {
+        "draft_path": str(adir / "mine" / "draft"),
+        "exists": st.exists,
+        "files": st.files,
+        "unsaved_changes": st.unsaved_changes,
+        "seeded_from": st.seeded_from,
+    }
+
+
+def mine_seed(conn: sqlite3.Connection, aid: int, artifact_id: int) -> dict[str, Any]:
+    from linja.workspace import mine
+
+    try:
+        mine.seed_from(conn, aid, _adir(conn, aid), artifact_id)
+    except mine.MineError as err:
+        raise Conflict(str(err)) from err
+    return mine_status(conn, aid)
+
+
+def mine_snapshot(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    from linja.workspace import mine
+
+    try:
+        artifact_id, version = mine.snapshot(conn, aid, _adir(conn, aid))
+    except mine.MineError as err:
+        raise Conflict(str(err)) from err
+    return {"artifact_id": artifact_id, "version": version}
+
+
+def request_review(conn: sqlite3.Connection, artifact_id: int) -> dict[str, Any]:
+    from linja.roles import user_review
+
+    try:
+        return {"request_id": user_review.request(conn, artifact_id)}
+    except user_review.ReviewRequestError as err:
+        raise NotFound(str(err)) from err
+
+
+def list_files(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every archived version across assignments (DESIGN.md "文件" page)."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            "SELECT ar.id, ar.origin, ar.version, ar.path, ar.is_candidate, ar.created_at, ar.manifest_json, "
+            "a.id AS assignment_id, a.title, c.code AS course_code FROM artifact ar "
+            "JOIN assignment a ON a.id = ar.assignment_id JOIN course c ON c.id = a.course_id "
+            "ORDER BY ar.created_at DESC, ar.id DESC"
+        )
+    ]

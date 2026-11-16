@@ -134,7 +134,7 @@ def course_material_sections(course_dir: Path) -> list[tuple[str, str]]:
     return _bounded(sections, MATERIAL_BUDGET_CHARS)
 
 
-def _manifest(vdir: Path) -> list[dict[str, object]]:
+def manifest_of(vdir: Path) -> list[dict[str, object]]:
     out = []
     for p in sorted(vdir.rglob("*")):
         if p.is_file():
@@ -148,7 +148,7 @@ def _manifest(vdir: Path) -> list[dict[str, object]]:
     return out
 
 
-def _deliverable_sections(vdir: Path) -> list[tuple[str, str]]:
+def deliverable_sections(vdir: Path) -> list[tuple[str, str]]:
     sections = []
     for p in sorted(vdir.rglob("*")):
         if p.is_file() and p.suffix.lower() in TEXT_DELIVERABLE_SUFFIXES:
@@ -549,7 +549,7 @@ class Orchestrator:
             self.conn.execute(
                 "INSERT INTO artifact (assignment_id, run_id, origin, version, path, manifest_json, created_at) "
                 "VALUES (?, ?, 'ai', ?, ?, ?, ?)",
-                (aid, run_id, version, str(vdir), json.dumps(_manifest(vdir)), utcnow()),
+                (aid, run_id, version, str(vdir), json.dumps(manifest_of(vdir)), utcnow()),
             )
         died = result.timed_out or (result.exit_code or 0) != 0
         failure = ""
@@ -586,8 +586,8 @@ class Orchestrator:
         }
         sections.append(("Solver report", json.dumps(report, ensure_ascii=False)))
         if vdir is not None:
-            sections.append(("Files in the submission draft", "\n".join(str(m["path"]) for m in _manifest(vdir))))
-            sections += _deliverable_sections(vdir)
+            sections.append(("Files in the submission draft", "\n".join(str(m["path"]) for m in manifest_of(vdir))))
+            sections += deliverable_sections(vdir)
         try:
             teacher = teacher_role.review(self.chat, sections, pack.review)
         except BackendError as err:
@@ -637,7 +637,7 @@ class Orchestrator:
             # REQUIREMENTS §4.6: "where marks are easily lost" draws on the Teacher's view.
             distill_sections.append(("Teacher review", teacher.feedback_text()))
         if vdir is not None:
-            distill_sections += _deliverable_sections(vdir)
+            distill_sections += deliverable_sections(vdir)
         text, usage = main_role.distill(self.chat, distill_sections, pack.distill, t("ai.output_language"))
         self.usage.add(usage)
         learn = adir / "learn"

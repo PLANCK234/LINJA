@@ -264,9 +264,10 @@ def cmd_show(args: argparse.Namespace) -> int:
     ):
         _out(t("cli.show_version", origin=v["origin"], version=v["version"], at=local_time(v["created_at"])))
     r = conn.execute(
-        "SELECT rv.estimated_score, rv.summary FROM review rv JOIN run ON run.id = rv.run_id "
-        "WHERE run.assignment_id = ? ORDER BY rv.id DESC LIMIT 1",
-        (a["id"],),
+        "SELECT rv.estimated_score, rv.summary FROM review rv LEFT JOIN artifact ar ON ar.id = rv.artifact_id "
+        "LEFT JOIN run ON run.id = rv.run_id WHERE ar.assignment_id = ? OR run.assignment_id = ? "
+        "ORDER BY rv.id DESC LIMIT 1",
+        (a["id"], a["id"]),
     ).fetchone()
     if r is not None:
         _out(t("cli.run_review", score=r["estimated_score"] or "-", summary=r["summary"]))

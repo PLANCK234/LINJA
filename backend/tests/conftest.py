@@ -10,11 +10,15 @@ from typing import Any
 
 import keyring
 import pytest
+from fastapi.testclient import TestClient
 from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError, PasswordSetError
 
+from linja import services
+from linja.api.app import create_app
 from linja.backends import ChatResult, SolverResult, Usage
 from linja.core import db
+from linja.settings import config as cfgmod
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -177,3 +181,58 @@ class FakeSolver:
         if self.status is not None:
             (workdir / "status.json").write_text(json.dumps(self.status), encoding="utf-8")
         return SolverResult(None if self.timed_out else self.exit_code, self.timed_out, 1.0, Usage(100, 50, 20, 5))
+
+
+# ------------------------------------------------- API / service fixtures
+
+TOKEN = "t" * 32
+H = {"Authorization": f"Bearer {TOKEN}"}
+DONE_STATUS = {
+    "status": "DONE",
+    "summary": "ok",
+    "deliverables": [{"path": "out/a.md"}],
+    "verification": [],
+    "unfinished": [],
+    "needs_user": [],
+}
+
+
+class FakeBackend:
+    """One object serving as ChatBackend and SolverBackend, like CodexBackend."""
+
+    name = "fake"
+    model = None
+
+    def __init__(self) -> None:
+        self.chat = FakeChat(
+            teacher=[{"estimated_score": "8/10", "needs_revision": False, "summary": "fine", "issues": []}]
+        )
+        self.solver = FakeSolver(DONE_STATUS, {"out/a.md": "answer"})
+
+    def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> Any:
+        return self.chat.complete(prompt, schema)
+
+    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> Any:
+        return self.solver.run(workdir, prompt, timeout_s, log_dir)
+
+
+@pytest.fixture
+def ctx(home: Path, tmp_path: Path) -> services.Context:
+    cfg = cfgmod.Config(workspace=str(tmp_path / "ws"), packs_dir=str(FIXTURES / "packs"))
+    cfgmod.save(cfg)
+    backend = FakeBackend()
+    from tests.test_sync import FakeClient  # imported lazily: a test module, not a library
+
+    canvas = FakeClient()
+    c = services.Context(
+        data_dir=home,
+        backend_factory=lambda cfg, scratch: backend,
+        canvas_factory=lambda cfg: canvas if cfg.canvas.base_url else None,
+    )
+    c.extra["backend"] = backend
+    return c
+
+
+@pytest.fixture
+def client(ctx: services.Context) -> TestClient:
+    return TestClient(create_app(ctx, TOKEN, run_workers=False))

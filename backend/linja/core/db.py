@@ -144,7 +144,38 @@ CREATE TABLE fallback_policy (
 )
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
+# v4: reviews may belong to a user version with no Run (ARCHITECTURE §10), so run_id
+# becomes nullable; review requests are queued for the background executor.
+SCHEMA_V4 = """
+CREATE TABLE review_new (
+    id INTEGER PRIMARY KEY,
+    artifact_id INTEGER REFERENCES artifact(id),
+    run_id INTEGER REFERENCES run(id),
+    round INTEGER NOT NULL,
+    estimated_score TEXT NOT NULL DEFAULT '',
+    needs_revision INTEGER NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    issues_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+INSERT INTO review_new (id, artifact_id, run_id, round, estimated_score, needs_revision, summary, issues_json,
+    created_at)
+    SELECT id, artifact_id, run_id, round, estimated_score, needs_revision, summary, issues_json, created_at
+    FROM review;
+DROP TABLE review;
+ALTER TABLE review_new RENAME TO review;
+CREATE INDEX idx_review_artifact ON review(artifact_id);
+CREATE TABLE review_request (
+    id INTEGER PRIMARY KEY,
+    artifact_id INTEGER NOT NULL REFERENCES artifact(id),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'failed')),
+    error TEXT,
+    requested_at TEXT NOT NULL,
+    finished_at TEXT
+)
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4]
 
 
 def utcnow() -> str:

@@ -199,3 +199,25 @@ def test_concurrent_first_connections_migrate_once(tmp_path: Path) -> None:
     assert errors == []
     c = db.connect(tmp_path / "shared.db")
     assert c.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+
+
+def test_v4_keeps_existing_reviews(tmp_path: Path) -> None:
+    """Upgrading a v3 database must not lose reviews (REQUIREMENTS §9: upgrades keep data)."""
+    raw = sqlite3.connect(tmp_path / "old.db")
+    raw.isolation_level = None
+    for version in range(3):
+        for stmt in db.MIGRATIONS[version].split(";"):
+            if stmt.strip():
+                raw.execute(stmt)
+    raw.execute("PRAGMA user_version = 3")
+    raw.execute("INSERT INTO course (source, external_id, name, code, dir) VALUES ('canvas', '1', 'n', 'c', 'd')")
+    raw.execute(
+        "INSERT INTO assignment (course_id, source, external_id, title, content_hash, state, dir, discovered_at, "
+        "updated_at) VALUES (1, 'canvas', '1', 't', 'h', 'READY', 'd', 'x', 'x')"
+    )
+    raw.execute("INSERT INTO run (assignment_id, status, started_at) VALUES (1, 'done', 'x')")
+    raw.execute("INSERT INTO review (run_id, round, needs_revision, summary, created_at) VALUES (1, 1, 0, 'kept', 'x')")
+    raw.close()
+    c = db.connect(tmp_path / "old.db")
+    assert c.execute("SELECT summary FROM review").fetchone()[0] == "kept"
+    c.execute("INSERT INTO review (round, needs_revision, created_at) VALUES (1, 0, 'x')")  # run_id now optional

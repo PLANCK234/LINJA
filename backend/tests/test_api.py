@@ -12,59 +12,7 @@ from fastapi.testclient import TestClient
 from linja import services
 from linja.api.app import create_app
 from linja.scheduler.executor import Executor
-from linja.settings import config as cfgmod
-from tests.conftest import FIXTURES, FakeChat, FakeSolver
-from tests.test_sync import FakeClient
-
-TOKEN = "t" * 32
-H = {"Authorization": f"Bearer {TOKEN}"}
-DONE = {
-    "status": "DONE",
-    "summary": "ok",
-    "deliverables": [{"path": "out/a.md"}],
-    "verification": [],
-    "unfinished": [],
-    "needs_user": [],
-}
-
-
-class FakeBackend:
-    """One object serving as ChatBackend and SolverBackend, like CodexBackend."""
-
-    name = "fake"
-    model = None
-
-    def __init__(self) -> None:
-        self.chat = FakeChat(
-            teacher=[{"estimated_score": "8/10", "needs_revision": False, "summary": "fine", "issues": []}]
-        )
-        self.solver = FakeSolver(DONE, {"out/a.md": "answer"})
-
-    def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> Any:
-        return self.chat.complete(prompt, schema)
-
-    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> Any:
-        return self.solver.run(workdir, prompt, timeout_s, log_dir)
-
-
-@pytest.fixture
-def ctx(home: Path, tmp_path: Path) -> services.Context:
-    cfg = cfgmod.Config(workspace=str(tmp_path / "ws"), packs_dir=str(FIXTURES / "packs"))
-    cfgmod.save(cfg)
-    backend = FakeBackend()
-    canvas = FakeClient()
-    c = services.Context(
-        data_dir=home,
-        backend_factory=lambda cfg, scratch: backend,
-        canvas_factory=lambda cfg: canvas if cfg.canvas.base_url else None,
-    )
-    c.extra["backend"] = backend
-    return c
-
-
-@pytest.fixture
-def client(ctx: services.Context) -> TestClient:
-    return TestClient(create_app(ctx, TOKEN, run_workers=False))
+from tests.conftest import TOKEN, H
 
 
 def test_health_is_open_everything_else_needs_the_token(client: TestClient) -> None:

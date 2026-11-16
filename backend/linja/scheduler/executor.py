@@ -15,6 +15,7 @@ import threading
 from linja import services
 from linja.core.db import record_event
 from linja.core.states import State
+from linja.roles import user_review
 from linja.roles.orchestrator import RunLock, RunLockError, recover_interrupted
 
 log = logging.getLogger(__name__)
@@ -28,7 +29,8 @@ class Executor:
         self._thread: threading.Thread | None = None
 
     def tick(self) -> int | None:
-        """Run at most one queued assignment. Returns its id, or None if idle/locked."""
+        """Run at most one queued assignment (returns its id) or, if none is queued, one
+        review request (returns minus its id). None when idle or locked."""
         conn = self.ctx.connect()
         try:
             try:
@@ -44,7 +46,10 @@ class Executor:
                     (State.QUEUED,),
                 ).fetchone()
                 if row is None:
-                    return None
+                    # No queued run: handle one Teacher review request instead (ARCHITECTURE §10).
+                    cfg = self.ctx.load_config()
+                    done = user_review.process_one(conn, self.ctx.backend(cfg), self.ctx.packs_dir(cfg))
+                    return -done if done else None
                 aid = int(row["id"])
                 outcome = services.make_orchestrator(self.ctx, conn).execute(aid)
                 log.info("assignment %s finished as %s", aid, outcome.state)

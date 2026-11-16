@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from linja import services
 from linja.core import todos
@@ -25,6 +26,7 @@ from linja.i18n import t
 from linja.scheduler.sync import SyncAuthError
 from linja.submission import service as submission
 from linja.submission.service import Outcome, SubmissionTarget
+from linja.workspace import mine
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +98,7 @@ class Scheduler:
             done += self._sync(conn, now)
             done += self._reminders(conn, now)
             done += self._fallback(conn, now)
+            done += self._watch_drafts(conn, now)
         finally:
             conn.close()
         return done
@@ -188,6 +191,23 @@ class Scheduler:
                 mark(conn, f"{key}:blocked", now)
                 self._urgent(conn, aid, "fallback_blocked", t("todo.fallback_blocked"))
             done.append(f"{key}:{result.outcome}:{result.reason}")
+        return done
+
+    def _watch_drafts(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
+        """ARCHITECTURE §10: notice edits in mine/draft (no snapshot, no Teacher)."""
+        done = []
+        for a in conn.execute("SELECT id, dir FROM assignment").fetchall():
+            draft = Path(a["dir"]) / "mine" / "draft"
+            if not draft.is_dir():
+                continue
+            h = mine.tree_hash(draft)
+            if h is None:
+                continue
+            key = f"mine:{a['id']}:{h[:16]}"
+            if not marked(conn, key):
+                mark(conn, key, now)
+                record_event(conn, "mine_changed", "assignment", a["id"])
+                done.append(key)
         return done
 
     @staticmethod
