@@ -1,0 +1,204 @@
+"""HTTP API and event stream (ARCHITECTURE §13).
+
+REST under /api, Server-Sent Events at /api/events fed from the append-only Event
+table. Clients (desktop pet, Dashboard) hold no business logic and never touch the
+database or workspace directly (§1); everything goes through `linja.services`.
+
+Auth: every route except /api/health needs the local token as
+``Authorization: Bearer <token>``. /api/events also accepts ``?token=`` because the
+browser's EventSource cannot set headers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import sqlite3
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, Field
+
+from linja import __version__, services
+from linja.scheduler.executor import Executor
+from linja.scheduler.sync import SyncAuthError
+from linja.sources import local
+from linja.sources.canvas_api import CanvasError
+
+
+class StartBody(BaseModel):
+    fresh: bool = False
+
+
+class LocalAssignmentBody(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    text: str = Field(default="", max_length=200_000)
+    course: str = "local"
+    due_at: str | None = None
+
+
+class SyncBody(BaseModel):
+    courses: list[str] | None = None
+
+
+def create_app(ctx: services.Context, token: str, run_workers: bool = True) -> FastAPI:
+    if len(token) < 16:
+        raise ValueError("API token too short")
+    executor = Executor(ctx)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if run_workers:
+            executor.start()
+        yield
+        if run_workers:
+            executor.stop()
+
+    app = FastAPI(title="LINJA", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.executor = executor
+
+    def check(supplied: str | None) -> None:
+        if not supplied or not hmac.compare_digest(supplied, token):
+            raise HTTPException(401, "missing or wrong token")
+
+    def auth(request: Request) -> None:
+        header = request.headers.get("authorization", "")
+        check(header[7:] if header.lower().startswith("bearer ") else None)
+
+    def conn() -> Iterator[sqlite3.Connection]:
+        c = ctx.connect()
+        try:
+            yield c
+        finally:
+            c.close()
+
+    Auth = Depends(auth)
+    Conn = Depends(conn)
+
+    def translate(err: Exception) -> HTTPException:
+        if isinstance(err, services.NotFound):
+            return HTTPException(404, str(err))
+        if isinstance(err, services.Conflict):
+            return HTTPException(409, str(err))
+        if isinstance(err, services.NotConfigured):
+            return HTTPException(412, f"not configured: {err}")
+        if isinstance(err, SyncAuthError):
+            return HTTPException(502, "canvas rejected the credentials; log in again")
+        if isinstance(err, (ValueError, local.LocalSourceError)):
+            return HTTPException(422, str(err))
+        if isinstance(err, CanvasError):
+            return HTTPException(502, f"canvas: {err}")
+        raise err
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"ok": True, "version": __version__}
+
+    @app.get("/api/today", dependencies=[Auth])
+    def today(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.today(c)
+
+    @app.get("/api/assignments", dependencies=[Auth])
+    def assignments(course: str | None = None, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.list_assignments(c, course)
+
+    @app.get("/api/assignments/{aid}", dependencies=[Auth])
+    def assignment(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.assignment_detail(c, aid)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.post("/api/assignments/{aid}/start", status_code=202, dependencies=[Auth])
+    def start(aid: int, body: StartBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            services.start(ctx, c, aid, body.fresh)
+        except Exception as err:
+            raise translate(err) from err
+        return {"queued": aid}
+
+    @app.post("/api/assignments", status_code=201, dependencies=[Auth])
+    def add_local(body: LocalAssignmentBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            aid = services.add_local(
+                ctx, c, title=body.title, text=body.text, files=[], course_code=body.course, due_at=body.due_at
+            )
+        except Exception as err:
+            raise translate(err) from err
+        return {"id": aid}
+
+    @app.get("/api/todos", dependencies=[Auth])
+    def todo_list(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.list_todos(c)
+
+    @app.post("/api/todos/{todo_id}/done", dependencies=[Auth])
+    def todo_done(todo_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            services.resolve_todo(c, todo_id)
+        except Exception as err:
+            raise translate(err) from err
+        return {"done": todo_id}
+
+    @app.post("/api/sources/canvas/sync", dependencies=[Auth])
+    def sync(body: SyncBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            rep = services.sync(ctx, c, set(body.courses) if body.courses else None)
+        except Exception as err:
+            raise translate(err) from err
+        return rep.__dict__
+
+    @app.get("/api/settings", dependencies=[Auth])
+    def settings() -> dict[str, Any]:
+        return services.get_settings(ctx)
+
+    @app.patch("/api/settings", dependencies=[Auth])
+    def update_settings(changes: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return services.update_settings(ctx, changes)
+        except Exception as err:
+            raise translate(err) from err
+
+    def events_auth(request: Request, token_q: str | None = Query(default=None, alias="token")) -> None:
+        # Runs before streaming starts, so a bad token is a clean 401, not a broken stream.
+        header = request.headers.get("authorization", "")
+        check(header[7:] if header.lower().startswith("bearer ") else token_q)
+
+    @app.get("/api/events", response_class=EventSourceResponse, dependencies=[Depends(events_auth)])
+    async def events(
+        request: Request,
+        after: int = 0,
+        limit: int = Query(default=0, ge=0, description="stop after N events (0 = stream forever)"),
+    ) -> AsyncIterator[ServerSentEvent]:
+        """Push every new Event row. Reconnecting clients resume via Last-Event-ID."""
+        last = int(request.headers.get("last-event-id") or after)
+        sent = 0
+        c = ctx.connect()
+        try:
+            while True:
+                rows = c.execute("SELECT * FROM event WHERE id > ? ORDER BY id LIMIT 200", (last,)).fetchall()
+                for r in rows:
+                    last = r["id"]
+                    payload = {
+                        "type": r["type"],
+                        "at": r["at"],
+                        "entity": r["entity"],
+                        "entity_id": r["entity_id"],
+                        "payload": json.loads(r["payload"]),
+                    }
+                    yield ServerSentEvent(data=payload, event=r["type"], id=str(r["id"]))
+                    sent += 1
+                    if limit and sent >= limit:
+                        return
+                if await request.is_disconnected():
+                    return
+                if not rows:
+                    yield ServerSentEvent(comment="keep-alive")
+                    await asyncio.sleep(1.0)
+        finally:
+            c.close()
+
+    return app

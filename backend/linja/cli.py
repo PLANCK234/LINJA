@@ -306,6 +306,43 @@ def cmd_todo(args: argparse.Namespace) -> int:
     return 0
 
 
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    """`linja serve`: the backend on its own, no desktop shell needed (ARCHITECTURE §1, §13)."""
+    import json
+    import os
+    import secrets as pysecrets
+
+    import uvicorn
+
+    from linja.api.app import create_app
+    from linja.services import default_context
+
+    env_token = os.environ.get("LINJA_API_TOKEN")
+    if args.host not in LOOPBACK and not env_token:
+        # §13: listening beyond this machine requires an explicitly configured token.
+        _err(t("cli.serve_needs_token"))
+        return 2
+    token = env_token or pysecrets.token_urlsafe(32)
+    ctx = default_context()
+    run_dir = ctx.data_dir / "run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    info = run_dir / "api.json"
+    info.write_text(json.dumps({"url": f"http://{args.host}:{args.port}", "token": token}), encoding="utf-8")
+    try:
+        info.chmod(0o600)  # owner-only where the platform supports it
+    except OSError:
+        pass
+    _out(t("cli.serve_start", url=f"http://{args.host}:{args.port}", info=info))
+    try:
+        uvicorn.run(create_app(ctx, token), host=args.host, port=args.port, log_level="warning")
+    finally:
+        info.unlink(missing_ok=True)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="linja", description=t("cli.description"))
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -338,6 +375,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--timeout", type=int)
     s.add_argument("--fresh", action="store_true", help=t("cli.help.fresh"))
     s.set_defaults(fn=cmd_run)
+    s = sub.add_parser("serve", help=t("cli.help.serve"))
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8765)
+    s.set_defaults(fn=cmd_serve)
     s = sub.add_parser("show", help=t("cli.help.show"))
     s.add_argument("assignment", type=int)
     s.set_defaults(fn=cmd_show)

@@ -1,0 +1,195 @@
+"""HTTP API, executor and services, end to end over fake backends (no network, no AI)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from linja import services
+from linja.api.app import create_app
+from linja.scheduler.executor import Executor
+from linja.settings import config as cfgmod
+from tests.conftest import FIXTURES, FakeChat, FakeSolver
+from tests.test_sync import FakeClient
+
+TOKEN = "t" * 32
+H = {"Authorization": f"Bearer {TOKEN}"}
+DONE = {
+    "status": "DONE",
+    "summary": "ok",
+    "deliverables": [{"path": "out/a.md"}],
+    "verification": [],
+    "unfinished": [],
+    "needs_user": [],
+}
+
+
+class FakeBackend:
+    """One object serving as ChatBackend and SolverBackend, like CodexBackend."""
+
+    name = "fake"
+    model = None
+
+    def __init__(self) -> None:
+        self.chat = FakeChat(
+            teacher=[{"estimated_score": "8/10", "needs_revision": False, "summary": "fine", "issues": []}]
+        )
+        self.solver = FakeSolver(DONE, {"out/a.md": "answer"})
+
+    def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> Any:
+        return self.chat.complete(prompt, schema)
+
+    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> Any:
+        return self.solver.run(workdir, prompt, timeout_s, log_dir)
+
+
+@pytest.fixture
+def ctx(home: Path, tmp_path: Path) -> services.Context:
+    cfg = cfgmod.Config(workspace=str(tmp_path / "ws"), packs_dir=str(FIXTURES / "packs"))
+    cfgmod.save(cfg)
+    backend = FakeBackend()
+    canvas = FakeClient()
+    c = services.Context(
+        data_dir=home,
+        backend_factory=lambda cfg, scratch: backend,
+        canvas_factory=lambda cfg: canvas if cfg.canvas.base_url else None,
+    )
+    c.extra["backend"] = backend
+    return c
+
+
+@pytest.fixture
+def client(ctx: services.Context) -> TestClient:
+    return TestClient(create_app(ctx, TOKEN, run_workers=False))
+
+
+def test_health_is_open_everything_else_needs_the_token(client: TestClient) -> None:
+    assert client.get("/api/health").json()["ok"] is True
+    for path in ("/api/today", "/api/assignments", "/api/todos", "/api/settings"):
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert client.get(path, headers=H).status_code == 200
+    assert client.get("/api/events?limit=1").status_code == 401
+
+
+def test_short_token_is_refused(ctx: services.Context) -> None:
+    with pytest.raises(ValueError):
+        create_app(ctx, "short")
+
+
+def test_add_start_execute_and_read_back(client: TestClient, ctx: services.Context) -> None:
+    r = client.post("/api/assignments", json={"title": "Essay", "text": "Write about sorting."}, headers=H)
+    assert r.status_code == 201
+    aid = r.json()["id"]
+    detail = client.get(f"/api/assignments/{aid}", headers=H).json()
+    assert detail["state"] == "AWAITING_GO" and detail["can_start"] is True
+    assert [t["kind"] for t in detail["todos"]] == ["local_submit"]
+
+    assert client.post(f"/api/assignments/{aid}/start", json={}, headers=H).status_code == 202
+    assert client.post(f"/api/assignments/{aid}/start", json={}, headers=H).status_code == 409  # already queued
+    assert client.get(f"/api/assignments/{aid}", headers=H).json()["state"] == "QUEUED"
+
+    assert Executor(ctx).tick() == aid  # the worker picks the queued assignment up
+    assert Executor(ctx).tick() is None  # and then the queue is empty
+
+    detail = client.get(f"/api/assignments/{aid}", headers=H).json()
+    assert detail["state"] == "READY"
+    assert [v["version"] for v in detail["versions"]] == [1]
+    assert detail["reviews"][0]["estimated_score"] == "8/10"
+    assert detail["runs"][0]["status"] == "done"
+    assert "description_html" not in detail
+
+    listed = client.get("/api/assignments", headers=H).json()
+    assert [a["id"] for a in listed] == [aid]
+
+
+def test_fresh_flag_survives_the_queue(client: TestClient, ctx: services.Context) -> None:
+    aid = client.post("/api/assignments", json={"title": "T", "text": "x"}, headers=H).json()["id"]
+    client.post(f"/api/assignments/{aid}/start", json={"fresh": True}, headers=H)
+    conn = ctx.connect()
+    payload = conn.execute("SELECT payload FROM event WHERE type = 'run_queued'").fetchone()["payload"]
+    assert json.loads(payload) == {"fresh": True}
+
+
+def test_errors_map_to_http_statuses(client: TestClient) -> None:
+    assert client.get("/api/assignments/999", headers=H).status_code == 404
+    assert client.post("/api/assignments/999/start", json={}, headers=H).status_code == 404
+    assert client.post("/api/todos/999/done", headers=H).status_code == 404
+    assert client.post("/api/assignments", json={"title": ""}, headers=H).status_code == 422
+    assert client.post("/api/assignments", json={"title": "T"}, headers=H).status_code == 422  # no text, no files
+    bad_due = {"title": "T", "text": "x", "due_at": "someday"}
+    assert client.post("/api/assignments", json=bad_due, headers=H).status_code == 422
+
+
+def test_todo_done_twice_is_a_conflict(client: TestClient) -> None:
+    client.post("/api/assignments", json={"title": "T", "text": "x"}, headers=H)
+    [todo] = client.get("/api/todos", headers=H).json()
+    assert client.post(f"/api/todos/{todo['id']}/done", headers=H).status_code == 200
+    assert client.post(f"/api/todos/{todo['id']}/done", headers=H).status_code == 409
+    assert client.get("/api/todos", headers=H).json() == []
+
+
+def test_settings_whitelist_and_no_secrets(client: TestClient) -> None:
+    s = client.get("/api/settings", headers=H).json()
+    assert s["trigger"] == "ask" and s["packs"] == ["general"] and s["canvas"]["logged_in"] is False
+    r = client.patch("/api/settings", json={"trigger": "manual", "backend.max_run_minutes": 30}, headers=H)
+    assert r.status_code == 200 and r.json()["trigger"] == "manual"
+    assert r.json()["backend"]["max_run_minutes"] == 30
+    for bad in ({"trigger": "auto"}, {"backend.max_run_tokens": -1}, {"canvas.secret": "x"}, {"packs_dir": "/"}):
+        assert client.patch("/api/settings", json=bad, headers=H).status_code == 422, bad
+    r = client.patch("/api/settings", json={"canvas.base_url": "https://Canvas.Example.edu/x"}, headers=H)
+    assert r.json()["canvas"]["base_url"] == "https://canvas.example.edu"
+    assert "cookie=" not in json.dumps(r.json()) and "token" not in json.dumps(r.json()).replace("max_run_tokens", "")
+
+
+def test_sync_requires_configuration_then_works(client: TestClient) -> None:
+    assert client.post("/api/sources/canvas/sync", json={}, headers=H).status_code == 412
+    client.patch("/api/settings", json={"canvas.base_url": "https://canvas.example.edu"}, headers=H)
+    r = client.post("/api/sources/canvas/sync", json={}, headers=H)
+    assert r.status_code == 200 and r.json()["new"] == 3
+
+
+def test_today_answers_the_three_questions(client: TestClient) -> None:
+    client.patch("/api/settings", json={"canvas.base_url": "https://canvas.example.edu"}, headers=H)
+    client.post("/api/sources/canvas/sync", json={}, headers=H)
+    today = client.get("/api/today", headers=H).json()
+    assert set(today) == {"needs_you", "due_soon", "recently_finished"}
+    assert [t["kind"] for t in today["needs_you"]] == ["external_platform"]  # blocking only
+
+
+def test_event_stream_replays_and_resumes(client: TestClient) -> None:
+    client.post("/api/assignments", json={"title": "T", "text": "x"}, headers=H)
+    with client.stream("GET", f"/api/events?token={TOKEN}&limit=2") as r:
+        assert r.headers["content-type"].startswith("text/event-stream")
+        body = "".join(r.iter_text())
+    events = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")]
+    ids = [int(line[3:]) for line in body.splitlines() if line.startswith("id:")]
+    assert len(events) == 2 and events[0]["type"] == "assignment_added_locally"
+    with client.stream("GET", f"/api/events?limit=1&after={ids[-1]}", headers=H) as r:
+        nxt = [json.loads(line[5:]) for line in r.iter_lines() if line.startswith("data:")]
+    assert nxt and nxt[0]["type"] != events[0]["type"]
+
+
+def test_executor_survives_a_crashing_run(ctx: services.Context, client: TestClient) -> None:
+    aid = client.post("/api/assignments", json={"title": "T", "text": "x"}, headers=H).json()["id"]
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+
+    def boom(cfg: Any, scratch: Path) -> Any:
+        raise RuntimeError("backend exploded")
+
+    ctx.backend_factory = boom
+    assert Executor(ctx).tick() is None
+    conn = ctx.connect()
+    assert conn.execute("SELECT COUNT(*) FROM event WHERE type = 'executor_error'").fetchone()[0] == 1
+
+
+def test_serve_refuses_public_address_without_token(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    from linja import cli
+
+    monkeypatch.delenv("LINJA_API_TOKEN", raising=False)
+    assert cli.main(["serve", "--host", "0.0.0.0"]) == 2
+    assert "LINJA_API_TOKEN" in capsys.readouterr().err

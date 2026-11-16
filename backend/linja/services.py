@@ -1,0 +1,300 @@
+"""Business operations shared by the CLI and the HTTP API (ARCHITECTURE §1: the
+backend is the only source of truth; clients hold no business logic).
+
+Everything here takes plain arguments and returns plain dicts or dataclasses, so
+the API layer is a thin translation to HTTP and the CLI a thin translation to text.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from linja.backends.cli_codex import CodexBackend
+from linja.core import db, todos
+from linja.core.states import STARTABLE, State
+from linja.packs import loader
+from linja.roles.orchestrator import Orchestrator, RunLock, RunOutcome, recover_interrupted
+from linja.scheduler.sync import SyncReport, sync_all
+from linja.settings import config as cfgmod
+from linja.settings import secrets
+from linja.sources import local
+from linja.sources.canvas_api import CanvasClient, origin_of
+
+
+class NotConfigured(Exception):
+    """Canvas URL or credentials missing; the message says which."""
+
+
+class NotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    """The request is valid but not in the current state (e.g. start while running)."""
+
+
+@dataclass
+class Context:
+    """Process-wide dependencies. Factories are injectable so tests use fakes."""
+
+    data_dir: Path
+    load_config: Callable[[], cfgmod.Config] = cfgmod.load
+    save_config: Callable[[cfgmod.Config], Path] = cfgmod.save
+    canvas_factory: Callable[[cfgmod.Config], CanvasClient | None] | None = None
+    backend_factory: Callable[[cfgmod.Config, Path], Any] | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def scratch(self) -> Path:
+        return self.data_dir / "work"
+
+    def connect(self) -> sqlite3.Connection:
+        return db.connect(self.data_dir / "linja.db")
+
+    def packs_dir(self, cfg: cfgmod.Config) -> Path:
+        return Path(cfg.packs_dir).expanduser() if cfg.packs_dir else loader.default_packs_dir()
+
+    def canvas(self, cfg: cfgmod.Config) -> CanvasClient | None:
+        if self.canvas_factory is not None:
+            return self.canvas_factory(cfg)
+        if not cfg.canvas.base_url:
+            return None
+        host = origin_of(cfg.canvas.base_url).removeprefix("https://")
+        secret = secrets.get(secrets.canvas_secret_name(host, cfg.canvas.auth))
+        return CanvasClient(cfg.canvas.base_url, cfg.canvas.auth, secret) if secret else None
+
+    def backend(self, cfg: cfgmod.Config) -> Any:
+        if self.backend_factory is not None:
+            return self.backend_factory(cfg, self.scratch)
+        return CodexBackend(self.scratch, cfg.backend.model, cfg.backend.chat_timeout_s)
+
+
+def default_context() -> Context:
+    return Context(cfgmod.data_dir())
+
+
+# ------------------------------------------------------------------- reading
+
+
+def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
+    return dict(r) if r is not None else None
+
+
+def list_assignments(conn: sqlite3.Connection, course_external_id: str | None = None) -> list[dict[str, Any]]:
+    sql = (
+        "SELECT a.id, a.title, a.due_at, a.state, a.source, c.code AS course_code, c.id AS course_id, "
+        "(SELECT COUNT(*) FROM todo t WHERE t.assignment_id = a.id AND t.status = 'open' AND t.level = 'blocking') "
+        "AS blocking_todos FROM assignment a JOIN course c ON c.id = a.course_id"
+    )
+    params: tuple[str, ...] = ()
+    if course_external_id:
+        sql += " WHERE c.external_id = ?"
+        params = (course_external_id,)
+    sql += " ORDER BY a.due_at IS NULL, a.due_at"
+    return [dict(r) for r in conn.execute(sql, params)]
+
+
+def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    a = conn.execute(
+        "SELECT a.*, c.code AS course_code, c.name AS course_name FROM assignment a "
+        "JOIN course c ON c.id = a.course_id WHERE a.id = ?",
+        (aid,),
+    ).fetchone()
+    if a is None:
+        raise NotFound(f"assignment {aid}")
+    detail = dict(a)
+    detail.pop("description_html", None)  # clients read the archived source files instead
+    detail["submission_types"] = json.loads(a["submission_types"] or "[]")
+    detail["versions"] = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, run_id, origin, version, path, is_candidate, created_at FROM artifact "
+            "WHERE assignment_id = ? ORDER BY id",
+            (aid,),
+        )
+    ]
+    detail["reviews"] = [
+        {**dict(r), "issues": json.loads(r["issues_json"])}
+        for r in conn.execute(
+            "SELECT rv.id, rv.artifact_id, rv.run_id, rv.round, rv.estimated_score, rv.needs_revision, rv.summary, "
+            "rv.issues_json, rv.created_at FROM review rv JOIN run ON run.id = rv.run_id "
+            "WHERE run.assignment_id = ? ORDER BY rv.id",
+            (aid,),
+        )
+    ]
+    for r in detail["reviews"]:
+        r.pop("issues_json")
+    detail["runs"] = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, status, step, category, pack_id, pack_version, rounds, error, started_at, finished_at "
+            "FROM run WHERE assignment_id = ? ORDER BY id",
+            (aid,),
+        )
+    ]
+    detail["todos"] = [dict(r) for r in todos.open_todos(conn, aid)]
+    detail["can_start"] = State(a["state"]) in STARTABLE
+    return detail
+
+
+def list_todos(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return [dict(r) for r in todos.open_todos(conn)]
+
+
+def resolve_todo(conn: sqlite3.Connection, todo_id: int) -> None:
+    row = conn.execute("SELECT assignment_id, status FROM todo WHERE id = ?", (todo_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"todo {todo_id}")
+    if not todos.resolve(conn, todo_id):
+        raise Conflict(f"todo {todo_id} is {row['status']}")
+    if row["assignment_id"] is not None:
+        todos.write_todo_md(conn, row["assignment_id"])
+
+
+def today(conn: sqlite3.Connection, now: datetime | None = None, days: int = 7) -> dict[str, Any]:
+    """DESIGN.md 'Today': what needs me, what is due soon, what did the AI finish."""
+    now = now or datetime.now(UTC)
+    horizon = (now + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    needs_you = [dict(r) for r in todos.open_todos(conn) if r["level"] == "blocking"]
+    due_soon = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT a.id, a.title, a.due_at, a.state, c.code AS course_code FROM assignment a "
+            "JOIN course c ON c.id = a.course_id WHERE a.due_at IS NOT NULL AND a.due_at >= ? AND a.due_at <= ? "
+            "AND a.state NOT IN ('READY') ORDER BY a.due_at",
+            (now_s, horizon),
+        )
+    ]
+    finished = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT r.id AS run_id, r.status, r.finished_at, a.id AS assignment_id, a.title, c.code AS course_code "
+            "FROM run r JOIN assignment a ON a.id = r.assignment_id JOIN course c ON c.id = a.course_id "
+            "WHERE r.finished_at >= ? AND r.status IN ('done', 'partial', 'blocked') ORDER BY r.finished_at DESC",
+            (since,),
+        )
+    ]
+    return {"needs_you": needs_you, "due_soon": due_soon, "recently_finished": finished}
+
+
+# ------------------------------------------------------------------- actions
+
+
+def sync(ctx: Context, conn: sqlite3.Connection, courses: set[str] | None = None) -> SyncReport:
+    cfg = ctx.load_config()
+    if not cfg.canvas.base_url:
+        raise NotConfigured("canvas url")
+    client = ctx.canvas(cfg)
+    if client is None:
+        raise NotConfigured("canvas login")
+    return sync_all(conn, client, cfg.workspace_path, cfg.trigger, courses)
+
+
+def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | None = None) -> Orchestrator:
+    cfg = ctx.load_config()
+    backend = ctx.backend(cfg)
+    canvas = ctx.canvas(cfg)
+
+    def fetch_file(ref: str, dest: Path) -> Path:
+        assert canvas is not None
+        return canvas.download(canvas.get_file(ref), dest)
+
+    return Orchestrator(
+        conn,
+        backend,
+        backend,
+        ctx.packs_dir(cfg),
+        ctx.scratch,
+        timeout_s or cfg.backend.solver_timeout_s,
+        fetch_file if canvas is not None else None,
+        cfg.backend.max_run_tokens,
+        cfg.backend.max_run_minutes,
+    )
+
+
+def start(ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False) -> None:
+    """Queue an assignment for the executor (API path)."""
+    row = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+    if row is None:
+        raise NotFound(f"assignment {aid}")
+    if State(row["state"]) not in STARTABLE:
+        raise Conflict(f"assignment {aid} is {row['state']}")
+    cfg = ctx.load_config()
+    if "general" not in loader.available(ctx.packs_dir(cfg)):
+        raise NotConfigured("packs/general")
+    make_orchestrator(ctx, conn).enqueue(aid, fresh)
+
+
+def run_now(
+    ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False, timeout_s: int | None = None
+) -> RunOutcome:
+    """Queue and execute in this process (CLI path). Holds the run lock."""
+    start(ctx, conn, aid, fresh)
+    with RunLock(ctx.data_dir):
+        recover_interrupted(conn)
+        return make_orchestrator(ctx, conn, timeout_s).execute(aid)
+
+
+def add_local(ctx: Context, conn: sqlite3.Connection, **kwargs: Any) -> int:
+    cfg = ctx.load_config()
+    return local.add_assignment(conn, cfg.workspace_path, trigger=cfg.trigger, **kwargs)
+
+
+# ------------------------------------------------------------------ settings
+
+# Only these can be changed through the API; secrets never pass through settings.
+EDITABLE = {
+    "trigger": ("trigger", {"ask", "manual"}),
+    "workspace": ("workspace", None),
+    "backend.model": ("backend.model", None),
+    "backend.max_run_tokens": ("backend.max_run_tokens", int),
+    "backend.max_run_minutes": ("backend.max_run_minutes", int),
+    "canvas.base_url": ("canvas.base_url", None),
+    "canvas.auth": ("canvas.auth", {"token", "cookie"}),
+}
+
+
+def get_settings(ctx: Context) -> dict[str, Any]:
+    cfg = ctx.load_config()
+    canvas = ctx.canvas(cfg) if cfg.canvas.base_url else None
+    return {
+        "trigger": cfg.trigger,
+        "workspace": cfg.workspace,
+        "canvas": {"base_url": cfg.canvas.base_url, "auth": cfg.canvas.auth, "logged_in": canvas is not None},
+        "backend": {
+            "kind": cfg.backend.kind,
+            "model": cfg.backend.model,
+            "max_run_tokens": cfg.backend.max_run_tokens,
+            "max_run_minutes": cfg.backend.max_run_minutes,
+        },
+        "packs": loader.available(ctx.packs_dir(cfg)),
+    }
+
+
+def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
+    cfg = ctx.load_config()
+    for key, value in changes.items():
+        if key not in EDITABLE:
+            raise ValueError(f"setting '{key}' cannot be changed here")
+        _, rule = EDITABLE[key]
+        if isinstance(rule, set) and value not in rule:
+            raise ValueError(f"'{key}' must be one of {sorted(rule)}")
+        if rule is int and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
+            raise ValueError(f"'{key}' must be a non-negative integer")
+        if key == "canvas.base_url":
+            value = origin_of(str(value))
+        target: Any = cfg
+        *parents, leaf = key.split(".")
+        for p in parents:
+            target = getattr(target, p)
+        setattr(target, leaf, value if value != "" else None if leaf == "model" else value)
+    ctx.save_config(cfg)
+    return get_settings(ctx)

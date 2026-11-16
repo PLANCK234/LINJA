@@ -22,7 +22,7 @@ from typing import Self
 from linja.backends import BackendError, ChatBackend, SolverBackend, Usage
 from linja.core import todos
 from linja.core.db import record_event, utcnow
-from linja.core.states import IN_PROGRESS, State, transition
+from linja.core.states import IN_PROGRESS, State, TransitionError, transition
 from linja.i18n import t
 from linja.packs import loader
 from linja.roles import main as main_role
@@ -340,6 +340,26 @@ class Orchestrator:
         return self._distill_and_finish(run_id, aid, adir, assignment_text, pack, review, prev["version"], vdir)
 
     def run(self, assignment_id: int, fresh: bool = False) -> RunOutcome:
+        """Queue and execute immediately (CLI path)."""
+        self.enqueue(assignment_id, fresh)
+        return self.execute(assignment_id)
+
+    def enqueue(self, assignment_id: int, fresh: bool = False) -> None:
+        """User said go: move to QUEUED. The executor (or the CLI) picks it up.
+        The 'fresh' choice travels in the event so it survives a restart."""
+        if self.conn.execute("SELECT 1 FROM assignment WHERE id = ?", (assignment_id,)).fetchone() is None:
+            raise ValueError(f"assignment {assignment_id} not found")
+        transition(self.conn, assignment_id, State.QUEUED, reason="user started")
+        record_event(self.conn, "run_queued", "assignment", assignment_id, fresh=fresh)
+
+    def _queued_fresh(self, assignment_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT payload FROM event WHERE type = 'run_queued' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+            (assignment_id,),
+        ).fetchone()
+        return bool(row and json.loads(row["payload"]).get("fresh"))
+
+    def execute(self, assignment_id: int) -> RunOutcome:
         a = self.conn.execute(
             "SELECT a.*, c.dir AS course_dir, c.code AS course_code FROM assignment a "
             "JOIN course c ON c.id = a.course_id WHERE a.id = ?",
@@ -347,8 +367,9 @@ class Orchestrator:
         ).fetchone()
         if a is None:
             raise ValueError(f"assignment {assignment_id} not found")
-        prev = None if fresh else self.resumable(assignment_id)
-        transition(self.conn, assignment_id, State.QUEUED, reason="user started")
+        if a["state"] != State.QUEUED:
+            raise TransitionError(f"assignment {assignment_id} is {a['state']}, not QUEUED")
+        prev = None if self._queued_fresh(assignment_id) else self.resumable(assignment_id)
         cur = self.conn.execute(
             "INSERT INTO run (assignment_id, status, step, backend, model, started_at) "
             "VALUES (?, 'running', ?, ?, ?, ?)",

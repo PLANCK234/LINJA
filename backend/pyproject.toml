@@ -5,9 +5,11 @@ description = "LINJA (Life Is Not Just Academics): a local-first coursework assi
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"
 dependencies = [
+    "fastapi>=0.163.1",
     "keyring>=25.7.0",
     "pypdf>=7.1.0",
     "python-docx>=1.2.0",
+    "uvicorn>=0.54.0",
 ]
 
 [project.scripts]
@@ -22,6 +24,7 @@ module-root = ""
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "pytest>=9.2.0",
     "ruff>=0.17.5",
 ]
@@ -35,6 +38,8 @@ extend-select = ["E", "F", "I", "UP", "B", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Starlette suggests httpx2 for its TestClient; httpx still works and is the documented FastAPI test client.
+filterwarnings = ["ignore:Using .httpx. with .starlette.testclient.:Warning"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests deliberately contain CJK and full-width punctuation as data, and long literal fixtures.
