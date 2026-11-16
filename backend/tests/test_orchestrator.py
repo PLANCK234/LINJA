@@ -478,3 +478,15 @@ def test_revision_replaces_round_one_todos(conn, tmp_path, packs_dir) -> None:
     solver = RevisingSolver([partial, DONE])
     orch(conn, tmp_path, FakeChat(teacher=[MAJOR, GOOD]), solver, packs_dir).run(aid)
     assert open_kinds(conn, aid) == []  # Q2 was finished in the revision
+
+
+def test_cli_show_reports_versions_and_review(conn, tmp_path, packs_dir, monkeypatch, capsys) -> None:
+    from linja import cli
+
+    aid, _ = setup(conn, tmp_path)
+    orch(conn, tmp_path, FakeChat(teacher=[GOOD]), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    monkeypatch.setattr(cli, "_conn", lambda: conn)
+    assert cli.main(["show", str(aid)]) == 0
+    out = capsys.readouterr().out
+    assert "ai v1" in out and "9/10" in out
+    assert cli.main(["show", "999"]) == 2

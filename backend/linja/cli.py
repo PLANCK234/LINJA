@@ -248,6 +248,34 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if outcome.state in (State.READY, State.READY_PARTIAL, State.BLOCKED) else 1
 
 
+def cmd_show(args: argparse.Namespace) -> int:
+    conn = _conn()
+    a = conn.execute(
+        "SELECT a.*, c.code FROM assignment a JOIN course c ON c.id = a.course_id WHERE a.id = ?", (args.assignment,)
+    ).fetchone()
+    if a is None:
+        _err(t("cli.no_such_assignment", id=args.assignment))
+        return 2
+    _out(f"{a['code']}  {a['title']}")
+    _out(t("cli.show_state", state=t("state." + a["state"]), due=local_time(a["due_at"])))
+    _out(t("cli.show_dir", path=a["dir"]))
+    for v in conn.execute(
+        "SELECT version, origin, path, created_at FROM artifact WHERE assignment_id = ? ORDER BY id", (a["id"],)
+    ):
+        _out(t("cli.show_version", origin=v["origin"], version=v["version"], at=local_time(v["created_at"])))
+    r = conn.execute(
+        "SELECT rv.estimated_score, rv.summary FROM review rv JOIN run ON run.id = rv.run_id "
+        "WHERE run.assignment_id = ? ORDER BY rv.id DESC LIMIT 1",
+        (a["id"],),
+    ).fetchone()
+    if r is not None:
+        _out(t("cli.run_review", score=r["estimated_score"] or "-", summary=r["summary"]))
+    open_items = todos.open_todos(conn, a["id"])
+    blocking = sum(1 for x in open_items if x["level"] == "blocking")
+    _out(t("cli.show_todos", blocking=blocking, info=len(open_items) - blocking))
+    return 0
+
+
 def cmd_todo(args: argparse.Namespace) -> int:
     conn = _conn()
     if args.action == "done":
@@ -310,6 +338,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--timeout", type=int)
     s.add_argument("--fresh", action="store_true", help=t("cli.help.fresh"))
     s.set_defaults(fn=cmd_run)
+    s = sub.add_parser("show", help=t("cli.help.show"))
+    s.add_argument("assignment", type=int)
+    s.set_defaults(fn=cmd_show)
     s = sub.add_parser("todo", help=t("cli.help.todo"))
     s.add_argument("action", nargs="?", choices=["list", "done"], default="list")
     s.add_argument("id", nargs="?", type=int)
