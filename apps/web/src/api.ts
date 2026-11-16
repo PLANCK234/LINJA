@@ -75,6 +75,7 @@ export type PetState = {
 export type Settings = {
   trigger: "ask" | "manual";
   workspace: string;
+  onboarded: boolean;
   sync_interval_hours: number;
   canvas: { base_url: string; auth: "token" | "cookie"; logged_in: boolean };
   backend: { kind: string; model: string | null; max_run_tokens: number; max_run_minutes: number };
@@ -160,6 +161,8 @@ export const api = {
     call<Fallback>("PUT", `/api/assignments/${id}/fallback`, { mode, minutes }),
   todoDone: (id: number) => call<{ done: number }>("POST", `/api/todos/${id}/done`),
   files: () => call<FileEntry[]>("GET", "/api/files"),
+  backends: () =>
+    call<{ name: string; installed: boolean; logged_in: boolean; detail: string }[]>("GET", "/api/backends"),
   pet: (focus = false) => call<PetState>("GET", `/api/pet${focus ? "?focus=true" : ""}`),
   settings: () => call<Settings>("GET", "/api/settings"),
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),

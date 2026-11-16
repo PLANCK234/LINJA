@@ -71,6 +71,34 @@ def last_error(jsonl: str) -> str:
     return found
 
 
+def login_status(executable: str = "codex", timeout_s: int = 30) -> dict[str, object]:
+    """REQUIREMENTS §7 / ARCHITECTURE §8: detect the CLI and confirm it is logged in.
+    Uses `codex login status` (verified in M1) instead of a model call, so detection
+    costs no quota."""
+    exe = shutil.which(executable)
+    if exe is None:
+        return {"name": "codex", "installed": False, "logged_in": False, "detail": ""}
+    try:
+        proc = subprocess.run(
+            [exe, "login", "status"],
+            check=False,  # a non-zero exit means "not logged in", reported below
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+        )
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return {"name": "codex", "installed": True, "logged_in": False, "detail": type(err).__name__}
+    detail = (proc.stdout.strip() or proc.stderr.strip()).splitlines()[:1]
+    return {
+        "name": "codex",
+        "installed": True,
+        "logged_in": proc.returncode == 0,
+        "detail": detail[0][:200] if detail else "",
+    }
+
+
 class CodexBackend:
     name = "codex"
 

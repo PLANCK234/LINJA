@@ -249,3 +249,29 @@ def test_sync_interval_setting(client: TestClient) -> None:
         client.patch("/api/settings", json={"sync_interval_hours": 2.5}, headers=H).json()["sync_interval_hours"] == 2.5
     )
     assert client.patch("/api/settings", json={"sync_interval_hours": -1}, headers=H).status_code == 422
+
+
+def test_backends_and_onboarding_flag(client: TestClient, ctx: services.Context) -> None:
+    ctx.detect_backends = lambda: [{"name": "codex", "installed": True, "logged_in": True, "detail": "Logged in"}]
+    assert client.get("/api/backends", headers=H).json()[0]["logged_in"] is True
+    assert client.get("/api/settings", headers=H).json()["onboarded"] is False
+    assert client.patch("/api/settings", json={"onboarded": "yes"}, headers=H).status_code == 422
+    assert client.patch("/api/settings", json={"onboarded": True}, headers=H).json()["onboarded"] is True
+
+
+def test_codex_login_status_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from linja.backends import cli_codex
+
+    monkeypatch.setattr(cli_codex.shutil, "which", lambda name: None)
+    assert cli_codex.login_status()["installed"] is False
+    monkeypatch.setattr(cli_codex.shutil, "which", lambda name: "/bin/codex")
+    ok = subprocess.CompletedProcess([], 0, "Logged in using ChatGPT\n", "")
+    monkeypatch.setattr(cli_codex.subprocess, "run", lambda *a, **k: ok)
+    assert cli_codex.login_status() == {
+        "name": "codex", "installed": True, "logged_in": True, "detail": "Logged in using ChatGPT",
+    }  # fmt: skip
+    no = subprocess.CompletedProcess([], 1, "", "Not logged in\n")
+    monkeypatch.setattr(cli_codex.subprocess, "run", lambda *a, **k: no)
+    assert cli_codex.login_status()["logged_in"] is False

@@ -5,6 +5,8 @@ import { AssignmentsPage } from "./pages/Assignments";
 import { FilesPage } from "./pages/Files";
 import { PetPage } from "./pages/Pet";
 import { SettingsPage } from "./pages/Settings";
+import { WelcomePage } from "./pages/Welcome";
+import { api } from "./api";
 import { TodayPage } from "./pages/Today";
 
 /** Hash routes keep the static build servable from any path without a router dependency. */
@@ -27,9 +29,20 @@ const NAV = [
 
 export function App() {
   const route = useRoute();
+  // null = unknown yet; the wizard shows only when the backend says setup is not done.
+  const [onboarded, setOnboarded] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.settings().then((s) => setOnboarded(s.onboarded), () => setOnboarded(true));
+  }, []);
   const detail = route.match(/^\/assignments\/(\d+)$/);
   // The pet window has no navigation chrome (it is a small transparent window in the shell).
   if (route.startsWith("/pet")) return <PetPage />;
+  if (onboarded === false)
+    return (
+      <main className="content">
+        <WelcomePage onDone={() => setOnboarded(true)} />
+      </main>
+    );
 
   let page;
   if (detail?.[1]) page = <AssignmentDetailPage id={Number(detail[1])} />;

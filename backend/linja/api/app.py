@@ -269,6 +269,10 @@ def create_app(
             c.close()
         return {"done": scheduler.tick()}
 
+    @app.get("/api/backends", dependencies=[Auth])
+    def backends() -> list[dict[str, Any]]:
+        return services.backends(ctx)
+
     @app.get("/api/settings", dependencies=[Auth])
     def settings() -> dict[str, Any]:
         return services.get_settings(ctx)

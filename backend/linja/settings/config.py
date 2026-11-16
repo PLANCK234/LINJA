@@ -53,6 +53,7 @@ class Config:
     trigger: TriggerMode = "ask"
     packs_dir: str = ""  # empty: the repository's packs/
     sync_interval_hours: float = 6.0  # ARCHITECTURE §11; 0 disables automatic sync
+    onboarded: bool = False  # REQUIREMENTS §8.3 first-run wizard completed
     canvas: CanvasSettings = field(default_factory=CanvasSettings)
     backend: BackendSettings = field(default_factory=BackendSettings)
 
@@ -76,6 +77,7 @@ def load() -> Config:
         trigger=raw.get("trigger", "ask"),
         packs_dir=raw.get("packs_dir", ""),
         sync_interval_hours=raw.get("sync_interval_hours", 6.0),
+        onboarded=raw.get("onboarded", False),
         canvas=CanvasSettings(**raw.get("canvas", {})),
         backend=BackendSettings(**raw.get("backend", {})),
     )

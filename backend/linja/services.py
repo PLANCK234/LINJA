@@ -52,6 +52,8 @@ class Context:
     target_factory: Callable[[], Any] | None = None
     # Builds a client from a candidate secret to validate it before storing (tests inject a fake).
     client_factory: Callable[[str, str, str], Any] = CanvasClient
+    # Detects installed AI backends; tests inject a fake (no subprocess).
+    detect_backends: Callable[[], list[dict[str, Any]]] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -274,6 +276,7 @@ EDITABLE = {
     "canvas.base_url": ("canvas.base_url", None),
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
+    "onboarded": ("onboarded", bool),
 }
 
 
@@ -284,6 +287,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
         "trigger": cfg.trigger,
         "workspace": cfg.workspace,
         "sync_interval_hours": cfg.sync_interval_hours,
+        "onboarded": cfg.onboarded,
         "canvas": {"base_url": cfg.canvas.base_url, "auth": cfg.canvas.auth, "logged_in": canvas is not None},
         "backend": {
             "kind": cfg.backend.kind,
@@ -305,6 +309,8 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"'{key}' must be one of {sorted(rule)}")
         if rule is int and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
             raise ValueError(f"'{key}' must be a non-negative integer")
+        if rule is bool and not isinstance(value, bool):
+            raise ValueError(f"'{key}' must be true or false")
         if rule is float:
             if not isinstance(value, int | float) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"'{key}' must be a non-negative number")
@@ -509,3 +515,15 @@ def canvas_logout(ctx: Context) -> dict[str, Any]:
         host = origin_of(cfg.canvas.base_url).removeprefix("https://")
         secrets.delete(secrets.canvas_secret_name(host, cfg.canvas.auth))
     return {"logged_in": False}
+
+
+# ---------------------------------------------------------------- backends
+
+
+def backends(ctx: Context) -> list[dict[str, Any]]:
+    """Installed command-line agents LINJA can use (only Codex has an adapter so far)."""
+    if ctx.detect_backends is not None:
+        return ctx.detect_backends()
+    from linja.backends.cli_codex import login_status
+
+    return [login_status()]
