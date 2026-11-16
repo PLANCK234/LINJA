@@ -9,6 +9,7 @@
   "assignment.md.unlimited": "不限",
   "assignment.md.url": "Canvas 链接",
   "assignment.md.description": "作业说明",
+  "assignment.md.local": "本地添加（需要你自己提交）",
   "assignment.md.none": "无",
   "assignment.md.empty": "（Canvas 上没有作业说明。）",
 
@@ -39,6 +40,7 @@
   "todo.needs_user": "需要你来做：{item}。原因：{reason}",
   "todo.offline": "这项作业是线下进行或无需在线提交（{types}）。",
   "todo.recheck_failed": "复核未通过，这部分不能算完成：{problem}",
+  "todo.local_submit": "这份作业是你手动添加的，LINJA 无法替你提交，完成后请自己提交。",
   "todo.limit": "这次运行达到了设定的上限（{reason}），没有继续修改。可以调整上限后重新运行。",
   "todo.unfinished": "未完成：{item}。原因：{reason}",
 
@@ -47,6 +49,9 @@
   "cli.help.login": "保存 Canvas 凭据到系统钥匙串",
   "cli.help.logout": "从系统钥匙串删除 Canvas 凭据",
   "cli.help.sync": "从 Canvas 同步作业和课程资料",
+  "cli.help.add": "手动添加一份作业（文件或文字），不经过 Canvas",
+  "cli.add_done": "已添加，编号 {id}。运行 linja run {id} 开始。",
+  "cli.add_failed": "没有添加：{detail}。",
   "cli.help.list": "列出作业",
   "cli.help.run": "开始做一份作业",
   "cli.help.todo": "查看或完成待办",

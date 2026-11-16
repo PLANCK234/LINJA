@@ -28,6 +28,7 @@ class Kind(StrEnum):
     ATTACHMENT_MISSING = "attachment_missing"
     CONNECTION = "connection"
     LIMIT = "limit"
+    LOCAL_SUBMIT = "local_submit"
 
 
 RUN_KINDS = frozenset({Kind.SOLVER_UNFINISHED, Kind.NEEDS_USER, Kind.HUMAN_ONLY, Kind.AI_POLICY, Kind.BLOCKED})

@@ -22,6 +22,7 @@ from linja.roles.orchestrator import Orchestrator, RunLock, RunLockError, recove
 from linja.scheduler.sync import SyncAuthError, sync_all
 from linja.settings import config as cfgmod
 from linja.settings import secrets
+from linja.sources import local
 from linja.sources.canvas_api import CanvasClient, CanvasError, origin_of
 
 
@@ -134,6 +135,29 @@ def cmd_sync(args: argparse.Namespace) -> int:
     _out(t("cli.sync_files", attachments=rep.attachments, materials=rep.materials))
     for p in rep.problems:
         _out(t("cli.sync_problem", detail=p))
+    return 0
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    cfg = cfgmod.load()
+    text = args.text or ""
+    if args.text_file:
+        text = Path(args.text_file).read_text(encoding="utf-8", errors="replace")
+    try:
+        aid = local.add_assignment(
+            _conn(),
+            cfg.workspace_path,
+            args.title,
+            text,
+            [Path(f) for f in args.file or []],
+            cfg.trigger,
+            args.course or local.DEFAULT_COURSE,
+            args.due,
+        )
+    except local.LocalSourceError as err:
+        _err(t("cli.add_failed", detail=str(err)))
+        return 2
+    _out(t("cli.add_done", id=aid))
     return 0
 
 
@@ -270,6 +294,14 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("sync", help=t("cli.help.sync"))
     s.add_argument("--course", action="append")
     s.set_defaults(fn=cmd_sync)
+    s = sub.add_parser("add", help=t("cli.help.add"))
+    s.add_argument("--title", required=True)
+    s.add_argument("--text")
+    s.add_argument("--text-file")
+    s.add_argument("--file", action="append")
+    s.add_argument("--course")
+    s.add_argument("--due", help="2026-12-01T23:59")
+    s.set_defaults(fn=cmd_add)
     s = sub.add_parser("list", help=t("cli.help.list"))
     s.add_argument("--course")
     s.set_defaults(fn=cmd_list)
