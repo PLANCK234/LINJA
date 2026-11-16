@@ -339,3 +339,13 @@ def test_last_error_prefers_turn_failed() -> None:
     assert cli_codex.last_error(jsonl) == "model not supported"
     assert cli_codex.last_error(json.dumps({"type": "error", "message": "x"})) == "x"
     assert cli_codex.last_error("") == ""
+
+
+def test_repository_packs_load_and_share_the_status_contract() -> None:
+    repo_packs = loader.default_packs_dir()
+    assert loader.available(repo_packs) == ["coding", "general", "math", "writing"]
+    contracts = {p: loader.load(repo_packs, p).contract for p in loader.available(repo_packs)}
+    assert len(set(contracts.values())) == 1  # one set of status rules for every category
+    assert all("BLOCKED" in c and "needs_user" in c for c in contracts.values())
+    for p in contracts:
+        assert loader.load(repo_packs, p).review.strip(), f"{p} has no Teacher guidance"
