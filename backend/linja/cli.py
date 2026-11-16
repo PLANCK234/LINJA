@@ -197,6 +197,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 scratch,
                 args.timeout or cfg.backend.solver_timeout_s,
                 fetch_file if canvas is not None else None,
+                cfg.backend.max_run_tokens,
+                cfg.backend.max_run_minutes,
             )
             if not args.fresh and orch.resumable(args.assignment) is not None:
                 _out(t("cli.run_resume"))
@@ -208,6 +210,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         _err(t("cli.cannot_start", state=str(err)))
         return 2
     _out(t("cli.run_result." + outcome.state.value, version=outcome.version or "-"))
+    last_review = conn.execute(
+        "SELECT estimated_score, summary FROM review WHERE run_id = ? ORDER BY id DESC LIMIT 1", (outcome.run_id,)
+    ).fetchone()
+    if last_review is not None:
+        # The Teacher's score is an estimate only (REQUIREMENTS §4.1).
+        _out(t("cli.run_review", score=last_review["estimated_score"] or "-", summary=last_review["summary"]))
     if outcome.message and outcome.state in (State.BLOCKED, State.FAILED):
         _out(t("cli.run_reason", reason=outcome.message))
     blocking = [r for r in todos.open_todos(conn, args.assignment) if r["level"] == "blocking"]

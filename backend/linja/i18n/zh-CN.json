@@ -39,6 +39,7 @@
   "todo.needs_user": "需要你来做：{item}。原因：{reason}",
   "todo.offline": "这项作业是线下进行或无需在线提交（{types}）。",
   "todo.recheck_failed": "复核未通过，这部分不能算完成：{problem}",
+  "todo.limit": "这次运行达到了设定的上限（{reason}），没有继续修改。可以调整上限后重新运行。",
   "todo.unfinished": "未完成：{item}。原因：{reason}",
 
   "cli.description": "LINJA：从 Canvas 取作业，AI 能做的做好，做不了的整理成待办。",
@@ -82,6 +83,7 @@
   "cli.run_result.READY_PARTIAL": "部分完成。已完成的部分在 ai/v{version}，没完成的已列入待办。",
   "cli.run_result.BLOCKED": "这份作业需要你来做，已列入待办。",
   "cli.run_result.FAILED": "运行出错，没有得到可用结果。",
+  "cli.run_review": "批改预估（仅供参考）：{score}。{summary}",
   "cli.run_reason": "原因：{reason}",
   "cli.run_todos": "有 {n} 件事需要你处理。运行 linja todo 查看。",
   "cli.todo_empty": "目前没有需要你处理的事。",

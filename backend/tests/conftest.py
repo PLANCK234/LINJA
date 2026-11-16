@@ -100,7 +100,14 @@ class FakeChat:
     name = "fake"
     model = None
 
-    def __init__(self, analysis: dict[str, Any] | None = None, fail: int = 0, distill_text: str = "# Notes") -> None:
+    def __init__(
+        self,
+        analysis: dict[str, Any] | None = None,
+        fail: int = 0,
+        distill_text: str = "# Notes",
+        teacher: list[dict[str, Any]] | None = None,
+        teacher_fail: bool = False,
+    ) -> None:
         self.analysis = {
             "category": "general",
             "summary": "An essay.",
@@ -116,6 +123,10 @@ class FakeChat:
         }
         self.fail = fail
         self.distill_text = distill_text
+        # Successive Teacher replies; the last one repeats. Default: nothing to revise.
+        self.teacher = teacher or [{"estimated_score": "", "needs_revision": False, "summary": "ok", "issues": []}]
+        self.teacher_fail = teacher_fail
+        self.teacher_calls = 0
         self.prompts: list[str] = []
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
@@ -125,6 +136,12 @@ class FakeChat:
         if self.fail > 0:
             self.fail -= 1
             raise BackendError("fake failure")
+        if schema is not None and "estimated_score" in schema.get("properties", {}):
+            if self.teacher_fail:
+                raise BackendError("teacher down")
+            reply = self.teacher[min(self.teacher_calls, len(self.teacher) - 1)]
+            self.teacher_calls += 1
+            return ChatResult(json.dumps(reply), reply, Usage(7, 0, 3, 0))
         if schema is not None:
             return ChatResult(json.dumps(self.analysis), self.analysis, Usage(10, 0, 5, 0))
         return ChatResult(self.distill_text, None, Usage(3, 0, 2, 0))

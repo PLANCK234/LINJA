@@ -42,6 +42,8 @@ class BackendSettings:
     model: str | None = None
     solver_timeout_s: int = 1800
     chat_timeout_s: int = 600
+    max_run_tokens: int = 0  # input + output tokens per run; 0 = no limit
+    max_run_minutes: int = 120  # wall-clock per run, checked before each step
 
 
 @dataclass

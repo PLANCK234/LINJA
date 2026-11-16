@@ -98,7 +98,22 @@ CREATE INDEX idx_assignment_course ON assignment(course_id);
 CREATE INDEX idx_todo_open ON todo(status, assignment_id);
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1]
+SCHEMA_V2 = """
+CREATE TABLE review (
+    id INTEGER PRIMARY KEY,
+    artifact_id INTEGER REFERENCES artifact(id),
+    run_id INTEGER NOT NULL REFERENCES run(id),
+    round INTEGER NOT NULL,
+    estimated_score TEXT NOT NULL DEFAULT '',
+    needs_revision INTEGER NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    issues_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_review_artifact ON review(artifact_id)
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2]
 
 
 def utcnow() -> str:

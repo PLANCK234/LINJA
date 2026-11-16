@@ -27,6 +27,7 @@ class Kind(StrEnum):
     BLOCKED = "blocked"
     ATTACHMENT_MISSING = "attachment_missing"
     CONNECTION = "connection"
+    LIMIT = "limit"
 
 
 RUN_KINDS = frozenset({Kind.SOLVER_UNFINISHED, Kind.NEEDS_USER, Kind.HUMAN_ONLY, Kind.AI_POLICY, Kind.BLOCKED})
@@ -75,6 +76,16 @@ def supersede_run_todos(conn: sqlite3.Connection, assignment_id: int, keep_run_i
         f"UPDATE todo SET status = 'superseded', resolved_at = ? WHERE assignment_id = ? AND status = 'open' "
         f"AND kind IN ({placeholders}) AND IFNULL(run_id, -1) != ?",
         (utcnow(), assignment_id, *RUN_KINDS, keep_run_id),
+    )
+    return cur.rowcount
+
+
+def supersede_all_run_todos(conn: sqlite3.Connection, assignment_id: int) -> int:
+    placeholders = ",".join("?" for _ in RUN_KINDS)
+    cur = conn.execute(
+        f"UPDATE todo SET status = 'superseded', resolved_at = ? WHERE assignment_id = ? AND status = 'open' "
+        f"AND kind IN ({placeholders})",
+        (utcnow(), assignment_id, *RUN_KINDS),
     )
     return cur.rowcount
 

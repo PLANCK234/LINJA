@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -25,7 +26,9 @@ from linja.core.states import IN_PROGRESS, State, transition
 from linja.i18n import t
 from linja.packs import loader
 from linja.roles import main as main_role
+from linja.roles import teacher as teacher_role
 from linja.roles.solver import StatusReview, review_status
+from linja.roles.teacher import TeacherReview
 from linja.workspace import paths
 from linja.workspace.extract import extract_text
 
@@ -56,6 +59,15 @@ class RunOutcome:
     state: State
     version: int | None = None
     message: str = ""
+
+
+@dataclass
+class SolveRound:
+    review: StatusReview
+    version: int | None
+    vdir: Path | None
+    backend_failed: bool  # the backend died or timed out without writing a status
+    failure: str = ""
 
 
 class RunLock:
@@ -200,6 +212,8 @@ class Orchestrator:
         scratch_root: Path,
         solver_timeout_s: int,
         fetch_file: FileFetcher | None = None,
+        max_run_tokens: int = 0,
+        max_run_minutes: int = 0,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -208,7 +222,10 @@ class Orchestrator:
         self.scratch_root = scratch_root
         self.solver_timeout_s = solver_timeout_s
         self.fetch_file = fetch_file
+        self.max_run_tokens = max_run_tokens
+        self.max_run_minutes = max_run_minutes
         self.usage = Usage()
+        self._started = time.monotonic()
 
     # ------------------------------------------------------------------ helpers
 
@@ -388,51 +405,15 @@ class Orchestrator:
         pack = self._choose_pack(analysis.category)
         self.conn.execute("UPDATE run SET pack_id = ?, pack_version = ? WHERE id = ?", (pack.id, pack.version, run_id))
 
-        # SOLVING --------------------------------------------------------------
+        self._check_limits_before_solving()
+
+        # SOLVING (round 1) ----------------------------------------------------
         self._step(run_id, aid, State.SOLVING)
-        data = [("Assignment", assignment_text)]
-        if analysis.rubric_excerpts:
-            data.append(
-                (
-                    "Grading criteria quoted from course material",
-                    "\n\n".join(q["quote"] for q in analysis.rubric_excerpts),
-                )
-            )
-        prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions)
-        (rdir / "final_prompt.md").write_text(prompt, encoding="utf-8")  # REQUIREMENTS §4.3: archive every prompt
-
-        work = self.scratch_root / "solver"
-        paths.safe_rmtree_within(work, self.scratch_root)
-        shutil.copytree(adir / "source", work / "source")
-        (work / "out").mkdir()
-        self.conn.execute("UPDATE run SET rounds = rounds + 1 WHERE id = ?", (run_id,))
-        result = self.solver.run(work, prompt, self.solver_timeout_s, rdir)
-        self.usage.add(result.usage)
-        review = review_status(work)
-        if (work / "status.json").is_file():
-            shutil.copy2(work / "status.json", rdir / "status.json")
-        (rdir / "review.json").write_text(json.dumps(asdict(review), ensure_ascii=False, indent=2), "utf-8")
-
-        version, vdir = None, None
-        if any((work / "out").iterdir()):
-            version, vdir = paths.next_version_dir(adir, "ai")
-            shutil.copytree(work / "out", vdir, ignore=shutil.ignore_patterns(*TOOL_CACHE_DIRS))
-            self.conn.execute(
-                "INSERT INTO artifact (assignment_id, run_id, origin, version, path, manifest_json, created_at) "
-                "VALUES (?, ?, 'ai', ?, ?, ?, ?)",
-                (aid, run_id, version, str(vdir), json.dumps(_manifest(vdir)), utcnow()),
-            )
-
-        if review.reported is None and (result.timed_out or (result.exit_code or 0) != 0):
+        rnd = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, None, None)
+        if rnd.backend_failed:
             # No status and the backend died or hit the limit: LINJA failed, not the assignment.
-            reason = "timeout" if result.timed_out else f"exit {result.exit_code}"
-            if result.error:
-                reason += f": {result.error}"
-            raise BackendError(f"solver produced no status ({reason})")
-        if result.timed_out:
-            review.problems.append(f"timed out after {self.solver_timeout_s}s")
-            if review.final == "DONE":
-                review.final = "PARTIAL"
+            raise BackendError(f"solver produced no status ({rnd.failure})")
+        review, version, vdir = rnd.review, rnd.version, rnd.vdir
 
         if review.final == "BLOCKED":
             self._step(run_id, aid, State.BLOCKED, reason="solver: blocked")
@@ -446,13 +427,174 @@ class Orchestrator:
         # distillation) cannot lose it.
         self._finalize_todos(run_id, aid, analysis, review)
 
-        # REVIEWING (Teacher arrives in M2) -------------------------------------
-        self._step(run_id, aid, State.REVIEWING)
-        record_event(self.conn, "review_skipped", "run", run_id, reason="teacher not implemented before M2")
+        # REVIEWING <-> SOLVING (§7 "Teacher 与修改轮") ---------------------------
+        teacher: TeacherReview | None = None
+        revisions = 0
+        while True:
+            self._step(run_id, aid, State.REVIEWING)
+            teacher = self._teacher_round(
+                run_id, adir, analysis, assignment_text, review, version, vdir, pack, revisions
+            )
+            if teacher is None or not teacher.wants_revision or revisions >= pack.max_rounds:
+                break
+            limit = self._limit_reason()
+            if limit:
+                record_event(self.conn, "revision_skipped_limit", "run", run_id, reason=limit)
+                todos.add(
+                    self.conn, todos.NewTodo(todos.Kind.LIMIT, "info", t("todo.limit", reason=limit)), aid, run_id
+                )
+                break
+            self._step(run_id, aid, State.SOLVING, reason=f"revision {revisions + 1}")
+            nxt = self._solve_round(
+                run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions + 2, vdir, teacher
+            )
+            if nxt.backend_failed or nxt.review.reported is None or nxt.review.final == "BLOCKED":
+                # A failed revision never replaces a usable version (§7).
+                record_event(
+                    self.conn, "revision_failed", "run", run_id, kept_version=version, reason=nxt.failure or "blocked"
+                )
+                self._step(run_id, aid, State.REVIEWING, reason=f"revision failed, keeping v{version}")
+                break
+            revisions += 1
+            review, version, vdir = nxt.review, nxt.version, nxt.vdir
+            self._finalize_todos(run_id, aid, analysis, review)
 
         # DISTILLING ------------------------------------------------------------
         self._step(run_id, aid, State.DISTILLING)
-        return self._distill_and_finish(run_id, aid, adir, assignment_text, pack, review, version, vdir)
+        return self._distill_and_finish(run_id, aid, adir, assignment_text, pack, review, version, vdir, teacher)
+
+    # ---------------------------------------------------------------- rounds
+
+    def _limit_reason(self) -> str | None:
+        tokens = self.usage.input_tokens + self.usage.output_tokens
+        if self.max_run_tokens and tokens >= self.max_run_tokens:
+            return f"tokens {tokens} >= {self.max_run_tokens}"
+        minutes = (time.monotonic() - self._started) / 60
+        if self.max_run_minutes and minutes >= self.max_run_minutes:
+            return f"minutes {minutes:.0f} >= {self.max_run_minutes}"
+        return None
+
+    def _check_limits_before_solving(self) -> None:
+        limit = self._limit_reason()
+        if limit:
+            raise BackendError(f"run limit reached before solving: {limit}")
+
+    def _solve_round(
+        self,
+        run_id: int,
+        aid: int,
+        adir: Path,
+        rdir: Path,
+        pack: loader.Pack,
+        analysis: main_role.Analysis,
+        assignment_text: str,
+        round_no: int,
+        base: Path | None,
+        feedback: TeacherReview | None,
+    ) -> SolveRound:
+        data = [("Assignment", assignment_text)]
+        if analysis.rubric_excerpts:
+            criteria = "\n\n".join(q["quote"] for q in analysis.rubric_excerpts)
+            data.append(("Grading criteria quoted from course material", criteria))
+        if feedback is not None:
+            data.append(
+                ("Teacher feedback on your previous version (revise ./out/ accordingly)", feedback.feedback_text())
+            )
+        prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions)
+        suffix = "" if round_no == 1 else f"-r{round_no}"
+        (rdir / f"final_prompt{suffix}.md").write_text(prompt, encoding="utf-8")  # REQUIREMENTS §4.3
+
+        work = self.scratch_root / "solver"
+        paths.safe_rmtree_within(work, self.scratch_root)
+        shutil.copytree(adir / "source", work / "source")
+        if base is not None:
+            shutil.copytree(base, work / "out")  # revise starting from the previous version
+        else:
+            (work / "out").mkdir()
+        self.conn.execute("UPDATE run SET rounds = rounds + 1 WHERE id = ?", (run_id,))
+        result = self.solver.run(
+            work, prompt, self.solver_timeout_s, rdir if round_no == 1 else rdir / f"round{round_no}"
+        )
+        self.usage.add(result.usage)
+        review = review_status(work)
+        if (work / "status.json").is_file():
+            shutil.copy2(work / "status.json", rdir / f"status{suffix}.json")
+        (rdir / f"review{suffix}.json").write_text(json.dumps(asdict(review), ensure_ascii=False, indent=2), "utf-8")
+
+        version, vdir = None, None
+        if any((work / "out").iterdir()):
+            version, vdir = paths.next_version_dir(adir, "ai")
+            shutil.copytree(work / "out", vdir, ignore=shutil.ignore_patterns(*TOOL_CACHE_DIRS))
+            self.conn.execute(
+                "INSERT INTO artifact (assignment_id, run_id, origin, version, path, manifest_json, created_at) "
+                "VALUES (?, ?, 'ai', ?, ?, ?, ?)",
+                (aid, run_id, version, str(vdir), json.dumps(_manifest(vdir)), utcnow()),
+            )
+        died = result.timed_out or (result.exit_code or 0) != 0
+        failure = ""
+        if died:
+            failure = "timeout" if result.timed_out else f"exit {result.exit_code}"
+            if result.error:
+                failure += f": {result.error}"
+        if result.timed_out and review.reported is not None:
+            review.problems.append(f"timed out after {self.solver_timeout_s}s")
+            if review.final == "DONE":
+                review.final = "PARTIAL"
+        return SolveRound(review, version, vdir, died and review.reported is None, failure)
+
+    def _teacher_round(
+        self,
+        run_id: int,
+        adir: Path,
+        analysis: main_role.Analysis,
+        assignment_text: str,
+        review: StatusReview,
+        version: int | None,
+        vdir: Path | None,
+        pack: loader.Pack,
+        revisions: int,
+    ) -> TeacherReview | None:
+        sections = [("Assignment", assignment_text)]
+        if analysis.rubric_excerpts:
+            sections.append(("Grading criteria", "\n\n".join(q["quote"] for q in analysis.rubric_excerpts)))
+        report = {
+            "status": review.final,
+            "summary": review.summary,
+            "unfinished": review.unfinished,
+            "needs_user": review.needs_user,
+        }
+        sections.append(("Solver report", json.dumps(report, ensure_ascii=False)))
+        if vdir is not None:
+            sections.append(("Files in the submission draft", "\n".join(str(m["path"]) for m in _manifest(vdir))))
+            sections += _deliverable_sections(vdir)
+        try:
+            teacher = teacher_role.review(self.chat, sections, pack.review)
+        except BackendError as err:
+            # Grading is advisory: a failed Teacher never discards the answer (§7).
+            record_event(self.conn, "teacher_failed", "run", run_id, error=str(err)[:300])
+            return None
+        self.usage.add(teacher.usage)
+        artifact = self.conn.execute(
+            "SELECT id FROM artifact WHERE run_id = ? AND version IS ? AND origin = 'ai'", (run_id, version)
+        ).fetchone()
+        self.conn.execute(
+            "INSERT INTO review (artifact_id, run_id, round, estimated_score, needs_revision, summary, issues_json, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                artifact["id"] if artifact else None,
+                run_id,
+                revisions + 1,
+                teacher.estimated_score,
+                int(teacher.needs_revision),
+                teacher.summary,
+                json.dumps(teacher.issues, ensure_ascii=False),
+                utcnow(),
+            ),
+        )
+        out = adir / ".linja" / "runs" / str(run_id) / f"teacher-{revisions + 1}.json"
+        out.write_text(json.dumps(asdict(teacher), ensure_ascii=False, indent=2), "utf-8")
+        record_event(self.conn, "teacher_reviewed", "run", run_id, round=revisions + 1, revise=teacher.wants_revision)
+        return teacher
 
     def _distill_and_finish(
         self,
@@ -464,11 +606,15 @@ class Orchestrator:
         review: StatusReview,
         version: int | None,
         vdir: Path | None,
+        teacher: TeacherReview | None = None,
     ) -> RunOutcome:
         status_text = json.dumps(
             {"status": review.final, "summary": review.summary, "unfinished": review.unfinished}, ensure_ascii=False
         )
         distill_sections = [("Assignment", assignment_text), ("Solver report", status_text)]
+        if teacher is not None:
+            # REQUIREMENTS §4.6: "where marks are easily lost" draws on the Teacher's view.
+            distill_sections.append(("Teacher review", teacher.feedback_text()))
         if vdir is not None:
             distill_sections += _deliverable_sections(vdir)
         text, usage = main_role.distill(self.chat, distill_sections, pack.distill, t("ai.output_language"))
@@ -505,7 +651,8 @@ class Orchestrator:
         for q in analysis.ai_policy_excerpts:
             # Verbatim, attributed, no judgement and no drafted declaration (REQUIREMENTS §4.5).
             new.append(todos.NewTodo(todos.Kind.AI_POLICY, "info", t("todo.ai_policy"), q["quote"], q["source"]))
+        # Replace all earlier run TODOs: previous runs and earlier rounds of this run.
+        todos.supersede_all_run_todos(self.conn, aid)
         for item in new:
             todos.add(self.conn, item, aid, run_id)
-        todos.supersede_run_todos(self.conn, aid, run_id)
         todos.write_todo_md(self.conn, aid)
