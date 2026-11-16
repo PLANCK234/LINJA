@@ -1,0 +1,19 @@
+[package]
+name = "linja-window-spike"
+version = "0.1.0"
+description = "LINJA M0 item 4: can a Tauri window log in to Canvas and read pages and cookies?"
+license = "AGPL-3.0-only"
+edition = "2024"
+rust-version = "1.90"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "linja_window_spike_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.5" }
+
+[dependencies]
+tauri = { version = "2.12.6" }
