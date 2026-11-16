@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { t } from "./i18n";
 import { AssignmentDetailPage } from "./pages/AssignmentDetail";
 import { AssignmentsPage } from "./pages/Assignments";
+import { FilesPage } from "./pages/Files";
+import { SettingsPage } from "./pages/Settings";
 import { TodayPage } from "./pages/Today";
 
 /** Hash routes keep the static build servable from any path without a router dependency. */
@@ -29,7 +31,8 @@ export function App() {
   let page;
   if (detail?.[1]) page = <AssignmentDetailPage id={Number(detail[1])} />;
   else if (route === "/assignments") page = <AssignmentsPage />;
-  else if (route === "/files" || route === "/settings") page = <p className="muted">{t("placeholder")}</p>;
+  else if (route === "/files") page = <FilesPage />;
+  else if (route === "/settings") page = <SettingsPage />;
   else page = <TodayPage />;
 
   return (

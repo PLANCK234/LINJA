@@ -91,8 +91,21 @@ function TaskTab({ docs }: { docs: Documents | null }) {
 }
 
 function AnswersTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) {
-  if (a.versions.length === 0) return <p className="muted">{t("detail.noVersions")}</p>;
+  const [note, setNote] = useState<string | null>(null);
+  const run = (p: Promise<unknown>, ok?: string) =>
+    void p
+      .then(() => {
+        setNote(ok ?? null);
+        reload();
+      })
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
   return (
+    <div className="stack">
+      <MinePanel aid={a.id} onAction={run} />
+      {note && <p role="status">{note}</p>}
+      {a.versions.length === 0 ? (
+        <p className="muted">{t("detail.noVersions")}</p>
+      ) : (
     <ul className="list">
       {[...a.versions].reverse().map((v) => (
         <li key={v.id} className="card">
@@ -112,9 +125,51 @@ function AnswersTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) 
             )}
           </div>
           <span className="muted mono small">{v.path}</span>
+          <div className="card-row">
+            {v.origin === "ai" && (
+              <button className="button" type="button" onClick={() => run(api.mineSeed(a.id, v.id))}>
+                {t("mine.seed")}
+              </button>
+            )}
+            <button className="button" type="button" onClick={() => run(api.requestReview(v.id), t("mine.reviewQueued"))}>
+              {t("mine.requestReview")}
+            </button>
+          </div>
         </li>
       ))}
     </ul>
+      )}
+    </div>
+  );
+}
+
+/** The student's working folder: LINJA only watches it and saves copies on request. */
+function MinePanel({ aid, onAction }: { aid: number; onAction: (p: Promise<unknown>) => void }) {
+  const mine = useData(() => api.mine(aid), [aid]);
+  const m = mine.data;
+  if (!m) return null;
+  return (
+    <div className="card">
+      <h2>{t("mine.title")}</h2>
+      <span className="muted small">
+        {t("mine.where", { path: "" })}
+        <span className="mono">{m.draft_path}</span>
+      </span>
+      {m.seeded_from && <span className="muted small">{t("mine.seededFrom", { n: m.seeded_from.version })}</span>}
+      <div className="card-row">
+        <span className={m.unsaved_changes ? "attention" : "muted"}>
+          {m.files === 0 ? t("mine.empty") : m.unsaved_changes ? t("mine.unsaved") : t("mine.clean")}
+        </span>
+        <button
+          className="button"
+          type="button"
+          disabled={!m.unsaved_changes}
+          onClick={() => onAction(api.mineSnapshot(aid).then(mine.reload))}
+        >
+          {t("mine.snapshot")}
+        </button>
+      </div>
+    </div>
   );
 }
 

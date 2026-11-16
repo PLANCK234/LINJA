@@ -49,6 +49,10 @@ class PolicyBody(BaseModel):
     minutes: int = 0
 
 
+class LoginBody(BaseModel):
+    secret: str = Field(min_length=1, max_length=20_000)
+
+
 class SyncBody(BaseModel):
     courses: list[str] | None = None
 
@@ -237,6 +241,17 @@ def create_app(
         except Exception as err:
             raise translate(err) from err
         return rep.__dict__
+
+    @app.post("/api/sources/canvas/login", dependencies=[Auth])
+    def canvas_login(body: LoginBody) -> dict[str, Any]:
+        try:
+            return services.canvas_login(ctx, body.secret)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.delete("/api/sources/canvas/login", dependencies=[Auth])
+    def canvas_logout() -> dict[str, Any]:
+        return services.canvas_logout(ctx)
 
     @app.get("/api/settings", dependencies=[Auth])
     def settings() -> dict[str, Any]:

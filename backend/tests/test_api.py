@@ -210,3 +210,42 @@ def test_web_follows_design_checklist() -> None:
     for key, text in copy.items():
         assert "!" not in text and "！" not in text, key
         assert not re.search(r"[\U0001F300-\U0001FAFF]", text), key
+
+
+def test_canvas_login_validates_then_stores_in_keychain_only(
+    client: TestClient, ctx: services.Context, fake_keyring: Any, home: Path
+) -> None:
+    from linja.sources.canvas_api import CanvasError, ErrorKind
+
+    class Probe:
+        def __init__(self, base_url: str, auth: str, secret: str) -> None:
+            self.secret = secret
+
+        def list_courses(self) -> list[dict[str, Any]]:
+            if self.secret != "good-cookie-value":
+                raise CanvasError(ErrorKind.AUTH, "HTTP 401")
+            return [{"id": 1}, {"id": 2}]
+
+    ctx.client_factory = Probe
+    assert client.post("/api/sources/canvas/login", json={"secret": "x"}, headers=H).status_code == 412  # no URL
+    client.patch("/api/settings", json={"canvas.base_url": "https://canvas.example.edu"}, headers=H)
+    r = client.post("/api/sources/canvas/login", json={"secret": "wrong"}, headers=H)
+    assert r.status_code == 422 and "wrong" not in r.text
+    assert fake_keyring.store == {}
+    r = client.post("/api/sources/canvas/login", json={"secret": "good-cookie-value"}, headers=H)
+    assert r.json() == {"logged_in": True, "courses": 2}
+    assert "good-cookie-value" in "".join(fake_keyring.store.values())
+    # The secret must not leak into config, events or the settings response (rule 9).
+    assert "good-cookie-value" not in (home / "config.json").read_text("utf-8")
+    events = ctx.connect().execute("SELECT payload FROM event").fetchall()
+    assert all("good-cookie-value" not in e["payload"] for e in events)
+    assert "good-cookie-value" not in client.get("/api/settings", headers=H).text
+    assert client.delete("/api/sources/canvas/login", headers=H).json() == {"logged_in": False}
+    assert fake_keyring.store == {}
+
+
+def test_sync_interval_setting(client: TestClient) -> None:
+    assert (
+        client.patch("/api/settings", json={"sync_interval_hours": 2.5}, headers=H).json()["sync_interval_hours"] == 2.5
+    )
+    assert client.patch("/api/settings", json={"sync_interval_hours": -1}, headers=H).status_code == 422

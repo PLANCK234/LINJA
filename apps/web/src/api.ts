@@ -65,6 +65,36 @@ export type Today = {
   recently_finished: { run_id: number; status: string; finished_at: string; assignment_id: number; title: string; course_code: string }[];
 };
 
+export type Settings = {
+  trigger: "ask" | "manual";
+  workspace: string;
+  sync_interval_hours: number;
+  canvas: { base_url: string; auth: "token" | "cookie"; logged_in: boolean };
+  backend: { kind: string; model: string | null; max_run_tokens: number; max_run_minutes: number };
+  packs: string[];
+};
+
+export type FileEntry = {
+  id: number;
+  origin: "ai" | "user" | "mixed";
+  version: number;
+  path: string;
+  is_candidate: number;
+  created_at: string;
+  assignment_id: number;
+  title: string;
+  course_code: string;
+  manifest: { path: string; size: number }[];
+};
+
+export type MineStatus = {
+  draft_path: string;
+  exists: boolean;
+  files: number;
+  unsaved_changes: boolean;
+  seeded_from: { artifact_id: number; origin: string; version: number } | null;
+};
+
 export type Documents = { task: string; study: { name: string; text: string }[]; attachments: string[] };
 
 export class AuthError extends Error {}
@@ -122,6 +152,16 @@ export const api = {
   setFallback: (id: number, mode: Fallback["mode"], minutes: number) =>
     call<Fallback>("PUT", `/api/assignments/${id}/fallback`, { mode, minutes }),
   todoDone: (id: number) => call<{ done: number }>("POST", `/api/todos/${id}/done`),
+  files: () => call<FileEntry[]>("GET", "/api/files"),
+  settings: () => call<Settings>("GET", "/api/settings"),
+  updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
+  canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),
+  canvasLogout: () => call<{ logged_in: boolean }>("DELETE", "/api/sources/canvas/login"),
+  sync: () => call<{ new: number; changed: number; unchanged: number }>("POST", "/api/sources/canvas/sync", {}),
+  mine: (id: number) => call<MineStatus>("GET", `/api/assignments/${id}/mine`),
+  mineSeed: (id: number, artifactId: number) => call<MineStatus>("POST", `/api/assignments/${id}/mine/seed/${artifactId}`),
+  mineSnapshot: (id: number) => call<{ artifact_id: number; version: number }>("POST", `/api/assignments/${id}/mine/snapshot`),
+  requestReview: (artifactId: number) => call<{ request_id: number }>("POST", `/api/artifacts/${artifactId}/review`),
 };
 
 /** Re-run `onChange` whenever the backend records an event (SSE, no polling). */
@@ -140,6 +180,8 @@ export function subscribe(onChange: () => void): () => void {
   source.addEventListener("run_finished", handler);
   source.addEventListener("submission_status", handler);
   source.addEventListener("teacher_reviewed", handler);
+  source.addEventListener("mine_changed", handler);
+  source.addEventListener("mine_snapshot", handler);
   return () => {
     window.clearTimeout(timer);
     source.close();

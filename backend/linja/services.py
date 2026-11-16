@@ -50,6 +50,8 @@ class Context:
     backend_factory: Callable[[cfgmod.Config, Path], Any] | None = None
     # No real submission target yet (ARCHITECTURE §12); tests inject a fake.
     target_factory: Callable[[], Any] | None = None
+    # Builds a client from a candidate secret to validate it before storing (tests inject a fake).
+    client_factory: Callable[[str, str, str], Any] = CanvasClient
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -271,6 +273,7 @@ EDITABLE = {
     "backend.max_run_minutes": ("backend.max_run_minutes", int),
     "canvas.base_url": ("canvas.base_url", None),
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
+    "sync_interval_hours": ("sync_interval_hours", float),
 }
 
 
@@ -280,6 +283,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
     return {
         "trigger": cfg.trigger,
         "workspace": cfg.workspace,
+        "sync_interval_hours": cfg.sync_interval_hours,
         "canvas": {"base_url": cfg.canvas.base_url, "auth": cfg.canvas.auth, "logged_in": canvas is not None},
         "backend": {
             "kind": cfg.backend.kind,
@@ -301,6 +305,10 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"'{key}' must be one of {sorted(rule)}")
         if rule is int and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
             raise ValueError(f"'{key}' must be a non-negative integer")
+        if rule is float:
+            if not isinstance(value, int | float) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"'{key}' must be a non-negative number")
+            value = float(value)
         if key == "canvas.base_url":
             value = origin_of(str(value))
         target: Any = cfg
@@ -470,3 +478,34 @@ def list_files(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "ORDER BY ar.created_at DESC, ar.id DESC"
         )
     ]
+
+
+# -------------------------------------------------------------- canvas login
+
+
+def canvas_login(ctx: Context, secret: str) -> dict[str, Any]:
+    """Validate a pasted token or Cookie header against Canvas, then keep it in the OS
+    keychain only (AGENTS.md rule 9). The secret is never logged, returned or evented."""
+    from linja.sources.canvas_api import CanvasError
+
+    cfg = ctx.load_config()
+    if not cfg.canvas.base_url:
+        raise NotConfigured("canvas url")
+    if not secret.strip():
+        raise ValueError("empty secret")
+    client = ctx.client_factory(cfg.canvas.base_url, cfg.canvas.auth, secret)
+    try:
+        courses = client.list_courses()
+    except CanvasError as err:
+        raise ValueError(f"Canvas did not accept it ({err.kind})") from err
+    host = origin_of(cfg.canvas.base_url).removeprefix("https://")
+    secrets.set(secrets.canvas_secret_name(host, cfg.canvas.auth), secret)
+    return {"logged_in": True, "courses": len(courses)}
+
+
+def canvas_logout(ctx: Context) -> dict[str, Any]:
+    cfg = ctx.load_config()
+    if cfg.canvas.base_url:
+        host = origin_of(cfg.canvas.base_url).removeprefix("https://")
+        secrets.delete(secrets.canvas_secret_name(host, cfg.canvas.auth))
+    return {"logged_in": False}

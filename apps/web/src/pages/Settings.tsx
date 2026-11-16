@@ -1,0 +1,167 @@
+import { useEffect, useState } from "react";
+import { api, type Settings } from "../api";
+import { t } from "../i18n";
+import { useData } from "../useData";
+import { Feedback } from "./Feedback";
+
+/** Settings: Canvas, when to start, AI limits (DESIGN.md §5). Secrets go straight to the
+ * backend, which keeps them only in the OS keychain; this page never stores them. */
+export function SettingsPage() {
+  const { data, error, authError, reload } = useData(api.settings, []);
+  if (!data) return <Feedback error={error} authError={authError} />;
+  return (
+    <div>
+      <h1>{t("settings.title")}</h1>
+      <p className="muted mono small">{t("settings.workspace", { path: data.workspace })}</p>
+      <CanvasSection s={data} reload={reload} />
+      <GeneralSection s={data} reload={reload} />
+    </div>
+  );
+}
+
+function CanvasSection({ s, reload }: { s: Settings; reload: () => void }) {
+  const [url, setUrl] = useState(s.canvas.base_url);
+  const [auth, setAuth] = useState(s.canvas.auth);
+  const [secret, setSecret] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+
+  const saveConnection = async () => {
+    try {
+      await api.updateSettings({ "canvas.base_url": url, "canvas.auth": auth });
+      if (secret.trim()) {
+        const r = await api.canvasLogin(secret);
+        setMessage(t("settings.loginOk", { n: r.courses }));
+      } else {
+        setMessage(t("settings.saved"));
+      }
+    } catch (e) {
+      setMessage(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      setSecret(""); // never keep the secret in page state longer than needed
+      reload();
+    }
+  };
+
+  const sync = async () => {
+    try {
+      const r = await api.sync();
+      setMessage(t("settings.syncDone", { new: r.new, changed: r.changed }));
+    } catch (e) {
+      setMessage(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+    }
+  };
+
+  return (
+    <section className="section" aria-labelledby="canvas">
+      <h2 id="canvas">{t("settings.canvas")}</h2>
+      <div className="card">
+        <p className={s.canvas.logged_in ? "status status-done" : "muted"}>
+          {s.canvas.logged_in ? t("settings.loggedIn") : t("settings.loggedOut")}
+        </p>
+        <label className="field">
+          {t("settings.canvasUrl")}
+          <input className="input" type="url" value={url} placeholder="https://school.instructure.com" onChange={(e) => setUrl(e.target.value)} />
+        </label>
+        <fieldset className="field">
+          <legend>{t("settings.auth")}</legend>
+          {(["cookie", "token"] as const).map((a) => (
+            <label key={a}>
+              <input type="radio" name="auth" checked={auth === a} onChange={() => setAuth(a)} /> {t(`settings.auth.${a}`)}
+            </label>
+          ))}
+        </fieldset>
+        <label className="field">
+          {t("settings.secret")}
+          <input className="input mono" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <span className="muted small">{t("settings.secretHint")}</span>
+        </label>
+        <div className="card-row">
+          <button className="button button-primary" type="button" onClick={() => void saveConnection()}>
+            {t("settings.login")}
+          </button>
+          {s.canvas.logged_in && (
+            <>
+              <button className="button" type="button" onClick={() => void sync()}>
+                {t("settings.syncNow")}
+              </button>
+              <button className="button" type="button" onClick={() => void api.canvasLogout().then(reload)}>
+                {t("settings.logout")}
+              </button>
+            </>
+          )}
+        </div>
+        {message && <p role="status">{message}</p>}
+      </div>
+    </section>
+  );
+}
+
+function GeneralSection({ s, reload }: { s: Settings; reload: () => void }) {
+  const [form, setForm] = useState({
+    trigger: s.trigger,
+    sync_interval_hours: s.sync_interval_hours,
+    model: s.backend.model ?? "",
+    max_run_tokens: s.backend.max_run_tokens,
+    max_run_minutes: s.backend.max_run_minutes,
+  });
+  const [saved, setSaved] = useState<string | null>(null);
+  useEffect(() => setSaved(null), [form]);
+
+  const save = () =>
+    void api
+      .updateSettings({
+        trigger: form.trigger,
+        sync_interval_hours: form.sync_interval_hours,
+        "backend.model": form.model,
+        "backend.max_run_tokens": form.max_run_tokens,
+        "backend.max_run_minutes": form.max_run_minutes,
+      })
+      .then(() => {
+        setSaved(t("settings.saved"));
+        reload();
+      })
+      .catch((e: unknown) => setSaved(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+
+  const num = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm({ ...form, [key]: Number(e.target.value) });
+
+  return (
+    <section className="section" aria-labelledby="general">
+      <h2 id="general">{t("settings.ai")}</h2>
+      <div className="card">
+        <fieldset className="field">
+          <legend>{t("settings.trigger")}</legend>
+          {(["ask", "manual"] as const).map((v) => (
+            <label key={v}>
+              <input type="radio" name="trigger" checked={form.trigger === v} onChange={() => setForm({ ...form, trigger: v })} />{" "}
+              {t(`settings.trigger.${v}`)}
+            </label>
+          ))}
+        </fieldset>
+        <label className="field">
+          {t("settings.syncInterval")}
+          <input className="input" type="number" min={0} step={0.5} value={form.sync_interval_hours} onChange={num("sync_interval_hours")} />
+        </label>
+        <label className="field">
+          {t("settings.model")}
+          <input className="input mono" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+        </label>
+        <label className="field">
+          {t("settings.maxTokens")}
+          <input className="input" type="number" min={0} value={form.max_run_tokens} onChange={num("max_run_tokens")} />
+        </label>
+        <label className="field">
+          {t("settings.maxMinutes")}
+          <input className="input" type="number" min={0} value={form.max_run_minutes} onChange={num("max_run_minutes")} />
+        </label>
+        <p className="muted small">{t("settings.packs", { names: s.packs.join(", ") })}</p>
+        <div className="card-row">
+          <button className="button button-primary" type="button" onClick={save}>
+            {t("settings.save")}
+          </button>
+          {saved && <span role="status">{saved}</span>}
+        </div>
+      </div>
+    </section>
+  );
+}
