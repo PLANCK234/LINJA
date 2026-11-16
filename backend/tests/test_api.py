@@ -193,3 +193,23 @@ def test_serve_refuses_public_address_without_token(home: Path, monkeypatch: pyt
     monkeypatch.delenv("LINJA_API_TOKEN", raising=False)
     assert cli.main(["serve", "--host", "0.0.0.0"]) == 2
     assert "LINJA_API_TOKEN" in capsys.readouterr().err
+
+
+def test_candidate_submit_and_fallback_endpoints(client: TestClient, ctx: services.Context) -> None:
+    aid = client.post("/api/assignments", json={"title": "T", "text": "x"}, headers=H).json()["id"]
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    version = client.get(f"/api/assignments/{aid}", headers=H).json()["versions"][0]
+    assert client.post(f"/api/assignments/{aid}/candidate/{version['id']}", headers=H).status_code == 200
+    assert client.post(f"/api/assignments/{aid}/candidate/9999", headers=H).status_code == 404
+    # Clear the informational local TODO is not required (info does not block); no target -> unsupported.
+    r = client.post(f"/api/assignments/{aid}/submit", headers=H).json()
+    assert r["outcome"] == "UNSUPPORTED"  # nothing is ever written without a verified target
+    assert any(t["kind"] == "submit_manually" for t in client.get("/api/todos", headers=H).json())
+
+    r = client.put(f"/api/assignments/{aid}/fallback", json={"mode": "before_deadline", "minutes": 30}, headers=H)
+    assert r.status_code == 200 and r.json()["mode"] == "before_deadline" and "can_resubmit_later" in r.json()
+    bad = {"mode": "before_deadline", "minutes": 0}
+    assert client.put(f"/api/assignments/{aid}/fallback", json=bad, headers=H).status_code == 422
+    assert client.put(f"/api/teams/{aid}/fallback", json={"mode": "off"}, headers=H).status_code == 404
+    assert client.get(f"/api/assignments/{aid}/fallback", headers=H).json()["minutes"] == 30

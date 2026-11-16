@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from linja import __version__, services
 from linja.scheduler.executor import Executor
+from linja.scheduler.scheduler import Scheduler
 from linja.scheduler.sync import SyncAuthError
 from linja.sources import local
 from linja.sources.canvas_api import CanvasError
@@ -41,6 +42,11 @@ class LocalAssignmentBody(BaseModel):
     due_at: str | None = None
 
 
+class PolicyBody(BaseModel):
+    mode: str
+    minutes: int = 0
+
+
 class SyncBody(BaseModel):
     courses: list[str] | None = None
 
@@ -49,17 +55,21 @@ def create_app(ctx: services.Context, token: str, run_workers: bool = True) -> F
     if len(token) < 16:
         raise ValueError("API token too short")
     executor = Executor(ctx)
+    scheduler = Scheduler(ctx, target_factory=ctx.submission_target)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if run_workers:
             executor.start()
+            scheduler.start()
         yield
         if run_workers:
+            scheduler.stop()
             executor.stop()
 
     app = FastAPI(title="LINJA", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.executor = executor
+    app.state.scheduler = scheduler
 
     def check(supplied: str | None) -> None:
         if not supplied or not hmac.compare_digest(supplied, token):
@@ -130,6 +140,36 @@ def create_app(ctx: services.Context, token: str, run_workers: bool = True) -> F
         except Exception as err:
             raise translate(err) from err
         return {"id": aid}
+
+    @app.post("/api/assignments/{aid}/candidate/{artifact_id}", dependencies=[Auth])
+    def candidate(aid: int, artifact_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            services.set_candidate(c, aid, artifact_id)
+        except Exception as err:
+            raise translate(err) from err
+        return {"candidate": artifact_id}
+
+    @app.post("/api/assignments/{aid}/submit", dependencies=[Auth])
+    def submit_route(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.submit_now(ctx, c, aid)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.put("/api/{scope}s/{scope_id}/fallback", dependencies=[Auth])
+    def fallback(scope: str, scope_id: int, body: PolicyBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        if scope not in ("course", "assignment"):
+            raise HTTPException(404, "unknown scope")
+        try:
+            return services.set_fallback(c, scope, scope_id, body.mode, body.minutes)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.get("/api/{scope}s/{scope_id}/fallback", dependencies=[Auth])
+    def fallback_get(scope: str, scope_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        if scope not in ("course", "assignment"):
+            raise HTTPException(404, "unknown scope")
+        return services.fallback_info(c, scope, scope_id)
 
     @app.get("/api/todos", dependencies=[Auth])
     def todo_list(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:

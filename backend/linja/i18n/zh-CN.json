@@ -42,6 +42,10 @@
   "todo.recheck_failed": "复核未通过，这部分不能算完成：{problem}",
   "todo.local_submit": "这份作业是你手动添加的，LINJA 无法替你提交，完成后请自己提交。",
   "todo.limit": "这次运行达到了设定的上限（{reason}），没有继续修改。可以调整上限后重新运行。",
+  "todo.submit_manually": "LINJA 目前还不能替你提交到 Canvas。请自己提交选定的版本，提交后把这一项标为完成。",
+  "todo.unconfirmed": "提交未确认，请到 Canvas 查看是否已经交上。",
+  "todo.fallback_missed": "兜底提交的时间点已经错过（截止已过，可能是电脑在休眠），没有提交。请到 Canvas 查看。",
+  "todo.fallback_blocked": "兜底提交暂停了：还有需要你处理的事。处理完后会在截止前再尝试。",
   "todo.unfinished": "未完成：{item}。原因：{reason}",
 
   "cli.description": "LINJA：从 Canvas 取作业，AI 能做的做好，做不了的整理成待办。",

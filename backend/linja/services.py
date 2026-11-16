@@ -48,6 +48,8 @@ class Context:
     save_config: Callable[[cfgmod.Config], Path] = cfgmod.save
     canvas_factory: Callable[[cfgmod.Config], CanvasClient | None] | None = None
     backend_factory: Callable[[cfgmod.Config, Path], Any] | None = None
+    # No real submission target yet (ARCHITECTURE §12); tests inject a fake.
+    target_factory: Callable[[], Any] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -68,6 +70,9 @@ class Context:
         host = origin_of(cfg.canvas.base_url).removeprefix("https://")
         secret = secrets.get(secrets.canvas_secret_name(host, cfg.canvas.auth))
         return CanvasClient(cfg.canvas.base_url, cfg.canvas.auth, secret) if secret else None
+
+    def submission_target(self) -> Any:
+        return self.target_factory() if self.target_factory is not None else None
 
     def backend(self, cfg: cfgmod.Config) -> Any:
         if self.backend_factory is not None:
@@ -298,3 +303,74 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
         setattr(target, leaf, value if value != "" else None if leaf == "model" else value)
     ctx.save_config(cfg)
     return get_settings(ctx)
+
+
+# ---------------------------------------------------------------- submission
+
+
+def set_candidate(conn: sqlite3.Connection, aid: int, artifact_id: int) -> None:
+    from linja.submission import service as submission
+
+    try:
+        submission.set_candidate(conn, aid, artifact_id)
+    except LookupError as err:
+        raise NotFound(str(err)) from err
+
+
+def submit_now(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    """Manual submission (REQUIREMENTS §4.8: the user may submit any version at any time)."""
+    from linja.submission import service as submission
+
+    if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
+        raise NotFound(f"assignment {aid}")
+    result = submission.submit(conn, aid, "manual", ctx.submission_target())
+    return {"outcome": result.outcome.value, "reason": result.reason, "submission_id": result.submission_id}
+
+
+POLICY_MODES = {"off", "on_done", "before_deadline"}
+
+
+def set_fallback(conn: sqlite3.Connection, scope: str, scope_id: int, mode: str, minutes: int = 0) -> dict[str, Any]:
+    if scope not in ("course", "assignment"):
+        raise ValueError("scope must be course or assignment")
+    if mode not in POLICY_MODES:
+        raise ValueError(f"mode must be one of {sorted(POLICY_MODES)}")
+    if mode == "before_deadline" and (not isinstance(minutes, int) or minutes <= 0):
+        raise ValueError("before_deadline needs minutes > 0")
+    table = "course" if scope == "course" else "assignment"
+    if conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (scope_id,)).fetchone() is None:
+        raise NotFound(f"{scope} {scope_id}")
+    conn.execute(
+        "INSERT INTO fallback_policy (scope, scope_id, mode, minutes, updated_at) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT (scope, scope_id) DO UPDATE SET mode = excluded.mode, minutes = excluded.minutes, "
+        "updated_at = excluded.updated_at",
+        (scope, scope_id, mode, minutes if mode == "before_deadline" else 0, db.utcnow()),
+    )
+    from linja.core.db import record_event
+
+    record_event(conn, "fallback_policy_set", scope, scope_id, mode=mode, minutes=minutes)
+    return fallback_info(conn, scope, scope_id)
+
+
+def fallback_info(conn: sqlite3.Connection, scope: str, scope_id: int) -> dict[str, Any]:
+    """What the user must be told when turning fallback on (REQUIREMENTS §4.8): when it
+    submits, which version, how many attempts are allowed and whether a later
+    submission can replace an earlier one."""
+    row = conn.execute(
+        "SELECT mode, minutes FROM fallback_policy WHERE scope = ? AND scope_id = ?", (scope, scope_id)
+    ).fetchone()
+    info: dict[str, Any] = {
+        "scope": scope,
+        "scope_id": scope_id,
+        "mode": row["mode"] if row else "off",
+        "minutes": row["minutes"] if row else 0,
+        "submits": "the version you marked as submission candidate",
+        "pauses_when": "any blocking TODO is open",
+        "computer_must_be_awake": True,  # REQUIREMENTS §9: nothing runs while the computer sleeps
+    }
+    if scope == "assignment":
+        a = conn.execute("SELECT allowed_attempts FROM assignment WHERE id = ?", (scope_id,)).fetchone()
+        attempts = a["allowed_attempts"] if a else None
+        info["allowed_attempts"] = attempts
+        info["can_resubmit_later"] = attempts in (None, -1) or (isinstance(attempts, int) and attempts > 1)
+    return info

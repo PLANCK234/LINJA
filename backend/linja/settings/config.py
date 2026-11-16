@@ -52,6 +52,7 @@ class Config:
     workspace: str = field(default_factory=lambda: str(Path.home() / "LINJA"))
     trigger: TriggerMode = "ask"
     packs_dir: str = ""  # empty: the repository's packs/
+    sync_interval_hours: float = 6.0  # ARCHITECTURE §11; 0 disables automatic sync
     canvas: CanvasSettings = field(default_factory=CanvasSettings)
     backend: BackendSettings = field(default_factory=BackendSettings)
 
@@ -74,6 +75,7 @@ def load() -> Config:
         workspace=raw.get("workspace", Config().workspace),
         trigger=raw.get("trigger", "ask"),
         packs_dir=raw.get("packs_dir", ""),
+        sync_interval_hours=raw.get("sync_interval_hours", 6.0),
         canvas=CanvasSettings(**raw.get("canvas", {})),
         backend=BackendSettings(**raw.get("backend", {})),
     )

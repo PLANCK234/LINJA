@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -121,7 +122,8 @@ def test_source_module_has_no_write_path() -> None:
         src = f.read_text("utf-8")
         for verb in ("POST", "PUT", "PATCH", "DELETE"):
             assert f'method="{verb}"' not in src, f
-        assert "def submit" not in src, f
+        # Outside linja/submission, the only allowed way to submit is the submission service itself.
+        assert re.findall(r"(?<!submission)\.submit\(", src) == [], f
 
 
 # ---------------------------------------------------------------- solver review

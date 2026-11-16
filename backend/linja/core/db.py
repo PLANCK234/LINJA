@@ -113,7 +113,37 @@ CREATE TABLE review (
 CREATE INDEX idx_review_artifact ON review(artifact_id)
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2]
+SCHEMA_V3 = """
+CREATE TABLE submission (
+    id INTEGER PRIMARY KEY,
+    assignment_id INTEGER NOT NULL REFERENCES assignment(id),
+    artifact_id INTEGER NOT NULL REFERENCES artifact(id),
+    trigger TEXT NOT NULL CHECK (trigger IN ('manual', 'on_done', 'before_deadline')),
+    idempotency_key TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (
+        status IN ('PENDING', 'SUBMITTING', 'CONFIRMED', 'UNCONFIRMED', 'FAILED', 'UNSUPPORTED')
+    ),
+    receipt_json TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_submission_key ON submission(idempotency_key);
+CREATE TABLE job_mark (
+    key TEXT PRIMARY KEY,
+    fired_at TEXT NOT NULL
+);
+CREATE TABLE fallback_policy (
+    scope TEXT NOT NULL CHECK (scope IN ('course', 'assignment')),
+    scope_id INTEGER NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('off', 'on_done', 'before_deadline')),
+    minutes INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (scope, scope_id)
+)
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
 
 
 def utcnow() -> str:

@@ -29,6 +29,9 @@ class Kind(StrEnum):
     CONNECTION = "connection"
     LIMIT = "limit"
     LOCAL_SUBMIT = "local_submit"
+    SUBMIT_MANUALLY = "submit_manually"
+    SUBMISSION_UNCONFIRMED = "submission_unconfirmed"
+    FALLBACK = "fallback"
 
 
 RUN_KINDS = frozenset({Kind.SOLVER_UNFINISHED, Kind.NEEDS_USER, Kind.HUMAN_ONLY, Kind.AI_POLICY, Kind.BLOCKED})
