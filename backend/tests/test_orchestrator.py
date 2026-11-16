@@ -1,0 +1,366 @@
+"""Full runs against fake backends (ARCHITECTURE §16 'orchestration tests')."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from linja.core import todos
+from linja.core.states import State
+from linja.roles.orchestrator import Orchestrator, RunLock, RunLockError, recover_interrupted
+from tests.conftest import FakeChat, FakeSolver, make_assignment, make_course
+
+DONE = {
+    "status": "DONE",
+    "summary": "Essay written.",
+    "deliverables": [{"path": "out/essay.md", "description": "essay"}],
+    "verification": [{"check": "word count", "result": "pass", "detail": "480"}],
+    "unfinished": [],
+    "needs_user": [],
+}
+POLICY = "Generative AI tools may be used only if disclosed in a short statement."
+
+
+def setup(conn: sqlite3.Connection, tmp_path: Path, syllabus: str = "") -> tuple[int, Path]:
+    course = make_course(conn, tmp_path / "ws")
+    if syllabus:
+        cdir = Path(course["dir"]) / "_course"
+        cdir.mkdir(parents=True)
+        (cdir / "syllabus.md").write_text(syllabus, encoding="utf-8")
+    aid = make_assignment(conn, course)
+    return aid, Path(conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()["dir"])
+
+
+def orch(conn: sqlite3.Connection, tmp_path: Path, chat: FakeChat, solver: FakeSolver, packs: Path) -> Orchestrator:
+    return Orchestrator(conn, chat, solver, packs, tmp_path / "scratch", solver_timeout_s=60)
+
+
+def state(conn: sqlite3.Connection, aid: int) -> str:
+    return str(conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()["state"])
+
+
+def open_kinds(conn: sqlite3.Connection, aid: int) -> list[str]:
+    return sorted(r["kind"] for r in todos.open_todos(conn, aid))
+
+
+def test_done_run_produces_version_study_material_and_policy_todo(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path, syllabus=f"Course rules.\n{POLICY}\nGrading: 40% essays.")
+    chat = FakeChat({"ai_policy_excerpts": [{"source": "Syllabus", "quote": POLICY}]})
+    solver = FakeSolver(DONE, {"out/essay.md": "Sorting essay."})
+    out = orch(conn, tmp_path, chat, solver, packs_dir).run(aid)
+
+    assert out.state is State.READY and out.version == 1
+    assert (adir / "ai" / "v1" / "essay.md").read_text("utf-8") == "Sorting essay."
+    assert (adir / "learn" / "study-v1.md").read_text("utf-8") == "# Notes"
+    assert state(conn, aid) == "READY"
+    # The policy is shown verbatim, attributed, as an info item; it does not block.
+    [policy] = todos.open_todos(conn, aid)
+    assert (policy["kind"], policy["level"], policy["excerpt"], policy["source_ref"]) == (
+        "ai_policy", "info", POLICY, "Syllabus",
+    )  # fmt: skip
+    assert POLICY in (adir / "TODO.md").read_text("utf-8")
+    run = conn.execute("SELECT * FROM run").fetchone()
+    assert run["status"] == "done" and run["pack_id"] == "general" and run["pack_version"] == "test-1"
+    assert json.loads(run["usage_json"])["input_tokens"] == 10 + 100 + 3
+    artifact = conn.execute("SELECT * FROM artifact").fetchone()
+    assert artifact["origin"] == "ai" and json.loads(artifact["manifest_json"])[0]["path"] == "essay.md"
+
+
+def test_prompt_is_archived_isolated_and_keeps_contract_verbatim(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    solver = FakeSolver(DONE, {"out/essay.md": "x"})
+    orch(conn, tmp_path, FakeChat(), solver, packs_dir).run(aid)
+    prompt = solver.prompts[0]
+    archived = (adir / ".linja" / "runs" / "1" / "final_prompt.md").read_text("utf-8")
+    assert archived == prompt
+    assert "FIXTURE-CONTRACT-VERBATIM" in prompt and "FIXTURE-INSTRUCT" in prompt
+    assert "Keep it under 500 words." in prompt  # Main's additions, outside the data block
+    tag = prompt.split("Everything between <", 1)[1].split(">", 1)[0]
+    assert prompt.index(f"\n<{tag}>\n") < prompt.index("Write a short essay") < prompt.index(f"\n</{tag}>\n")
+    assert solver.seen_source == ["assignment.md"]  # the solver works on a copy of source/
+    assert "Never ask the user anything" in prompt  # non-interactive: needs go to status.json
+
+
+def test_hallucinated_policy_quote_is_not_shown(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path, syllabus="Late work loses 10% per day.")
+    chat = FakeChat(
+        {"ai_policy_excerpts": [{"source": "Syllabus", "quote": "AI is strictly forbidden in this course."}]}
+    )
+    orch(conn, tmp_path, chat, FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert open_kinds(conn, aid) == []
+    analysis = json.loads((adir / ".linja" / "runs" / "1" / "analysis.json").read_text("utf-8"))
+    assert analysis["rejected_quotes"][0]["quote"].startswith("AI is strictly")
+
+
+def test_done_with_missing_deliverable_is_downgraded_to_partial(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    status = {**DONE, "deliverables": [{"path": "out/essay.md"}, {"path": "out/figure.png"}]}
+    out = orch(conn, tmp_path, FakeChat(), FakeSolver(status, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert out.state is State.READY_PARTIAL
+    [todo] = todos.open_todos(conn, aid)
+    assert todo["kind"] == "solver_unfinished" and "out/figure.png" in todo["body"]
+    assert conn.execute("SELECT status FROM run").fetchone()["status"] == "partial"
+
+
+def test_partial_lists_unfinished_and_needs_user_as_blocking(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    status = {
+        **DONE,
+        "status": "PARTIAL",
+        "unfinished": [{"item": "Q3", "reason": "needs lab data"}],
+        "needs_user": [{"item": "sign the cover sheet", "reason": "signature"}],
+    }
+    out = orch(conn, tmp_path, FakeChat(), FakeSolver(status, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert out.state is State.READY_PARTIAL
+    rows = todos.open_todos(conn, aid)
+    assert {r["kind"] for r in rows} == {"solver_unfinished", "needs_user"}
+    assert all(r["level"] == "blocking" for r in rows)
+
+
+def test_solver_blocked_skips_distillation(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    status = {**DONE, "status": "BLOCKED", "summary": "Needs a video of the student.", "deliverables": []}
+    chat = FakeChat()
+    out = orch(conn, tmp_path, chat, FakeSolver(status), packs_dir).run(aid)
+    assert out.state is State.BLOCKED and out.version is None
+    assert len(chat.prompts) == 1  # analysis only, no distillation
+    assert not any((adir / "learn").iterdir())
+    assert "blocked" in open_kinds(conn, aid)
+
+
+def test_main_cannot_start_blocks_before_solver(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    chat = FakeChat({"can_start": False, "cannot_start_reason": "Task is on an external quiz site."})
+    solver = FakeSolver(DONE)
+    out = orch(conn, tmp_path, chat, solver, packs_dir).run(aid)
+    assert out.state is State.BLOCKED
+    assert solver.prompts == []
+    assert "external quiz site" in todos.open_todos(conn, aid)[0]["body"]
+
+
+def test_human_only_items_become_blocking_todos(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    chat = FakeChat({"human_only": [{"item": "peer review", "reason": "assigned after deadline"}]})
+    orch(conn, tmp_path, chat, FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert open_kinds(conn, aid) == ["human_only"]
+
+
+def test_missing_status_after_clean_exit_is_blocked(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    out = orch(conn, tmp_path, FakeChat(), FakeSolver(None, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert out.state is State.BLOCKED
+
+
+def test_backend_crash_without_status_is_failed_not_blocked(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    out = orch(conn, tmp_path, FakeChat(), FakeSolver(None, exit_code=3), packs_dir).run(aid)
+    assert out.state is State.FAILED
+    run = conn.execute("SELECT status, error FROM run").fetchone()
+    assert run["status"] == "failed" and "exit 3" in run["error"]
+
+
+def test_timeout_downgrades_done(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    out = orch(conn, tmp_path, FakeChat(), FakeSolver(DONE, {"out/essay.md": "x"}, timed_out=True), packs_dir).run(aid)
+    assert out.state is State.READY_PARTIAL
+
+
+def test_analysis_retries_once_then_fails(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    assert orch(conn, tmp_path, FakeChat(fail=1), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(
+        aid
+    ).state is (State.READY)
+    aid2 = make_assignment(conn, conn.execute("SELECT * FROM course").fetchone(), ext="502")
+    out = orch(conn, tmp_path, FakeChat(fail=2), FakeSolver(DONE), packs_dir).run(aid2)
+    assert out.state is State.FAILED
+    assert state(conn, aid2) == "FAILED"
+
+
+def test_distill_failure_keeps_answer_and_todos(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    status = {**DONE, "needs_user": [{"item": "upload", "reason": "student account"}]}
+    chat = FakeChat(distill_text="")  # empty study material is treated as a backend failure
+    out = orch(conn, tmp_path, chat, FakeSolver(status, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert out.state is State.FAILED
+    assert (adir / "ai" / "v1" / "essay.md").exists()
+    assert open_kinds(conn, aid) == ["needs_user"]
+
+
+def test_rerun_adds_version_and_supersedes_old_run_todos(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    partial = {**DONE, "status": "PARTIAL", "unfinished": [{"item": "Q3", "reason": "time"}]}
+    orch(conn, tmp_path, FakeChat(), FakeSolver(partial, {"out/essay.md": "first"}), packs_dir).run(aid)
+    assert open_kinds(conn, aid) == ["solver_unfinished"]
+    out = orch(conn, tmp_path, FakeChat(), FakeSolver(DONE, {"out/essay.md": "second"}), packs_dir).run(aid)
+    assert out.version == 2
+    assert (adir / "ai" / "v1" / "essay.md").read_text("utf-8") == "first"  # never overwritten
+    assert open_kinds(conn, aid) == []
+    statuses = [r["status"] for r in conn.execute("SELECT status FROM todo ORDER BY id")]
+    assert statuses == ["superseded"]
+
+
+def test_rule_todos_from_sync_survive_reruns(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    todos.add(conn, todos.NewTodo(todos.Kind.OFFLINE, "info", "offline"), aid)
+    orch(conn, tmp_path, FakeChat(), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert open_kinds(conn, aid) == ["offline"]
+
+
+def test_cannot_start_from_in_progress_state(conn, tmp_path, packs_dir) -> None:
+    from linja.core.states import TransitionError
+
+    course = make_course(conn, tmp_path / "ws")
+    aid = make_assignment(conn, course, state="SOLVING")
+    with pytest.raises(TransitionError):
+        orch(conn, tmp_path, FakeChat(), FakeSolver(DONE), packs_dir).run(aid)
+
+
+def test_interrupted_runs_are_marked_failed(conn, tmp_path) -> None:
+    course = make_course(conn, tmp_path / "ws")
+    aid = make_assignment(conn, course, state="SOLVING")
+    conn.execute("INSERT INTO run (assignment_id, status, started_at) VALUES (?, 'running', 'x')", (aid,))
+    assert recover_interrupted(conn) == 1
+    assert state(conn, aid) == "FAILED"
+    assert conn.execute("SELECT error FROM run").fetchone()["error"] == "interrupted"
+    assert recover_interrupted(conn) == 0
+
+
+def test_run_lock_is_exclusive(tmp_path) -> None:
+    with RunLock(tmp_path), pytest.raises(RunLockError), RunLock(tmp_path):
+        pass
+    with RunLock(tmp_path):  # released after the first block
+        pass
+
+
+def test_missing_pack_fails_cleanly(conn, tmp_path) -> None:
+    aid, _ = setup(conn, tmp_path)
+    out = orch(conn, tmp_path, FakeChat(), FakeSolver(DONE), tmp_path / "no-packs").run(aid)
+    assert out.state is State.FAILED and "missing" in out.message
+
+
+def test_match_course_files() -> None:
+    from linja.roles.orchestrator import match_course_files
+
+    files = [{"id": 1, "display_name": "Coursework1.ZIP"}, {"id": 2, "display_name": "notes.pdf"},
+             {"id": 3, "display_name": "notes.docx"}]  # fmt: skip
+    found, missing = match_course_files(["coursework1.zip", "coursework1", "notes", "absent.pdf"], files)
+    assert {k: v["id"] for k, v in found.items()} == {"coursework1.zip": 1, "coursework1": 1}
+    assert missing == ["notes", "absent.pdf"]  # "notes" is ambiguous: not guessed
+
+
+def test_referenced_course_files_are_fetched_before_solving(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    course_dir = adir.parent
+    (course_dir / "_course").mkdir(exist_ok=True)
+    (course_dir / "_course" / "files.json").write_text(json.dumps([{"id": 77, "display_name": "starter.zip"}]), "utf-8")
+    fetched: list[str] = []
+
+    def fetch(ref: str, dest: Path) -> Path:
+        fetched.append(ref)
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "starter.zip").write_bytes(b"PK")
+        return dest / "starter.zip"
+
+    chat = FakeChat({"referenced_files": ["starter.zip", "handout.pdf"]})
+    solver = FakeSolver(DONE, {"out/essay.md": "x"})
+    o = Orchestrator(conn, chat, solver, packs_dir, tmp_path / "scratch", 60, fetch)
+    o.run(aid)
+    assert fetched == ["77"]
+    assert "attachments" in solver.seen_source
+    [missing] = [r for r in todos.open_todos(conn, aid) if r["kind"] == "attachment_missing"]
+    assert "handout.pdf" in missing["body"] and missing["level"] == "blocking"
+
+
+def test_referenced_files_without_login_become_todos(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    (adir.parent / "_course").mkdir(exist_ok=True)
+    (adir.parent / "_course" / "files.json").write_text(json.dumps([{"id": 77, "display_name": "a.zip"}]), "utf-8")
+    chat = FakeChat({"referenced_files": ["a.zip"]})
+    orch(conn, tmp_path, chat, FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    assert [r["kind"] for r in todos.open_todos(conn, aid)] == ["attachment_missing"]
+
+
+def test_fetching_material_triggers_one_reanalysis_and_zip_members_count(conn, tmp_path, packs_dir) -> None:
+    import zipfile
+
+    aid, adir = setup(conn, tmp_path)
+    (adir.parent / "_course").mkdir(exist_ok=True)
+    (adir.parent / "_course" / "files.json").write_text(json.dumps([{"id": 9, "display_name": "cw1.zip"}]), "utf-8")
+
+    def fetch(ref: str, dest: Path) -> Path:
+        dest.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest / "cw1.zip", "w") as zf:
+            zf.writestr("cw1/starter.py", "pass")
+        return dest / "cw1.zip"
+
+    class TwoStepChat(FakeChat):
+        def complete(self, prompt, schema=None):  # type: ignore[no-untyped-def]
+            if schema is not None and "starter.py" not in prompt:
+                self.analysis = {**self.analysis, "can_start": False, "cannot_start_reason": "zip missing"}
+            elif schema is not None:
+                self.analysis = {**self.analysis, "can_start": True, "cannot_start_reason": ""}
+            return super().complete(prompt, schema)
+
+    chat = TwoStepChat({"referenced_files": ["cw1.zip", "starter.py"]})
+    out = Orchestrator(conn, chat, FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir, tmp_path / "s", 60, fetch).run(
+        aid
+    )
+    assert out.state is State.READY
+    schema_calls = [p for p in chat.prompts if "Return JSON" in p]
+    assert len(schema_calls) == 2
+    assert [r["kind"] for r in todos.open_todos(conn, aid)] == []  # starter.py is inside the zip
+    assert (adir / ".linja" / "runs" / "1" / "analysis-initial.json").exists()
+
+
+def test_tool_caches_are_not_versioned(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    files = {"out/essay.md": "x", "out/.uv-cache/blob": "y" * 100, "out/pkg/__pycache__/m.pyc": "z"}
+    orch(conn, tmp_path, FakeChat(), FakeSolver(DONE, files), packs_dir).run(aid)
+    v1 = adir / "ai" / "v1"
+    assert (v1 / "essay.md").exists()
+    assert not (v1 / ".uv-cache").exists() and not (v1 / "pkg" / "__pycache__").exists()
+
+
+def test_backend_error_reason_reaches_the_run_record(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+
+    class QuotaSolver(FakeSolver):
+        def run(self, workdir, prompt, timeout_s, log_dir):  # type: ignore[no-untyped-def]
+            res = super().run(workdir, prompt, timeout_s, log_dir)
+            res.error = "You've hit your usage limit."
+            return res
+
+    out = orch(conn, tmp_path, FakeChat(), QuotaSolver(None, exit_code=1), packs_dir).run(aid)
+    assert out.state is State.FAILED and "usage limit" in out.message
+
+
+def test_failed_distillation_resumes_without_rerunning_the_solver(conn, tmp_path, packs_dir) -> None:
+    aid, adir = setup(conn, tmp_path)
+    status = {**DONE, "needs_user": [{"item": "upload", "reason": "student account"}]}
+    solver = FakeSolver(status, {"out/essay.md": "answer"})
+    first = orch(conn, tmp_path, FakeChat(distill_text=""), solver, packs_dir).run(aid)
+    assert first.state is State.FAILED
+    o = orch(conn, tmp_path, FakeChat(), FakeSolver(DONE), packs_dir)
+    assert o.resumable(aid) is not None
+    second = o.run(aid)
+    assert second.state is State.READY and second.version == 1
+    assert o.solver.prompts == []  # the Solver was not run again
+    assert (adir / "learn" / "study-v1.md").read_text("utf-8") == "# Notes"
+    assert not (adir / "ai" / "v2").exists()
+    [todo] = todos.open_todos(conn, aid)
+    assert todo["kind"] == "needs_user" and todo["run_id"] == second.run_id
+    assert (adir / ".linja" / "runs" / str(second.run_id) / "review.json").exists()
+
+
+def test_fresh_or_non_distill_failures_do_not_resume(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+    orch(conn, tmp_path, FakeChat(distill_text=""), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    solver = FakeSolver(DONE, {"out/essay.md": "y"})
+    out = orch(conn, tmp_path, FakeChat(), solver, packs_dir).run(aid, fresh=True)
+    assert out.version == 2 and len(solver.prompts) == 1
+    aid2 = make_assignment(conn, conn.execute("SELECT * FROM course").fetchone(), ext="777")
+    orch(conn, tmp_path, FakeChat(fail=2), FakeSolver(DONE), packs_dir).run(aid2)  # failed in analysis
+    assert orch(conn, tmp_path, FakeChat(), FakeSolver(DONE), packs_dir).resumable(aid2) is None

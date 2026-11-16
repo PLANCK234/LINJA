@@ -1,0 +1,295 @@
+"""Command line for M1: ``linja init | login | logout | sync | list | run | todo``.
+
+The CLI is a thin client over the same modules the API (M3) will use. All
+user-facing text comes from the i18n catalog.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import sqlite3
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from linja.backends.cli_codex import CodexBackend
+from linja.core import db, todos
+from linja.core.states import STARTABLE, State, TransitionError
+from linja.i18n import t
+from linja.packs import loader
+from linja.roles.orchestrator import Orchestrator, RunLock, RunLockError, recover_interrupted
+from linja.scheduler.sync import SyncAuthError, sync_all
+from linja.settings import config as cfgmod
+from linja.settings import secrets
+from linja.sources.canvas_api import CanvasClient, CanvasError, origin_of
+
+
+def _out(msg: str = "") -> None:
+    print(msg)
+
+
+def _err(msg: str) -> None:
+    print(msg, file=sys.stderr)
+
+
+def local_time(utc_iso: str | None) -> str:
+    """Stored in UTC, shown in the user's local zone (AGENTS.md code rules)."""
+    if not utc_iso:
+        return t("cli.no_due")
+    dt = datetime.fromisoformat(utc_iso)  # accepts the trailing Z since Python 3.11
+    return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _conn() -> sqlite3.Connection:
+    return db.connect(cfgmod.data_dir() / "linja.db")
+
+
+def _client(cfg: cfgmod.Config) -> CanvasClient | None:
+    if not cfg.canvas.base_url:
+        _err(t("cli.not_initialized"))
+        return None
+    host = origin_of(cfg.canvas.base_url).removeprefix("https://")
+    secret = secrets.get(secrets.canvas_secret_name(host, cfg.canvas.auth))
+    if not secret:
+        _err(t("cli.not_logged_in"))
+        return None
+    return CanvasClient(cfg.canvas.base_url, cfg.canvas.auth, secret)
+
+
+def _packs_dir(cfg: cfgmod.Config) -> Path:
+    return Path(cfg.packs_dir).expanduser() if cfg.packs_dir else loader.default_packs_dir()
+
+
+# ----------------------------------------------------------------- commands
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    cfg = cfgmod.load()
+    try:
+        cfg.canvas.base_url = origin_of(args.canvas_url)
+    except ValueError:
+        _err(t("cli.bad_url"))
+        return 2
+    cfg.canvas.auth = args.auth
+    if args.workspace:
+        cfg.workspace = str(Path(args.workspace).expanduser().resolve())
+    if args.trigger:
+        cfg.trigger = args.trigger
+    if args.model is not None:
+        cfg.backend.model = args.model or None
+    if args.packs_dir:
+        cfg.packs_dir = str(Path(args.packs_dir).expanduser().resolve())
+    path = cfgmod.save(cfg)
+    _out(t("cli.init_done", path=path, workspace=cfg.workspace))
+    return 0
+
+
+def cmd_login(args: argparse.Namespace) -> int:
+    cfg = cfgmod.load()
+    if not cfg.canvas.base_url:
+        _err(t("cli.not_initialized"))
+        return 2
+    prompt = t("cli.prompt_token") if cfg.canvas.auth == "token" else t("cli.prompt_cookie")
+    secret = getpass.getpass(prompt)
+    if not secret.strip():
+        _err(t("cli.empty_secret"))
+        return 2
+    client = CanvasClient(cfg.canvas.base_url, cfg.canvas.auth, secret)
+    try:
+        n = len(client.list_courses())
+    except CanvasError as err:
+        _err(t("cli.login_failed", detail=str(err)))
+        return 1
+    secrets.set(secrets.canvas_secret_name(client.host, cfg.canvas.auth), secret)
+    _out(t("cli.login_ok", courses=n))
+    return 0
+
+
+def cmd_logout(args: argparse.Namespace) -> int:
+    cfg = cfgmod.load()
+    if cfg.canvas.base_url:
+        host = origin_of(cfg.canvas.base_url).removeprefix("https://")
+        secrets.delete(secrets.canvas_secret_name(host, cfg.canvas.auth))
+    _out(t("cli.logout_done"))
+    return 0
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    cfg = cfgmod.load()
+    client = _client(cfg)
+    if client is None:
+        return 2
+    conn = _conn()
+    _out(t("cli.sync_start"))
+    try:
+        rep = sync_all(conn, client, cfg.workspace_path, cfg.trigger, set(args.course) if args.course else None)
+    except SyncAuthError:
+        _err(t("cli.sync_auth_failed"))
+        return 1
+    except CanvasError as err:
+        _err(t("cli.sync_failed", detail=str(err)))
+        return 1
+    _out(t("cli.sync_done", courses=rep.courses, new=rep.new, changed=rep.changed, unchanged=rep.unchanged))
+    _out(t("cli.sync_files", attachments=rep.attachments, materials=rep.materials))
+    for p in rep.problems:
+        _out(t("cli.sync_problem", detail=p))
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    conn = _conn()
+    sql = (
+        "SELECT a.id, a.title, a.due_at, a.state, c.code, "
+        "(SELECT COUNT(*) FROM todo t WHERE t.assignment_id = a.id AND t.status = 'open' AND t.level = 'blocking') "
+        "AS blocking FROM assignment a JOIN course c ON c.id = a.course_id"
+    )
+    params: tuple[str, ...] = ()
+    if args.course:
+        sql += " WHERE c.external_id = ?"
+        params = (args.course,)
+    sql += " ORDER BY a.due_at IS NULL, a.due_at"
+    rows = list(conn.execute(sql, params))
+    if not rows:
+        _out(t("cli.list_empty"))
+        return 0
+    for r in rows:
+        flag = t("cli.list_needs_you", n=r["blocking"]) if r["blocking"] else ""
+        state = t("state." + r["state"])
+        _out(f"{r['id']:>5}  {local_time(r['due_at']):<16}  {state:<8}  {r['code']}  {r['title']}  {flag}")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    cfg = cfgmod.load()
+    conn = _conn()
+    row = conn.execute("SELECT id, title, state FROM assignment WHERE id = ?", (args.assignment,)).fetchone()
+    if row is None:
+        _err(t("cli.no_such_assignment", id=args.assignment))
+        return 2
+    packs_dir = _packs_dir(cfg)
+    if "general" not in loader.available(packs_dir):
+        _err(t("cli.no_general_pack", path=packs_dir))
+        return 2
+    scratch = cfgmod.data_dir() / "work"
+    backend = CodexBackend(scratch, cfg.backend.model, cfg.backend.chat_timeout_s)
+    canvas = _client(cfg)  # optional: without a login, referenced course files become TODOs
+
+    def fetch_file(ref: str, dest: Path) -> Path:
+        assert canvas is not None
+        return canvas.download(canvas.get_file(ref), dest)
+
+    try:
+        with RunLock(cfgmod.data_dir()):
+            n = recover_interrupted(conn)
+            if n:
+                _out(t("cli.recovered", n=n))
+            row = conn.execute("SELECT state FROM assignment WHERE id = ?", (args.assignment,)).fetchone()
+            if State(row["state"]) not in STARTABLE:
+                _err(t("cli.cannot_start", state=t("state." + row["state"])))
+                return 2
+            _out(t("cli.run_start"))
+            orch = Orchestrator(
+                conn,
+                backend,
+                backend,
+                packs_dir,
+                scratch,
+                args.timeout or cfg.backend.solver_timeout_s,
+                fetch_file if canvas is not None else None,
+            )
+            if not args.fresh and orch.resumable(args.assignment) is not None:
+                _out(t("cli.run_resume"))
+            outcome = orch.run(args.assignment, fresh=args.fresh)
+    except RunLockError as err:
+        _err(t("cli.locked", path=str(err)))
+        return 1
+    except TransitionError as err:
+        _err(t("cli.cannot_start", state=str(err)))
+        return 2
+    _out(t("cli.run_result." + outcome.state.value, version=outcome.version or "-"))
+    if outcome.message and outcome.state in (State.BLOCKED, State.FAILED):
+        _out(t("cli.run_reason", reason=outcome.message))
+    blocking = [r for r in todos.open_todos(conn, args.assignment) if r["level"] == "blocking"]
+    if blocking:
+        _out(t("cli.run_todos", n=len(blocking)))
+    return 0 if outcome.state in (State.READY, State.READY_PARTIAL, State.BLOCKED) else 1
+
+
+def cmd_todo(args: argparse.Namespace) -> int:
+    conn = _conn()
+    if args.action == "done":
+        if args.id is None:
+            _err(t("cli.todo_need_id"))
+            return 2
+        ok = todos.resolve(conn, args.id)
+        if ok:
+            aid = conn.execute("SELECT assignment_id FROM todo WHERE id = ?", (args.id,)).fetchone()["assignment_id"]
+            if aid is not None:
+                todos.write_todo_md(conn, aid)
+        _out(t("cli.todo_resolved") if ok else t("cli.todo_not_open", id=args.id))
+        return 0 if ok else 1
+    rows = todos.open_todos(conn)
+    if not rows:
+        _out(t("cli.todo_empty"))
+        return 0
+    for r in rows:
+        where = f"{r['course_code']} {r['assignment_title']}" if r["assignment_title"] else t("cli.todo_global")
+        level = t(f"todo.level.{r['level']}")
+        _out(f"[{r['id']}] {level} | {where} | {local_time(r['due_at'])}")
+        _out(f"    {r['body']}")
+        if r["excerpt"]:
+            for line in str(r["excerpt"]).splitlines():
+                _out(f"    > {line}")
+            if r["source_ref"]:
+                _out(f"    > —— {r['source_ref']}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="linja", description=t("cli.description"))
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("init", help=t("cli.help.init"))
+    s.add_argument("--canvas-url", required=True)
+    s.add_argument("--auth", choices=["token", "cookie"], required=True)
+    s.add_argument("--workspace")
+    s.add_argument("--trigger", choices=["ask", "manual"])
+    s.add_argument("--packs-dir")
+    s.add_argument("--model", help=t("cli.help.model"))
+    s.set_defaults(fn=cmd_init)
+    sub.add_parser("login", help=t("cli.help.login")).set_defaults(fn=cmd_login)
+    sub.add_parser("logout", help=t("cli.help.logout")).set_defaults(fn=cmd_logout)
+    s = sub.add_parser("sync", help=t("cli.help.sync"))
+    s.add_argument("--course", action="append")
+    s.set_defaults(fn=cmd_sync)
+    s = sub.add_parser("list", help=t("cli.help.list"))
+    s.add_argument("--course")
+    s.set_defaults(fn=cmd_list)
+    s = sub.add_parser("run", help=t("cli.help.run"))
+    s.add_argument("assignment", type=int)
+    s.add_argument("--timeout", type=int)
+    s.add_argument("--fresh", action="store_true", help=t("cli.help.fresh"))
+    s.set_defaults(fn=cmd_run)
+    s = sub.add_parser("todo", help=t("cli.help.todo"))
+    s.add_argument("action", nargs="?", choices=["list", "done"], default="list")
+    s.add_argument("id", nargs="?", type=int)
+    s.set_defaults(fn=cmd_todo)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        # A real console handles Unicode itself; pipes and files get UTF-8 instead of
+        # the legacy Windows code page, which cannot encode Chinese.
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.fn(args))
+    except secrets.SecretError as err:
+        _err(t("cli.keychain_error", detail=str(err)))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

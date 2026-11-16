@@ -1,0 +1,255 @@
+"""Canvas REST source for L1 (access token) and L2 (browser session cookie).
+
+ARCHITECTURE §6: both levels share this code; only the auth header differs.
+This module only ever sends GET. Submitting belongs to the submission service
+(AGENTS.md rule 2) and is not implemented here.
+
+Facts used (docs/spikes/m0-canvas.md): Link-header pagination; cookie-authenticated
+JSON may carry a ``while(1);`` prefix (not observed at the test school, still
+stripped); unauthenticated API calls return 401 JSON rather than a login redirect;
+file downloads redirect to signed URLs on other hosts, which must not receive our
+credentials.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlencode, urljoin, urlsplit
+
+from linja import __version__
+from linja.workspace.paths import safe_filename, unique_path
+
+API = "/api/v1"
+MAX_REDIRECTS = 5
+TIMEOUT_S = 60
+JSON_HIJACK_PREFIX = b"while(1);"
+USER_AGENT = f"LINJA/{__version__}"
+
+AuthKind = Literal["token", "cookie"]
+
+
+class ErrorKind(StrEnum):
+    AUTH = "auth"  # credentials rejected or expired -> connection TODO
+    FORBIDDEN = "forbidden"
+    NOT_FOUND = "not_found"
+    RATE_LIMITED = "rate_limited"
+    NETWORK = "network"
+    PROTOCOL = "protocol"
+
+
+class CanvasError(Exception):
+    def __init__(self, kind: ErrorKind, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass
+class Response:
+    status: int
+    headers: dict[str, str]  # lower-cased names
+    body: bytes
+    url: str
+
+
+Transport = Callable[[str, dict[str, str]], Response]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def urllib_transport(url: str, headers: dict[str, str]) -> Response:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with _opener.open(req, timeout=TIMEOUT_S) as resp:
+            return Response(resp.status, _lower(resp.headers.items()), resp.read(), url)
+    except urllib.error.HTTPError as err:
+        return Response(err.code, _lower(err.headers.items()), err.read(), url)
+    except (urllib.error.URLError, TimeoutError) as err:
+        reason = getattr(err, "reason", err)
+        raise CanvasError(ErrorKind.NETWORK, f"cannot reach {safe_url(url)}: {reason}") from err
+
+
+def _lower(items: Any) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in items:
+        key = k.lower()
+        out[key] = f"{out[key]}, {v}" if key in out else v
+    return out
+
+
+def safe_url(url: str) -> str:
+    """Strip the query: signed download URLs carry credentials-like parameters."""
+    p = urlsplit(url)
+    return f"{p.scheme}://{p.netloc}{p.path}"
+
+
+def parse_link_header(value: str | None) -> dict[str, str]:
+    rels: dict[str, str] = {}
+    for part in (value or "").split(","):
+        m = re.match(r"\s*<([^>]+)>\s*;(.*)", part)
+        if not m:
+            continue
+        rel = re.search(r'rel\s*=\s*"?([^";]+)"?', m.group(2))
+        if rel:
+            for name in rel.group(1).split():
+                rels[name] = m.group(1)
+    return rels
+
+
+def normalize_cookie(raw: str) -> str:
+    raw = raw.strip()
+    return raw[len("cookie:") :].strip() if raw.lower().startswith("cookie:") else raw
+
+
+def origin_of(base_url: str) -> str:
+    p = urlsplit(base_url.strip())
+    if p.scheme != "https" or not p.netloc:
+        raise ValueError("Canvas URL must look like https://school.instructure.com")
+    return f"https://{p.netloc}".lower()
+
+
+class CanvasClient:
+    def __init__(self, base_url: str, auth: AuthKind, secret: str, transport: Transport = urllib_transport) -> None:
+        self.origin = origin_of(base_url)
+        self.auth = auth
+        self._secret = secret.strip() if auth == "token" else normalize_cookie(secret)
+        self._transport = transport
+        self.request_count = 0
+
+    def __repr__(self) -> str:  # keeps the secret out of tracebacks
+        return f"CanvasClient(origin={self.origin!r}, auth={self.auth!r})"
+
+    @property
+    def host(self) -> str:
+        return urlsplit(self.origin).netloc
+
+    def is_own_origin(self, url: str) -> bool:
+        p = urlsplit(url)
+        return f"{p.scheme}://{p.netloc}".lower() == self.origin
+
+    def _auth_headers(self) -> dict[str, str]:
+        if self.auth == "token":
+            return {"Authorization": f"Bearer {self._secret}"}
+        return {"Cookie": self._secret}
+
+    def get(self, url: str, accept: str = "application/json") -> Response:
+        """GET with manual redirects; credentials are attached only to our origin."""
+        for _ in range(MAX_REDIRECTS + 1):
+            headers = {"Accept": accept, "User-Agent": USER_AGENT}
+            if self.is_own_origin(url):
+                headers.update(self._auth_headers())
+            self.request_count += 1
+            resp = self._transport(url, headers)
+            if resp.status in (301, 302, 303, 307, 308) and "location" in resp.headers:
+                nxt = urljoin(url, resp.headers["location"])
+                if self.is_own_origin(nxt) and urlsplit(nxt).path.startswith("/login"):
+                    raise CanvasError(ErrorKind.AUTH, "redirected to the Canvas login page")
+                url = nxt
+                continue
+            self._raise_for_status(resp)
+            return resp
+        raise CanvasError(ErrorKind.PROTOCOL, f"too many redirects from {safe_url(url)}")
+
+    @staticmethod
+    def _raise_for_status(resp: Response) -> None:
+        if resp.status < 400:
+            return
+        kind = {
+            401: ErrorKind.AUTH,
+            403: ErrorKind.FORBIDDEN,
+            404: ErrorKind.NOT_FOUND,
+            429: ErrorKind.RATE_LIMITED,
+        }.get(resp.status, ErrorKind.PROTOCOL)
+        raise CanvasError(kind, f"HTTP {resp.status} from {safe_url(resp.url)}")
+
+    def _decode(self, resp: Response) -> Any:
+        if "json" not in resp.headers.get("content-type", ""):
+            # An HTML page on an API path means the session is not valid for the API.
+            raise CanvasError(ErrorKind.AUTH, f"expected JSON from {safe_url(resp.url)}, got HTML")
+        try:
+            return json.loads(resp.body.removeprefix(JSON_HIJACK_PREFIX))
+        except json.JSONDecodeError as err:
+            raise CanvasError(ErrorKind.PROTOCOL, f"invalid JSON from {safe_url(resp.url)}") from err
+
+    def get_json(self, path_or_url: str, params: dict[str, Any] | None = None) -> Any:
+        url = path_or_url if path_or_url.startswith("https://") else self.origin + path_or_url
+        if params:
+            url += ("&" if "?" in url else "?") + urlencode(params, doseq=True)
+        return self._decode(self.get(url))
+
+    def get_paginated(self, path: str, params: dict[str, Any] | None = None) -> list[Any]:
+        url: str | None = f"{self.origin}{path}?{urlencode({**(params or {}), 'per_page': 100}, doseq=True)}"
+        items: list[Any] = []
+        while url:
+            resp = self.get(url)
+            page = self._decode(resp)
+            if not isinstance(page, list):
+                raise CanvasError(ErrorKind.PROTOCOL, f"expected a list from {safe_url(url)}")
+            items.extend(page)
+            nxt = parse_link_header(resp.headers.get("link")).get("next")
+            if nxt and not self.is_own_origin(nxt):
+                raise CanvasError(ErrorKind.PROTOCOL, "pagination link points to another host")
+            url = nxt
+        return items
+
+    # ---- read-only Canvas operations
+
+    def list_courses(self) -> list[dict[str, Any]]:
+        return self.get_paginated(f"{API}/courses", {"enrollment_state": "active", "include[]": ["term"]})
+
+    def list_assignments(self, course_id: str) -> list[dict[str, Any]]:
+        return self.get_paginated(f"{API}/courses/{int(course_id)}/assignments")
+
+    def course_with_syllabus(self, course_id: str) -> dict[str, Any]:
+        data: dict[str, Any] = self.get_json(f"{API}/courses/{int(course_id)}", {"include[]": ["syllabus_body"]})
+        return data
+
+    def front_page(self, course_id: str) -> dict[str, Any] | None:
+        """None when the course has no wiki front page (404 is normal, spike 5a)."""
+        try:
+            data: dict[str, Any] = self.get_json(f"{API}/courses/{int(course_id)}/front_page")
+            return data
+        except CanvasError as err:
+            if err.kind is ErrorKind.NOT_FOUND:
+                return None
+            raise
+
+    def modules(self, course_id: str) -> list[dict[str, Any]]:
+        return self.get_paginated(f"{API}/courses/{int(course_id)}/modules", {"include[]": ["items"]})
+
+    def files(self, course_id: str) -> list[dict[str, Any]]:
+        return self.get_paginated(f"{API}/courses/{int(course_id)}/files")
+
+    def get_file(self, ref: str) -> dict[str, Any]:
+        """``ref`` is a numeric id or a data-api-endpoint URL on our origin."""
+        if ref.isdigit():
+            data: dict[str, Any] = self.get_json(f"{API}/files/{ref}")
+            return data
+        if not self.is_own_origin(ref):
+            raise CanvasError(ErrorKind.PROTOCOL, "file endpoint is not on the Canvas host")
+        data = self.get_json(ref)
+        return data
+
+    def download(self, file_obj: dict[str, Any], dest_dir: Path) -> Path:
+        url = file_obj.get("url")
+        if not url:
+            raise CanvasError(ErrorKind.FORBIDDEN, f"file {file_obj.get('id')} has no download URL (locked?)")
+        resp = self.get(str(url), accept="*/*")
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        name = safe_filename(str(file_obj.get("display_name") or file_obj.get("filename") or file_obj.get("id")))
+        path = unique_path(dest_dir / name)
+        path.write_bytes(resp.body)
+        return path

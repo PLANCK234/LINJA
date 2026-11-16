@@ -1,0 +1,186 @@
+"""Sync against a fake Canvas client (method-level fake; HTTP is covered in test_canvas_api)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from linja.core import todos
+from linja.scheduler.sync import SyncAuthError, sync_all
+from linja.sources.canvas_api import CanvasError, ErrorKind
+
+ORIGIN = "https://canvas.example.edu"
+DESC = (
+    '<p>Write an essay.</p><a href="/courses/11/files/77" '
+    'data-api-endpoint="https://canvas.example.edu/api/v1/courses/11/files/77" data-api-returntype="File">brief.pdf</a>'
+)
+
+
+class FakeClient:
+    origin = ORIGIN
+
+    def __init__(self) -> None:
+        self.assignments: list[dict[str, Any]] = [
+            {"id": 501, "name": "Essay 1", "description": DESC, "due_at": "2026-12-01T15:59:59Z",
+             "submission_types": ["online_upload"], "allowed_attempts": -1, "html_url": f"{ORIGIN}/a/501"},
+            {"id": 502, "name": "In-class test", "description": "", "submission_types": ["on_paper"]},
+            {"id": 503, "name": "Quiz", "description": '<p>Do it <a href="https://quiz.example.org/q">here</a>.</p>',
+             "submission_types": ["external_tool"]},
+        ]  # fmt: skip
+        self.files_list: list[dict[str, Any]] = [
+            {"id": 900, "display_name": "Course Syllabus.pdf"},
+            {"id": 901, "display_name": "Lecture 1.pdf"},
+        ]
+        self.fail_files_with: CanvasError | None = None
+        self.auth_fail = False
+        self.downloads: list[str] = []
+
+    def is_own_origin(self, url: str) -> bool:
+        return url.startswith(ORIGIN)
+
+    def list_courses(self) -> list[dict[str, Any]]:
+        if self.auth_fail:
+            raise CanvasError(ErrorKind.AUTH, "HTTP 401")
+        return [{"id": 11, "name": "Intro", "course_code": "CS101 (L01)", "term": {"name": "2026 Fall"}}]
+
+    def course_with_syllabus(self, cid: str) -> dict[str, Any]:
+        return {"syllabus_body": "<p>Generative AI must be disclosed.</p>"}
+
+    def front_page(self, cid: str) -> None:
+        return None
+
+    def modules(self, cid: str) -> list[dict[str, Any]]:
+        return [{"name": "Course Info", "items": [{"type": "File", "title": "grading rubric", "content_id": 902}]}]
+
+    def files(self, cid: str) -> list[dict[str, Any]]:
+        if self.fail_files_with:
+            raise self.fail_files_with
+        return self.files_list
+
+    def list_assignments(self, cid: str) -> list[dict[str, Any]]:
+        return self.assignments
+
+    def get_file(self, ref: str) -> dict[str, Any]:
+        fid = ref.rsplit("/", 1)[-1]
+        return {"id": fid, "display_name": f"file-{fid}.pdf", "url": f"{ORIGIN}/dl/{fid}"}
+
+    def download(self, obj: dict[str, Any], dest: Path) -> Path:
+        dest.mkdir(parents=True, exist_ok=True)
+        p = dest / obj["display_name"]
+        p.write_bytes(b"%PDF-fake")
+        self.downloads.append(str(obj["id"]))
+        return p
+
+
+def run_sync(conn: sqlite3.Connection, tmp_path: Path, client: FakeClient, trigger: str = "ask") -> Any:
+    return sync_all(conn, client, tmp_path / "ws", trigger)  # type: ignore[arg-type]
+
+
+def test_first_sync_discovers_and_files_everything(conn, tmp_path) -> None:
+    client = FakeClient()
+    rep = run_sync(conn, tmp_path, client)
+    assert (rep.courses, rep.new, rep.changed, rep.unchanged) == (1, 3, 0, 0)
+    rows = {r["external_id"]: r for r in conn.execute("SELECT * FROM assignment")}
+    assert {r["state"] for r in rows.values()} == {"AWAITING_GO"}
+    adir = Path(rows["501"]["dir"])
+    assert adir.parent.name == "CS101-L01-11" and adir.parent.parent.name == "2026-Fall"
+    md = (adir / "source" / "assignment.md").read_text("utf-8")
+    assert "Essay 1" in md and "Write an essay." in md and "2026-12-01T15:59:59Z" in md
+    assert (adir / "source" / "attachments" / "file-77.pdf").exists()
+    for sub in ("ai", "mine", "learn", "submit", ".linja"):
+        assert (adir / sub).is_dir()
+    course_dir = adir.parent / "_course"
+    assert "Generative AI must be disclosed." in (course_dir / "syllabus.md").read_text("utf-8")
+    # Only rule-like materials are downloaded: syllabus by file name, rubric via module title.
+    assert sorted(json.loads((course_dir / "materials" / "index.json").read_text("utf-8"))) == ["900", "902"]
+    assert "901" not in client.downloads
+
+
+def test_rule_based_todos(conn, tmp_path) -> None:
+    run_sync(conn, tmp_path, FakeClient())
+    by_ext = {
+        r["external_id"]: [(t["kind"], t["level"]) for t in todos.open_todos(conn, r["id"])]
+        for r in conn.execute("SELECT * FROM assignment")
+    }
+    assert by_ext["501"] == []
+    assert by_ext["502"] == [("offline", "info")]
+    assert by_ext["503"] == [("external_platform", "blocking")]
+
+
+def test_manual_trigger_goes_idle(conn, tmp_path) -> None:
+    run_sync(conn, tmp_path, FakeClient(), trigger="manual")
+    assert {r["state"] for r in conn.execute("SELECT state FROM assignment")} == {"IDLE"}
+
+
+def test_resync_unchanged_does_nothing(conn, tmp_path) -> None:
+    client = FakeClient()
+    run_sync(conn, tmp_path, client)
+    rep = run_sync(conn, tmp_path, client)
+    assert (rep.new, rep.changed, rep.unchanged) == (0, 0, 3)
+    assert conn.execute("SELECT COUNT(*) FROM todo").fetchone()[0] == 2  # no duplicate rule TODOs
+
+
+def test_change_archives_old_source_and_keeps_state(conn, tmp_path) -> None:
+    client = FakeClient()
+    run_sync(conn, tmp_path, client)
+    conn.execute("UPDATE assignment SET state = 'READY' WHERE external_id = '501'")
+    client.assignments[0]["due_at"] = "2026-12-08T15:59:59Z"
+    rep = run_sync(conn, tmp_path, client)
+    assert rep.changed == 1
+    row = conn.execute("SELECT * FROM assignment WHERE external_id = '501'").fetchone()
+    assert row["state"] == "READY"  # notify only, never auto re-run
+    adir = Path(row["dir"])
+    assert "2026-12-08" in (adir / "source" / "assignment.md").read_text("utf-8")
+    [old] = list((adir / ".linja" / "source-history").iterdir())
+    assert "2026-12-01" in (old / "assignment.md").read_text("utf-8")
+    events = [r["type"] for r in conn.execute("SELECT type FROM event")]
+    assert "assignment_changed" in events
+
+
+def test_optional_endpoint_failure_does_not_stop_sync(conn, tmp_path) -> None:
+    client = FakeClient()
+    client.fail_files_with = CanvasError(ErrorKind.FORBIDDEN, "HTTP 403")
+    rep = run_sync(conn, tmp_path, client)
+    assert rep.new == 3
+    assert any(p.startswith("files:") for p in rep.problems)
+
+
+def test_auth_failure_raises_connection_todo_then_clears(conn, tmp_path) -> None:
+    client = FakeClient()
+    client.auth_fail = True
+    with pytest.raises(SyncAuthError):
+        run_sync(conn, tmp_path, client)
+    with pytest.raises(SyncAuthError):
+        run_sync(conn, tmp_path, client)
+    open_conn = [r for r in todos.open_todos(conn) if r["kind"] == "connection"]
+    assert len(open_conn) == 1 and open_conn[0]["level"] == "blocking"
+    client.auth_fail = False
+    run_sync(conn, tmp_path, client)
+    assert [r for r in todos.open_todos(conn) if r["kind"] == "connection"] == []
+
+
+def test_auth_failure_inside_optional_endpoint_still_aborts(conn, tmp_path) -> None:
+    client = FakeClient()
+    client.fail_files_with = CanvasError(ErrorKind.AUTH, "HTTP 401")
+    with pytest.raises(SyncAuthError):
+        run_sync(conn, tmp_path, client)
+
+
+def test_failed_material_is_not_retried_until_course_changes(conn, tmp_path) -> None:
+    client = FakeClient()
+    original = client.get_file
+
+    def get_file(ref: str) -> dict[str, Any]:
+        if ref == "900":
+            raise CanvasError(ErrorKind.FORBIDDEN, "locked")
+        return original(ref)
+
+    client.get_file = get_file  # type: ignore[method-assign]
+    assert any("900" in p for p in run_sync(conn, tmp_path, client).problems)
+    assert not any("900" in p for p in run_sync(conn, tmp_path, client).problems)
+    client.files_list.append({"id": 903, "display_name": "Lecture 2.pdf"})  # course materials changed
+    assert any("900" in p for p in run_sync(conn, tmp_path, client).problems)

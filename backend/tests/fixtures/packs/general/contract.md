@@ -1,0 +1,1 @@
+Write ./status.json. FIXTURE-CONTRACT-VERBATIM

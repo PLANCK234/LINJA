@@ -1,0 +1,6 @@
+# Drafted by an AI agent; placed in packs/ at the owner's instruction, pending human review (see README.md).
+id = "general"
+version = "0.1.1-draft"
+description = "Fallback pack for any assignment without a dedicated pack."
+deliverables = ["out/"]
+max_rounds = 2
