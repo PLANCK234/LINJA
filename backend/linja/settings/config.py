@@ -7,7 +7,7 @@ import os
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 AuthKind = Literal["token", "cookie"]
 TriggerMode = Literal["ask", "manual"]  # "auto" needs the scheduler (M4); not offered yet
@@ -36,14 +36,45 @@ class CanvasSettings:
     auth: AuthKind = "cookie"
 
 
+ROLES = ("main", "solver", "teacher", "coach")  # REQUIREMENTS §4.1
+BackendKind = Literal["codex"]
+BACKEND_KINDS: tuple[str, ...] = ("codex",)
+
+
+@dataclass
+class RoleBackend:
+    """Which AI one role uses (REQUIREMENTS §7). Empty fields fall back to the
+    general backend settings."""
+
+    kind: str = ""
+    model: str = ""
+
+
 @dataclass
 class BackendSettings:
-    kind: Literal["codex"] = "codex"
+    kind: BackendKind = "codex"
     model: str | None = None
     solver_timeout_s: int = 1800
     chat_timeout_s: int = 600
     max_run_tokens: int = 0  # input + output tokens per run; 0 = no limit
     max_run_minutes: int = 120  # wall-clock per run, checked before each step
+    # Per-role choices (REQUIREMENTS §7, ARCHITECTURE §8); a missing role uses kind/model.
+    roles: dict[str, RoleBackend] = field(default_factory=dict)
+
+    def for_role(self, role: str) -> tuple[str, str | None]:
+        """The (backend kind, model) a role actually uses."""
+        r = self.roles.get(role) or RoleBackend()
+        return (r.kind or self.kind, r.model or self.model or None)
+
+
+def _backend_settings(raw: dict[str, Any]) -> BackendSettings:
+    roles: dict[str, RoleBackend] = {}
+    for role, value in (raw.get("roles") or {}).items():
+        if role not in ROLES:
+            continue
+        # Older configs stored only a model name per role.
+        roles[role] = RoleBackend(model=value) if isinstance(value, str) else RoleBackend(**value)
+    return BackendSettings(**{**raw, "roles": roles})
 
 
 @dataclass
@@ -79,7 +110,7 @@ def load() -> Config:
         sync_interval_hours=raw.get("sync_interval_hours", 6.0),
         onboarded=raw.get("onboarded", False),
         canvas=CanvasSettings(**raw.get("canvas", {})),
-        backend=BackendSettings(**raw.get("backend", {})),
+        backend=_backend_settings(raw.get("backend", {})),
     )
 
 

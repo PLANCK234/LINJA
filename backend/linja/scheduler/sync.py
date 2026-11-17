@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from linja.core import todos
+from linja.core import activity, todos
 from linja.core.db import record_event, utcnow
 from linja.core.states import State, transition
 from linja.i18n import t
@@ -218,7 +218,12 @@ def _rule_todos(conn: sqlite3.Connection, assignment_id: int, types: list[str], 
 
 
 def _write_source(
-    client: CanvasClient, adir: Path, a: dict[str, Any], course_code: str, content: html_text.HtmlContent
+    client: CanvasClient,
+    adir: Path,
+    a: dict[str, Any],
+    course_code: str,
+    content: html_text.HtmlContent,
+    download: bool = True,
 ) -> tuple[int, list[str]]:
     paths.ensure_assignment_layout(adir)
     src = adir / "source"
@@ -226,7 +231,7 @@ def _write_source(
     (src / "description.html").write_text(a.get("description") or "", encoding="utf-8")
     (src / "canvas.json").write_text(json.dumps(a, ensure_ascii=False, indent=2), encoding="utf-8")
     got, failed = 0, []
-    for lk in content.attachments:
+    for lk in content.attachments if download else []:
         ref = lk.api_endpoint if lk.api_endpoint and client.is_own_origin(lk.api_endpoint) else lk.file_id
         if not ref:
             continue
@@ -261,7 +266,10 @@ def sync_assignment(
     adir = Path(row["dir"]) if row else paths.assignment_dir(Path(course["dir"]), a.get("name") or ext_id, ext_id)
     if row is not None:
         paths.archive_source(adir)
-    got, failed = _write_source(client, adir, a, course["code"], content)
+    # REQUIREMENTS §4.6.1: past-deadline or offline-only assignments get no attachments
+    # and no rule TODOs; their files still reach the course library (§4.9).
+    active = activity.is_active(a.get("due_at"), a.get("lock_at"), types)
+    got, failed = _write_source(client, adir, a, course["code"], content, download=active)
     report.attachments += got
     now = utcnow()
     fields = (
@@ -298,7 +306,8 @@ def sync_assignment(
         record_event(conn, "assignment_changed", "assignment", aid)  # notify only; never auto re-run
         report.changed += 1
 
-    _rule_todos(conn, aid, types, content)
+    if active:
+        _rule_todos(conn, aid, types, content)
     for name in failed:
         todos.add(
             conn,

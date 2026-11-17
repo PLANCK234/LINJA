@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from linja.core import activity
 from linja.core.db import record_event, utcnow
 from linja.i18n import t
 
@@ -103,7 +104,11 @@ def resolve(conn: sqlite3.Connection, todo_id: int) -> bool:
     return bool(cur.rowcount)
 
 
-def open_todos(conn: sqlite3.Connection, assignment_id: int | None = None) -> list[sqlite3.Row]:
+def open_todos(
+    conn: sqlite3.Connection, assignment_id: int | None = None, active_only: bool = False
+) -> list[sqlite3.Row]:
+    """Open TODOs. ``active_only`` hides those of assignments LINJA no longer cares
+    about (REQUIREMENTS §4.6.1); TODOs without an assignment always show."""
     sql = (
         "SELECT t.*, a.title AS assignment_title, a.due_at, c.code AS course_code FROM todo t "
         "LEFT JOIN assignment a ON a.id = t.assignment_id LEFT JOIN course c ON c.id = a.course_id "
@@ -113,6 +118,9 @@ def open_todos(conn: sqlite3.Connection, assignment_id: int | None = None) -> li
     if assignment_id is not None:
         sql += " AND t.assignment_id = ?"
         params = (assignment_id,)
+    if active_only:
+        sql += f" AND (t.assignment_id IS NULL OR {activity.active_sql('a')})"
+        params = (*params, activity.now_iso())
     # Blocking first, then nearest due date (NULL due dates last), then oldest.
     sql += " ORDER BY t.level = 'info', a.due_at IS NULL, a.due_at, t.id"
     return list(conn.execute(sql, params))

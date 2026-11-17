@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from linja.core import activity
 from linja.core.states import IN_PROGRESS
 from linja.i18n import t
 
@@ -64,7 +65,9 @@ def pet_state(conn: sqlite3.Connection, focus: bool = False, now: datetime | Non
     # 2. Something only the student can do.
     blocking = conn.execute(
         "SELECT t.assignment_id, a.title FROM todo t LEFT JOIN assignment a ON a.id = t.assignment_id "
-        "WHERE t.status = 'open' AND t.level = 'blocking' ORDER BY a.due_at IS NULL, a.due_at, t.id"
+        "WHERE t.status = 'open' AND t.level = 'blocking' "
+        f"AND (t.assignment_id IS NULL OR {activity.active_sql('a')}) ORDER BY a.due_at IS NULL, a.due_at, t.id",
+        (activity.now_iso(now),),
     ).fetchall()
     if blocking:
         first = blocking[0]
@@ -81,8 +84,8 @@ def pet_state(conn: sqlite3.Connection, focus: bool = False, now: datetime | Non
         return conn.execute(
             "SELECT a.id, a.title, a.due_at FROM assignment a WHERE a.due_at > ? AND a.due_at <= ? AND NOT EXISTS "
             "(SELECT 1 FROM submission s WHERE s.assignment_id = a.id AND s.status = 'CONFIRMED') "
-            "ORDER BY a.due_at LIMIT 1",
-            (_iso(now), _iso(now + timedelta(hours=hours))),
+            f"AND {activity.active_sql('a')} ORDER BY a.due_at LIMIT 1",
+            (_iso(now), _iso(now + timedelta(hours=hours)), activity.now_iso(now)),
         ).fetchone()
 
     soon = due_within(3)
@@ -114,8 +117,9 @@ def pet_state(conn: sqlite3.Connection, focus: bool = False, now: datetime | Non
 
     # 5. Newly discovered, waiting for a decision.
     new = conn.execute(
-        "SELECT id, title FROM assignment WHERE state = 'AWAITING_GO' AND discovered_at >= ? ORDER BY id DESC",
-        (_iso(now - timedelta(days=1)),),
+        "SELECT a.id, a.title FROM assignment a WHERE a.state = 'AWAITING_GO' AND a.discovered_at >= ? "
+        f"AND {activity.active_sql('a')} ORDER BY a.id DESC",
+        (_iso(now - timedelta(days=1)), activity.now_iso(now)),
     ).fetchall()
     if new:
         return quiet(

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from linja.backends.cli_codex import CodexBackend
-from linja.core import db, todos
+from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
 from linja.packs import loader
 from linja.roles.orchestrator import Orchestrator, RunLock, RunOutcome, recover_interrupted
@@ -58,7 +58,9 @@ class Context:
 
     @property
     def scratch(self) -> Path:
-        return self.data_dir / "work"
+        # Large and temporary: lives next to the course files, not in the (system-drive)
+        # data directory (REQUIREMENTS §4.7, ARCHITECTURE §10).
+        return self.load_config().workspace_path / ".linja-scratch"
 
     def connect(self) -> sqlite3.Connection:
         return db.connect(self.data_dir / "linja.db")
@@ -78,10 +80,14 @@ class Context:
     def submission_target(self) -> Any:
         return self.target_factory() if self.target_factory is not None else None
 
-    def backend(self, cfg: cfgmod.Config) -> Any:
+    def backend(self, cfg: cfgmod.Config, role: str | None = None) -> Any:
+        """The AI backend for a role (REQUIREMENTS §7: roles may use different models)."""
         if self.backend_factory is not None:
             return self.backend_factory(cfg, self.scratch)
-        return CodexBackend(self.scratch, cfg.backend.model, cfg.backend.chat_timeout_s)
+        kind, model = cfg.backend.for_role(role or "")
+        if kind != "codex":  # only adapter so far (ARCHITECTURE §8)
+            raise ValueError(f"backend '{kind}' is not available")
+        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s)
 
 
 def default_context() -> Context:
@@ -95,18 +101,30 @@ def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
     return dict(r) if r is not None else None
 
 
-def list_assignments(conn: sqlite3.Connection, course_external_id: str | None = None) -> list[dict[str, Any]]:
+def list_assignments(
+    conn: sqlite3.Connection, course_external_id: str | None = None, include_inactive: bool = False
+) -> list[dict[str, Any]]:
+    """By default only assignments still worth handling (REQUIREMENTS §4.6.1)."""
     sql = (
-        "SELECT a.id, a.title, a.due_at, a.state, a.source, c.code AS course_code, c.id AS course_id, "
+        "SELECT a.id, a.title, a.due_at, a.lock_at, a.state, a.source, a.submission_types, "
+        "c.code AS course_code, c.id AS course_id, "
         "(SELECT COUNT(*) FROM todo t WHERE t.assignment_id = a.id AND t.status = 'open' AND t.level = 'blocking') "
-        "AS blocking_todos FROM assignment a JOIN course c ON c.id = a.course_id"
+        "AS blocking_todos FROM assignment a JOIN course c ON c.id = a.course_id WHERE 1 = 1"
     )
     params: tuple[str, ...] = ()
     if course_external_id:
-        sql += " WHERE c.external_id = ?"
+        sql += " AND c.external_id = ?"
         params = (course_external_id,)
+    if not include_inactive:
+        sql += f" AND {activity.active_sql('a')}"
+        params = (*params, activity.now_iso())
     sql += " ORDER BY a.due_at IS NULL, a.due_at"
-    return [dict(r) for r in conn.execute(sql, params)]
+    rows = []
+    for r in conn.execute(sql, params):
+        d = dict(r)
+        d["active"] = activity.is_active(d["due_at"], d.pop("lock_at"), d.pop("submission_types"))
+        rows.append(d)
+    return rows
 
 
 def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
@@ -149,7 +167,8 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
         )
     ]
     detail["todos"] = [dict(r) for r in todos.open_todos(conn, aid)]
-    detail["can_start"] = State(a["state"]) in STARTABLE
+    detail["active"] = activity.is_active(a["due_at"], a["lock_at"], a["submission_types"])
+    detail["can_start"] = State(a["state"]) in STARTABLE and detail["active"]
     last = conn.execute(
         "SELECT id, status, trigger, updated_at FROM submission WHERE assignment_id = ? ORDER BY id DESC LIMIT 1",
         (aid,),
@@ -160,7 +179,7 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
 
 
 def list_todos(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    return [dict(r) for r in todos.open_todos(conn)]
+    return [dict(r) for r in todos.open_todos(conn, active_only=True)]
 
 
 def resolve_todo(conn: sqlite3.Connection, todo_id: int) -> None:
@@ -179,7 +198,7 @@ def today(conn: sqlite3.Connection, now: datetime | None = None, days: int = 7) 
     horizon = (now + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    needs_you = [dict(r) for r in todos.open_todos(conn) if r["level"] == "blocking"]
+    needs_you = [dict(r) for r in todos.open_todos(conn, active_only=True) if r["level"] == "blocking"]
     due_soon = [
         dict(r)
         for r in conn.execute(
@@ -216,7 +235,7 @@ def sync(ctx: Context, conn: sqlite3.Connection, courses: set[str] | None = None
 
 def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | None = None) -> Orchestrator:
     cfg = ctx.load_config()
-    backend = ctx.backend(cfg)
+    main_backend, solver_backend, teacher_backend, coach_backend = (ctx.backend(cfg, r) for r in cfgmod.ROLES)
     canvas = ctx.canvas(cfg)
 
     def fetch_file(ref: str, dest: Path) -> Path:
@@ -225,22 +244,28 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
 
     return Orchestrator(
         conn,
-        backend,
-        backend,
+        main_backend,
+        solver_backend,
         ctx.packs_dir(cfg),
         ctx.scratch,
         timeout_s or cfg.backend.solver_timeout_s,
         fetch_file if canvas is not None else None,
         cfg.backend.max_run_tokens,
         cfg.backend.max_run_minutes,
+        teacher=teacher_backend,
+        coach=coach_backend,
     )
 
 
 def start(ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False) -> None:
     """Queue an assignment for the executor (API path)."""
-    row = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+    row = conn.execute(
+        "SELECT state, due_at, lock_at, submission_types FROM assignment WHERE id = ?", (aid,)
+    ).fetchone()
     if row is None:
         raise NotFound(f"assignment {aid}")
+    if not activity.is_active(row["due_at"], row["lock_at"], row["submission_types"]):
+        raise Conflict(f"assignment {aid} is past its deadline or has no online submission")
     if State(row["state"]) not in STARTABLE:
         raise Conflict(f"assignment {aid} is {row['state']}")
     cfg = ctx.load_config()
@@ -273,11 +298,27 @@ EDITABLE = {
     "backend.model": ("backend.model", None),
     "backend.max_run_tokens": ("backend.max_run_tokens", int),
     "backend.max_run_minutes": ("backend.max_run_minutes", int),
+    "backend.roles.main.kind": ("backend.roles.main.kind", None),
+    "backend.roles.main.model": ("backend.roles.main.model", None),
+    "backend.roles.solver.kind": ("backend.roles.solver.kind", None),
+    "backend.roles.solver.model": ("backend.roles.solver.model", None),
+    "backend.roles.teacher.kind": ("backend.roles.teacher.kind", None),
+    "backend.roles.teacher.model": ("backend.roles.teacher.model", None),
+    "backend.roles.coach.kind": ("backend.roles.coach.kind", None),
+    "backend.roles.coach.model": ("backend.roles.coach.model", None),
     "canvas.base_url": ("canvas.base_url", None),
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
     "onboarded": ("onboarded", bool),
 }
+
+
+def _role_view(cfg: cfgmod.Config, role: str) -> dict[str, Any]:
+    chosen = cfg.backend.roles.get(role) or cfgmod.RoleBackend()
+    kind, model = cfg.backend.for_role(role)
+    # Every kind so far (codex) can both chat and work on files; an API-key backend
+    # without the tool loop will not be offered to the Solver (REQUIREMENTS §7).
+    return {"kind": chosen.kind, "model": chosen.model, "effective_kind": kind, "effective_model": model}
 
 
 def get_settings(ctx: Context) -> dict[str, Any]:
@@ -294,6 +335,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "model": cfg.backend.model,
             "max_run_tokens": cfg.backend.max_run_tokens,
             "max_run_minutes": cfg.backend.max_run_minutes,
+            "roles": {r: _role_view(cfg, r) for r in cfgmod.ROLES},
         },
         "packs": loader.available(ctx.packs_dir(cfg)),
     }
@@ -317,6 +359,13 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             value = float(value)
         if key == "canvas.base_url":
             value = origin_of(str(value))
+        if key.startswith("backend.roles."):
+            _, _, role, attr = key.split(".")
+            text = str(value or "").strip()
+            if attr == "kind" and text and text not in cfgmod.BACKEND_KINDS:
+                raise ValueError(f"'{key}' must be one of {list(cfgmod.BACKEND_KINDS)}")
+            setattr(cfg.backend.roles.setdefault(role, cfgmod.RoleBackend()), attr, text)
+            continue
         target: Any = cfg
         *parents, leaf = key.split(".")
         for p in parents:
@@ -527,3 +576,47 @@ def backends(ctx: Context) -> list[dict[str, Any]]:
     from linja.backends.cli_codex import login_status
 
     return [login_status()]
+
+
+# ------------------------------------------------------------ relay flow
+
+FLOW_STEPS = [("main", "analyze"), ("solver", "solve"), ("teacher", "review"), ("coach", "distill")]
+_STEP_INDEX = {"QUEUED": 0, "ANALYZING": 0, "SOLVING": 1, "REVIEWING": 2, "DISTILLING": 3}
+
+
+def flow(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    """The multi-agent relay of the latest run (REQUIREMENTS §7, DESIGN §5): Main
+    analyses, the Solver completes, the Teacher reviews, the Coach distils."""
+    if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
+        raise NotFound(f"assignment {aid}")
+    run = conn.execute("SELECT * FROM run WHERE assignment_id = ? ORDER BY id DESC LIMIT 1", (aid,)).fetchone()
+    steps = [{"role": role, "step": step, "status": "pending", "model": None} for role, step in FLOW_STEPS]
+    if run is None:
+        return {"run_id": None, "steps": steps}
+    started = conn.execute(
+        "SELECT payload FROM event WHERE type = 'run_started' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+        (run["id"],),
+    ).fetchone()
+    roles = json.loads(started["payload"]).get("roles", {}) if started else {}
+    for s in steps:
+        s["model"] = (roles.get(s["role"]) or {}).get("model")
+        s["backend"] = (roles.get(s["role"]) or {}).get("backend")
+    reviews = conn.execute("SELECT COUNT(*) FROM review WHERE run_id = ?", (run["id"],)).fetchone()[0]
+    current = _STEP_INDEX.get(run["step"] or "QUEUED", 0)
+    status = run["status"]
+    for i, s in enumerate(steps):
+        if status == "running":
+            s["status"] = "done" if i < current else "active" if i == current else "pending"
+        elif status in ("done", "partial"):
+            s["status"] = "done"
+        elif status == "blocked":
+            # Main blocks before choosing a pack; otherwise the Solver reported BLOCKED.
+            at = 0 if run["pack_id"] is None else 1
+            s["status"] = "done" if i < at else "blocked" if i == at else "pending"
+        else:  # failed
+            s["status"] = "done" if i < current else "failed" if i == current else "pending"
+    if status in ("done", "partial") and reviews == 0:
+        steps[2]["status"] = "skipped"  # the Teacher call failed or was not reached
+    steps[1]["rounds"] = run["rounds"]
+    steps[2]["reviews"] = reviews
+    return {"run_id": run["id"], "run_status": status, "steps": steps}

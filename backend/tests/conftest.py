@@ -56,6 +56,17 @@ def fake_keyring() -> Iterator[LimitedMemoryKeyring]:
     keyring.set_keyring(previous)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_user_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test may touch the real user's home or data directory: the default
+    workspace is ``~/LINJA`` and the default data dir lives under the profile."""
+    fake = tmp_path / "user"
+    fake.mkdir()
+    for var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"):
+        monkeypatch.setenv(var, str(fake))
+    monkeypatch.setenv("LINJA_HOME", str(fake / "linja-home"))
+
+
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("LINJA_HOME", str(tmp_path / "home"))

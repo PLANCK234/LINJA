@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from linja import services
-from linja.core import todos
+from linja.core import activity, todos
 from linja.core.db import record_event
 from linja.i18n import t
 from linja.scheduler.sync import SyncAuthError
@@ -125,8 +125,9 @@ class Scheduler:
     def _reminders(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
         done = []
         rows = conn.execute(
-            "SELECT id, title, due_at, state FROM assignment WHERE due_at IS NOT NULL AND due_at > ? AND due_at <= ?",
-            (_iso(now), _iso(now + REMINDERS["24h"])),
+            "SELECT a.id, a.title, a.due_at, a.state FROM assignment a WHERE a.due_at IS NOT NULL AND a.due_at > ? "
+            f"AND a.due_at <= ? AND {activity.active_sql('a')}",
+            (_iso(now), _iso(now + REMINDERS["24h"]), activity.now_iso(now)),
         ).fetchall()
         for a in rows:
             due = _parse(a["due_at"])

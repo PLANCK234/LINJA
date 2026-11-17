@@ -123,13 +123,20 @@ def create_app(
         return services.today(c)
 
     @app.get("/api/assignments", dependencies=[Auth])
-    def assignments(course: str | None = None, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
-        return services.list_assignments(c, course)
+    def assignments(course: str | None = None, all: bool = False, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.list_assignments(c, course, include_inactive=all)
 
     @app.get("/api/assignments/{aid}", dependencies=[Auth])
     def assignment(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         try:
             return services.assignment_detail(c, aid)
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.get("/api/assignments/{aid}/flow", dependencies=[Auth])
+    def flow(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        try:
+            return services.flow(c, aid)
         except Exception as err:
             raise translate(err) from err
 

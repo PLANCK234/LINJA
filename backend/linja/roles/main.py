@@ -1,5 +1,6 @@
 """Main role (REQUIREMENTS §4.1): understand, classify, pick a pack, extract course
-rules verbatim, distill. Never solves. Single text-in/JSON-out calls (ARCHITECTURE §7).
+rules verbatim, organise the course library.
+Never solves, never teaches (that is the Coach). Single text-in/JSON-out calls (ARCHITECTURE §7).
 """
 
 from __future__ import annotations
@@ -80,19 +81,6 @@ Return JSON with:
 - extra_instructions: short, concrete guidance for the Solver specific to this assignment (format,
   constraints stated by the course, which grading criteria matter). Do not repeat the assignment text.
 """
-
-DISTILL_TASK = """You are the Main role of LINJA. Write study material for the student from a completed assignment.
-Do not run any commands. Write in {language}, in Markdown. Keep it concise and useful for review.
-
-Cover, with a heading for each:
-1. What this assignment tests.
-2. Prerequisite knowledge.
-3. Approach and key decisions in the solution.
-4. Where marks are easily lost.
-5. What you learn from it, plus 2-3 self-test questions (answers at the end).
-
-Be honest about anything the solution did not complete; do not present unfinished parts as done.
-{pack_guidance}"""
 
 
 @dataclass
@@ -188,13 +176,3 @@ def analyze(chat: ChatBackend, sections: list[tuple[str, str]]) -> Analysis:
         rejected_quotes=rej1 + rej2,
         usage=result.usage,
     )
-
-
-def distill(chat: ChatBackend, sections: list[tuple[str, str]], pack_guidance: str, language: str) -> tuple[str, Usage]:
-    _, block = data_block(sections)
-    guidance = f"\nPack guidance:\n{pack_guidance.strip()}\n" if pack_guidance.strip() else ""
-    prompt = DISTILL_TASK.format(language=language, pack_guidance=guidance) + f"\n{block}\n"
-    result = chat.complete(prompt)
-    if not result.text.strip():
-        raise BackendError("distillation returned empty text")
-    return result.text, result.usage

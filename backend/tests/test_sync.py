@@ -25,7 +25,7 @@ class FakeClient:
 
     def __init__(self) -> None:
         self.assignments: list[dict[str, Any]] = [
-            {"id": 501, "name": "Essay 1", "description": DESC, "due_at": "2026-12-01T15:59:59Z",
+            {"id": 501, "name": "Essay 1", "description": DESC, "due_at": "2099-12-01T15:59:59Z",
              "submission_types": ["online_upload"], "allowed_attempts": -1, "html_url": f"{ORIGIN}/a/501"},
             {"id": 502, "name": "In-class test", "description": "", "submission_types": ["on_paper"]},
             {"id": 503, "name": "Quiz", "description": '<p>Do it <a href="https://quiz.example.org/q">here</a>.</p>',
@@ -89,7 +89,7 @@ def test_first_sync_discovers_and_files_everything(conn, tmp_path) -> None:
     adir = Path(rows["501"]["dir"])
     assert adir.parent.name == "CS101-L01-11" and adir.parent.parent.name == "2026-Fall"
     md = (adir / "source" / "assignment.md").read_text("utf-8")
-    assert "Essay 1" in md and "Write an essay." in md and "2026-12-01T15:59:59Z" in md
+    assert "Essay 1" in md and "Write an essay." in md and "2099-12-01T15:59:59Z" in md
     assert (adir / "source" / "attachments" / "file-77.pdf").exists()
     for sub in ("ai", "mine", "learn", "submit", ".linja"):
         assert (adir / sub).is_dir()
@@ -107,7 +107,7 @@ def test_rule_based_todos(conn, tmp_path) -> None:
         for r in conn.execute("SELECT * FROM assignment")
     }
     assert by_ext["501"] == []
-    assert by_ext["502"] == [("offline", "info")]
+    assert by_ext["502"] == []  # offline-only: not handled at all (REQUIREMENTS §4.6.1)
     assert by_ext["503"] == [("external_platform", "blocking")]
 
 
@@ -121,22 +121,22 @@ def test_resync_unchanged_does_nothing(conn, tmp_path) -> None:
     run_sync(conn, tmp_path, client)
     rep = run_sync(conn, tmp_path, client)
     assert (rep.new, rep.changed, rep.unchanged) == (0, 0, 3)
-    assert conn.execute("SELECT COUNT(*) FROM todo").fetchone()[0] == 2  # no duplicate rule TODOs
+    assert conn.execute("SELECT COUNT(*) FROM todo").fetchone()[0] == 1  # no duplicate rule TODOs
 
 
 def test_change_archives_old_source_and_keeps_state(conn, tmp_path) -> None:
     client = FakeClient()
     run_sync(conn, tmp_path, client)
     conn.execute("UPDATE assignment SET state = 'READY' WHERE external_id = '501'")
-    client.assignments[0]["due_at"] = "2026-12-08T15:59:59Z"
+    client.assignments[0]["due_at"] = "2099-12-08T15:59:59Z"
     rep = run_sync(conn, tmp_path, client)
     assert rep.changed == 1
     row = conn.execute("SELECT * FROM assignment WHERE external_id = '501'").fetchone()
     assert row["state"] == "READY"  # notify only, never auto re-run
     adir = Path(row["dir"])
-    assert "2026-12-08" in (adir / "source" / "assignment.md").read_text("utf-8")
+    assert "2099-12-08" in (adir / "source" / "assignment.md").read_text("utf-8")
     [old] = list((adir / ".linja" / "source-history").iterdir())
-    assert "2026-12-01" in (old / "assignment.md").read_text("utf-8")
+    assert "2099-12-01" in (old / "assignment.md").read_text("utf-8")
     events = [r["type"] for r in conn.execute("SELECT type FROM event")]
     assert "assignment_changed" in events
 

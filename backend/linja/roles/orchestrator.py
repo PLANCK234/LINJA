@@ -25,6 +25,7 @@ from linja.core.db import record_event, utcnow
 from linja.core.states import IN_PROGRESS, State, TransitionError, transition
 from linja.i18n import t
 from linja.packs import loader
+from linja.roles import coach as coach_role
 from linja.roles import main as main_role
 from linja.roles import teacher as teacher_role
 from linja.roles.solver import StatusReview, review_status
@@ -214,6 +215,8 @@ class Orchestrator:
         fetch_file: FileFetcher | None = None,
         max_run_tokens: int = 0,
         max_run_minutes: int = 0,
+        teacher: ChatBackend | None = None,
+        coach: ChatBackend | None = None,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -221,6 +224,9 @@ class Orchestrator:
         self.packs_dir = packs_dir
         self.scratch_root = scratch_root
         self.solver_timeout_s = solver_timeout_s
+        # REQUIREMENTS §7: every role may use its own backend and model.
+        self.teacher = teacher or chat
+        self.coach = coach or chat
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -376,7 +382,17 @@ class Orchestrator:
             (assignment_id, State.QUEUED, self.solver.name, self.solver.model, utcnow()),
         )
         run_id = int(cur.lastrowid or 0)
-        record_event(self.conn, "run_started", "run", run_id, assignment_id=assignment_id)
+        # Which agent ran with which model: shown as the relay flow (REQUIREMENTS §7).
+        roles = {
+            role: {"backend": b.name, "model": b.model}
+            for role, b in (
+                ("main", self.chat),
+                ("solver", self.solver),
+                ("teacher", self.teacher),
+                ("coach", self.coach),
+            )
+        }
+        record_event(self.conn, "run_started", "run", run_id, assignment_id=assignment_id, roles=roles)
         adir = Path(a["dir"])
         rdir = adir / ".linja" / "runs" / str(run_id)
         rdir.mkdir(parents=True, exist_ok=True)
@@ -589,7 +605,7 @@ class Orchestrator:
             sections.append(("Files in the submission draft", "\n".join(str(m["path"]) for m in manifest_of(vdir))))
             sections += deliverable_sections(vdir)
         try:
-            teacher = teacher_role.review(self.chat, sections, pack.review)
+            teacher = teacher_role.review(self.teacher, sections, pack.review)
         except BackendError as err:
             # Grading is advisory: a failed Teacher never discards the answer (§7).
             record_event(self.conn, "teacher_failed", "run", run_id, error=str(err)[:300])
@@ -638,7 +654,7 @@ class Orchestrator:
             distill_sections.append(("Teacher review", teacher.feedback_text()))
         if vdir is not None:
             distill_sections += deliverable_sections(vdir)
-        text, usage = main_role.distill(self.chat, distill_sections, pack.distill, t("ai.output_language"))
+        text, usage = coach_role.distill(self.coach, distill_sections, pack.distill, t("ai.output_language"))
         self.usage.add(usage)
         learn = adir / "learn"
         learn.mkdir(exist_ok=True)
