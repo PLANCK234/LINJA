@@ -309,5 +309,8 @@
   "profile.name": "姓名",
   "profile.student_id": "学号",
   "profile.email": "学校邮箱",
-  "profile.notes": "其他（例如组号、希望 agent 知道的事）"
+  "profile.notes": "其他（例如组号、希望 agent 知道的事）",
+  "detail.carryOn": "在原来的基础上继续",
+  "detail.redo": "从头重做",
+  "detail.redoConfirm": "从头重做会重新分析和解题，消耗更多 AI 额度。旧版本会保留。确定吗？"
 }

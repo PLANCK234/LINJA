@@ -22,7 +22,15 @@ export function AssignmentDetailPage({ id }: { id: number }) {
   const a = detail.data;
   if (!a) return <Feedback error={detail.error} authError={detail.authError} />;
 
-  const start = () => void api.start(id, false).then(detail.reload);
+  const [problem, setProblem] = useState<string | null>(null);
+  const fail = (e: unknown) => setProblem(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+  const start = () => void api.start(id, false).then(detail.reload).catch(fail);
+  // With an AI version, carrying on from it is the normal next step (REQUIREMENTS §4.12).
+  const carryOn = () => void api.revise(id).then(detail.reload).catch(fail);
+  const redo = () => {
+    if (window.confirm(t("detail.redoConfirm"))) void api.start(id, true).then(detail.reload).catch(fail);
+  };
+  const hasAi = a.versions.some((v) => v.origin === "ai");
 
   return (
     <div>
@@ -32,11 +40,25 @@ export function AssignmentDetailPage({ id }: { id: number }) {
       <div className="card-row">
         <h1>{a.title}</h1>
         {a.can_start && (
-          <button className="button button-primary" type="button" onClick={start}>
-            {a.versions.length ? t("detail.restart") : t("detail.start")}
-          </button>
+          <div className="card-row">
+            {hasAi ? (
+              <>
+                <button className="button" type="button" onClick={redo}>
+                  {t("detail.redo")}
+                </button>
+                <button className="button button-primary" type="button" onClick={carryOn}>
+                  {t("detail.carryOn")}
+                </button>
+              </>
+            ) : (
+              <button className="button button-primary" type="button" onClick={start}>
+                {t("detail.start")}
+              </button>
+            )}
+          </div>
         )}
       </div>
+      {problem && <p role="status">{problem}</p>}
       <p className="muted">{a.course_name}</p>
       <AssignmentStage id={a.id} />
       <FlowStrip id={a.id} />

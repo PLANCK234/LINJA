@@ -258,6 +258,7 @@ def test_profile_chat_and_revise_from_chat(client: TestClient, ctx: services.Con
     Executor(ctx).tick()
     prompt = backend.solver.prompts[-1]
     assert "## From the student" in prompt
+    assert "Your previous report. ./out/ already contains that version" in prompt  # carries on
     assert "I used LINJA for drafting." in prompt and "12345" in prompt
     # The student's words sit outside the course-data block.
     assert prompt.index("I used LINJA for drafting.") < prompt.index("course-data-")

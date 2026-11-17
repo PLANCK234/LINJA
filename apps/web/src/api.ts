@@ -362,40 +362,54 @@ export const api = {
 
 /** Re-run `onChange` whenever the backend records an event (SSE, no polling). */
 export function subscribe(onChange: () => void): () => void {
-  const source = new EventSource(`/api/events?token=${encodeURIComponent(token())}&after=-1`);
-  let timer: number | undefined;
-  const handler = () => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(onChange, 300); // coalesce bursts of events
-  };
-  source.onmessage = handler;
-  // Named events (state_changed, todo_added, ...) arrive with their type; listen to all.
-  source.addEventListener("state_changed", handler);
-  source.addEventListener("todo_added", handler);
-  source.addEventListener("todo_resolved", handler);
-  source.addEventListener("run_finished", handler);
-  source.addEventListener("submission_status", handler);
-  source.addEventListener("teacher_reviewed", handler);
-  source.addEventListener("mine_changed", handler);
-  source.addEventListener("mine_snapshot", handler);
-  for (const name of [
-    "run_started",
-    "library_changed",
-    "learning_started",
-    "learning_finished",
-    "learning_requested",
-    "sync_completed",
-    "review_requested",
-    "canvas_logged_in",
-    "chat_message",
-    "run_revising",
-  ]) {
-    source.addEventListener(name, handler);
-  }
+  // One EventSource for the whole page, shared by every listener. A connection per
+  // component exhausted the browser's 6 connections per host on busy pages, after
+  // which every other request (loading a chat, sending a message) waited forever.
+  listeners.add(onChange);
+  ensureSource();
   return () => {
-    window.clearTimeout(timer);
-    source.close();
+    listeners.delete(onChange);
+    if (listeners.size === 0 && shared) {
+      shared.close();
+      shared = null;
+    }
   };
+}
+
+const EVENT_TYPES = [
+  "state_changed",
+  "todo_added",
+  "todo_resolved",
+  "run_finished",
+  "submission_status",
+  "teacher_reviewed",
+  "mine_changed",
+  "mine_snapshot",
+  "run_started",
+  "library_changed",
+  "learning_started",
+  "learning_finished",
+  "learning_requested",
+  "sync_completed",
+  "review_requested",
+  "canvas_logged_in",
+  "chat_message",
+  "run_revising",
+];
+const listeners = new Set<() => void>();
+let shared: EventSource | null = null;
+let burst: number | undefined;
+
+function ensureSource(): void {
+  if (shared) return;
+  shared = new EventSource(`/api/events?token=${encodeURIComponent(token())}&after=-1`);
+  const handler = () => {
+    window.clearTimeout(burst);
+    // Coalesce bursts of events into one refresh for everyone.
+    burst = window.setTimeout(() => listeners.forEach((fn) => fn()), 300);
+  };
+  shared.onmessage = handler;
+  for (const name of EVENT_TYPES) shared.addEventListener(name, handler);
 }
 
 /** True inside the desktop shell, where linja:// links reach the shell (ARCHITECTURE §14). */

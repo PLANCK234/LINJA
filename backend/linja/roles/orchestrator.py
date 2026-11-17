@@ -487,7 +487,11 @@ class Orchestrator:
         record_event(self.conn, "run_revising", "run", run_id, from_version=prev["version"])
         self._step(run_id, aid, State.SOLVING, reason=f"revise v{prev['version']} from the student's chat")
         assignment_text = (adir / "source" / "assignment.md").read_text(encoding="utf-8")
-        rnd = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, Path(prev["vpath"]), None)
+        old_status = prev_dir / "status.json"
+        report = old_status.read_text(encoding="utf-8-sig")[:8000] if old_status.is_file() else ""
+        rnd = self._solve_round(
+            run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, Path(prev["vpath"]), None, report
+        )
         if rnd.backend_failed:
             raise BackendError(f"solver produced no status ({rnd.failure})")
         if rnd.review.final == "BLOCKED" or rnd.version is None:
@@ -700,8 +704,20 @@ class Orchestrator:
         round_no: int,
         base: Path | None,
         feedback: TeacherReview | None,
+        previous_report: str = "",
     ) -> SolveRound:
         data = [("Assignment", assignment_text)]
+        if previous_report:
+            # Continuing (REQUIREMENTS §4.12): ./out/ already holds the previous version.
+            data.append(
+                (
+                    (
+                        "Your previous report. ./out/ already contains that version: continue from it, finish what "
+                        "is unfinished, apply what the student said, and keep everything that was already good"
+                    ),
+                    previous_report,
+                )
+            )
         if analysis.rubric_excerpts:
             criteria = "\n\n".join(q["quote"] for q in analysis.rubric_excerpts)
             data.append(("Grading criteria quoted from course material", criteria))
