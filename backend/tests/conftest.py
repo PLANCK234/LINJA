@@ -134,6 +134,7 @@ class FakeChat:
             "rubric_excerpts": [],
             "extra_instructions": "Keep it under 500 words.",
             "referenced_files": [],
+            "relevant_materials": [],
             **(analysis or {}),
         }
         self.fail = fail
@@ -230,6 +231,7 @@ class FakeBackend:
 @pytest.fixture
 def ctx(home: Path, tmp_path: Path) -> services.Context:
     cfg = cfgmod.Config(workspace=str(tmp_path / "ws"), packs_dir=str(FIXTURES / "packs"))
+    cfg.learning.auto = False  # learning tests switch it on; elsewhere it would add executor work
     cfgmod.save(cfg)
     backend = FakeBackend()
     from tests.test_sync import FakeClient  # imported lazily: a test module, not a library

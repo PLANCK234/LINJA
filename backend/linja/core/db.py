@@ -175,7 +175,107 @@ CREATE TABLE review_request (
 )
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4]
+# v5: course library (REQUIREMENTS §4.9) and learning (§4.10, ARCHITECTURE §4, §7).
+SCHEMA_V5 = """
+CREATE TABLE course_file (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'page', 'announcement', 'syllabus', 'front_page', 'assignment_file')),
+    external_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    classified_by TEXT NOT NULL CHECK (classified_by IN ('rule', 'main', 'pending')),
+    location TEXT NOT NULL DEFAULT '',
+    path TEXT,
+    size INTEGER,
+    content_type TEXT NOT NULL DEFAULT '',
+    remote_updated_at TEXT,
+    content_hash TEXT,
+    skipped_reason TEXT,
+    text_chars INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1,
+    learned_hash TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (course_id, kind, external_id)
+);
+CREATE TABLE learning_batch (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    reason TEXT NOT NULL CHECK (reason IN ('materials_changed', 'assignment_distilled', 'user')),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'partial', 'failed')),
+    files_json TEXT NOT NULL DEFAULT '[]',
+    points_added INTEGER NOT NULL DEFAULT 0,
+    questions_added INTEGER NOT NULL DEFAULT 0,
+    usage_json TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE TABLE knowledge_point (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    chapter TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    importance INTEGER NOT NULL DEFAULT 2 CHECK (importance BETWEEN 1 AND 3),
+    source_file_id INTEGER REFERENCES course_file(id),
+    source_hint TEXT NOT NULL DEFAULT '',
+    batch_id INTEGER REFERENCES learning_batch(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (course_id, title)
+);
+CREATE TABLE question (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    knowledge_point_id INTEGER REFERENCES knowledge_point(id),
+    kind TEXT NOT NULL CHECK (kind IN ('choice', 'true_false', 'fill', 'calculation', 'short_answer')),
+    stem TEXT NOT NULL,
+    options_json TEXT NOT NULL DEFAULT '[]',
+    answer TEXT NOT NULL,
+    explanation TEXT NOT NULL DEFAULT '',
+    difficulty INTEGER NOT NULL DEFAULT 2 CHECK (difficulty BETWEEN 1 AND 3),
+    source_hint TEXT NOT NULL DEFAULT '',
+    batch_id INTEGER REFERENCES learning_batch(id),
+    retired INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_question_course ON question(course_id);
+CREATE TABLE practice (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER REFERENCES course(id),
+    kind TEXT NOT NULL CHECK (kind IN ('daily', 'chapter', 'mock')),
+    title TEXT NOT NULL DEFAULT '',
+    question_ids_json TEXT NOT NULL,
+    time_limit_min INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    score REAL
+);
+CREATE TABLE attempt (
+    id INTEGER PRIMARY KEY,
+    question_id INTEGER NOT NULL REFERENCES question(id),
+    practice_id INTEGER REFERENCES practice(id),
+    answer TEXT NOT NULL,
+    graded_by TEXT NOT NULL CHECK (graded_by IN ('program', 'coach', 'pending')),
+    score REAL,
+    correct INTEGER,
+    feedback TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE (question_id, practice_id)
+);
+CREATE TABLE review_item (
+    question_id INTEGER PRIMARY KEY REFERENCES question(id),
+    stage INTEGER NOT NULL DEFAULT 0,
+    due_at TEXT NOT NULL,
+    streak INTEGER NOT NULL DEFAULT 0,
+    graduated INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+)
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5]
 
 
 def utcnow() -> str:

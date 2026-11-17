@@ -78,6 +78,20 @@ def _backend_settings(raw: dict[str, Any]) -> BackendSettings:
 
 
 @dataclass
+class LibrarySettings:
+    enabled: bool = True  # REQUIREMENTS §4.9: download and sort all course material
+    max_file_mb: int = 200
+
+
+@dataclass
+class LearningSettings:
+    auto: bool = True  # REQUIREMENTS §4.10: Coach runs after the library changes
+    max_batch_tokens: int = 400_000  # per course per batch; 0 = no limit
+    daily_min: int = 10
+    daily_max: int = 40
+
+
+@dataclass
 class Config:
     version: int = CONFIG_VERSION
     workspace: str = field(default_factory=lambda: str(Path.home() / "LINJA"))
@@ -87,6 +101,8 @@ class Config:
     onboarded: bool = False  # REQUIREMENTS §8.3 first-run wizard completed
     canvas: CanvasSettings = field(default_factory=CanvasSettings)
     backend: BackendSettings = field(default_factory=BackendSettings)
+    library: LibrarySettings = field(default_factory=LibrarySettings)
+    learning: LearningSettings = field(default_factory=LearningSettings)
 
     @property
     def workspace_path(self) -> Path:
@@ -111,6 +127,8 @@ def load() -> Config:
         onboarded=raw.get("onboarded", False),
         canvas=CanvasSettings(**raw.get("canvas", {})),
         backend=_backend_settings(raw.get("backend", {})),
+        library=LibrarySettings(**raw.get("library", {})),
+        learning=LearningSettings(**raw.get("learning", {})),
     )
 
 

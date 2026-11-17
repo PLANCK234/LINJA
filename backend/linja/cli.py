@@ -19,7 +19,7 @@ from linja.core.states import STARTABLE, State, TransitionError
 from linja.i18n import t
 from linja.packs import loader
 from linja.roles.orchestrator import Orchestrator, RunLock, RunLockError, recover_interrupted
-from linja.scheduler.sync import SyncAuthError, sync_all
+from linja.scheduler.sync import SyncAuthError
 from linja.settings import config as cfgmod
 from linja.settings import secrets
 from linja.sources import local
@@ -124,7 +124,11 @@ def cmd_sync(args: argparse.Namespace) -> int:
     conn = _conn()
     _out(t("cli.sync_start"))
     try:
-        rep = sync_all(conn, client, cfg.workspace_path, cfg.trigger, set(args.course) if args.course else None)
+        # Same path as the service: course library with Main's classifier, learning batches.
+        from linja import services
+
+        courses = set(args.course) if args.course else None
+        rep = services.sync(services.Context(data_dir=cfgmod.data_dir()), conn, courses)
     except SyncAuthError:
         _err(t("cli.sync_auth_failed"))
         return 1

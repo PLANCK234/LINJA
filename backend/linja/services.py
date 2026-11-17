@@ -19,8 +19,9 @@ from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
 from linja.packs import loader
+from linja.roles import main as main_role
 from linja.roles.orchestrator import Orchestrator, RunLock, RunOutcome, recover_interrupted
-from linja.scheduler.sync import SyncReport, sync_all
+from linja.scheduler.sync import LibraryOptions, SyncReport, sync_all
 from linja.settings import config as cfgmod
 from linja.settings import secrets
 from linja.sources import local
@@ -230,7 +231,23 @@ def sync(ctx: Context, conn: sqlite3.Connection, courses: set[str] | None = None
     client = ctx.canvas(cfg)
     if client is None:
         raise NotConfigured("canvas login")
-    return sync_all(conn, client, cfg.workspace_path, cfg.trigger, courses)
+    report = sync_all(conn, client, cfg.workspace_path, cfg.trigger, courses, library_options(ctx, cfg))
+    if cfg.learning.auto:
+        from linja.learning import batches
+
+        for course_id, file_ids in report.library_changed.items():
+            batches.request(conn, course_id, "materials_changed", file_ids)
+    return report
+
+
+def library_options(ctx: Context, cfg: cfgmod.Config) -> LibraryOptions:
+    """Main sorts what the rules cannot (REQUIREMENTS §4.9), with the AI the user
+    chose for Main."""
+
+    def classify(items: list[dict[str, str]]) -> dict[str, str]:
+        return main_role.classify_materials(ctx.backend(cfg, "main"), items)
+
+    return LibraryOptions(cfg.library.enabled, cfg.library.max_file_mb, classify)
 
 
 def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | None = None) -> Orchestrator:
@@ -254,7 +271,19 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
         cfg.backend.max_run_minutes,
         teacher=teacher_backend,
         coach=coach_backend,
+        on_distilled=_on_distilled(conn) if cfg.learning.auto else None,
     )
+
+
+def _on_distilled(conn: sqlite3.Connection) -> Callable[[int, Path], None]:
+    def queue(aid: int, study: Path) -> None:
+        from linja.learning import batches
+
+        row = conn.execute("SELECT course_id FROM assignment WHERE id = ?", (aid,)).fetchone()
+        if row is not None:
+            batches.request(conn, int(row["course_id"]), "assignment_distilled", [str(study)])
+
+    return queue
 
 
 def start(ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False) -> None:
@@ -620,3 +649,197 @@ def flow(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
     steps[1]["rounds"] = run["rounds"]
     steps[2]["reviews"] = reviews
     return {"run_id": run["id"], "run_status": status, "steps": steps}
+
+
+# ------------------------------------------------------------------ learning
+
+
+def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) -> sqlite3.Row:
+    """One Coach batch with the AI the user chose for the Coach (REQUIREMENTS §4.10, §7)."""
+    from linja.learning import batches
+
+    cfg = ctx.load_config()
+
+    def assignment_terms(course_id: int) -> str:
+        rows = conn.execute("SELECT title, description_html FROM assignment WHERE course_id = ?", (course_id,))
+        return " ".join(f"{r['title']} {r['description_html']}" for r in rows)
+
+    return batches.run_batch(
+        conn, batch_id, ctx.backend(cfg, "coach"), cfg.learning.max_batch_tokens, assignment_terms=assignment_terms
+    )
+
+
+def courses(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Course cards (DESIGN "课程"): library size, knowledge points, questions due."""
+    rows = conn.execute(
+        "SELECT c.id, c.name, c.code, c.term, "
+        "(SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id AND f.path IS NOT NULL) AS files, "
+        "(SELECT COUNT(*) FROM knowledge_point k WHERE k.course_id = c.id) AS points, "
+        "(SELECT COUNT(*) FROM question q WHERE q.course_id = c.id AND q.retired = 0) AS questions, "
+        "(SELECT COUNT(*) FROM review_item ri JOIN question q ON q.id = ri.question_id "
+        " WHERE q.course_id = c.id AND ri.graduated = 0 AND ri.due_at <= ?) AS reviews_due, "
+        "(SELECT status FROM learning_batch b WHERE b.course_id = c.id ORDER BY b.id DESC LIMIT 1) AS learning "
+        "FROM course c ORDER BY c.term DESC, c.code",
+        (activity.now_iso(),),
+    )
+    return [dict(r) for r in rows]
+
+
+def _course(conn: sqlite3.Connection, course_id: int) -> sqlite3.Row:
+    row: sqlite3.Row | None = conn.execute("SELECT * FROM course WHERE id = ?", (course_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"course {course_id}")
+    return row
+
+
+def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    from linja.library.catalog import CATEGORIES, folder_name
+    from linja.library.sync import library_root
+
+    course = _course(conn, course_id)
+    keys = ("id", "kind", "title", "category", "location", "size", "content_type", "skipped_reason", "version")
+    files = [
+        {k: r[k] for k in keys}
+        | {"updated_at": r["remote_updated_at"] or r["updated_at"], "has_text": r["text_chars"] > 0}
+        for r in conn.execute(
+            "SELECT * FROM course_file WHERE course_id = ? ORDER BY category, title COLLATE NOCASE", (course_id,)
+        )
+    ]
+    return {
+        "course": {"id": course["id"], "name": course["name"], "code": course["code"]},
+        "root": str(library_root(Path(course["dir"]))),
+        "categories": [{"id": c, "name": folder_name(c)} for c in CATEGORIES],
+        "files": files,
+    }
+
+
+MAX_PREVIEW_CHARS = 60_000
+
+
+def library_preview(conn: sqlite3.Connection, file_id: int) -> dict[str, Any]:
+    """Text of one library file for in-app reading (DESIGN "资料库")."""
+    from linja.library.sync import text_of
+
+    r = conn.execute(
+        "SELECT f.*, c.dir AS course_dir FROM course_file f JOIN course c ON c.id = f.course_id WHERE f.id = ?",
+        (file_id,),
+    ).fetchone()
+    if r is None:
+        raise NotFound(f"library file {file_id}")
+    text = text_of(Path(r["course_dir"]), file_id)
+    return {
+        "id": r["id"],
+        "title": r["title"],
+        "path": r["path"],
+        "text": text[:MAX_PREVIEW_CHARS],
+        "truncated": len(text) > MAX_PREVIEW_CHARS,
+    }
+
+
+def knowledge(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    _course(conn, course_id)
+    chapters: dict[str, list[dict[str, Any]]] = {}
+    for r in conn.execute(
+        "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) "
+        "AS questions FROM knowledge_point kp WHERE kp.course_id = ? ORDER BY kp.chapter, kp.importance DESC, kp.title",
+        (course_id,),
+    ):
+        chapters.setdefault(r["chapter"], []).append(
+            {k: r[k] for k in ("id", "title", "body", "importance", "source_hint", "questions", "updated_at")}
+        )
+    batches = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, reason, status, points_added, questions_added, error, created_at, finished_at "
+            "FROM learning_batch WHERE course_id = ? ORDER BY id DESC LIMIT 5",
+            (course_id,),
+        )
+    ]
+    return {"chapters": [{"name": k, "points": v} for k, v in chapters.items()], "batches": batches}
+
+
+def request_learning(conn: sqlite3.Connection, course_id: int) -> int:
+    """The "more questions" button (REQUIREMENTS §4.10): a Coach batch over material
+    not learned yet, or over everything when all of it has been learned."""
+    from linja.learning import batches
+
+    _course(conn, course_id)
+    return batches.request(conn, course_id, "user", [])
+
+
+def _practice_call(fn: Callable[[], Any]) -> Any:
+    from linja.learning.practice import PracticeError
+
+    try:
+        return fn()
+    except LookupError as err:
+        raise NotFound(str(err)) from err
+    except PracticeError as err:
+        raise Conflict(str(err)) from err
+
+
+def practice_start(ctx: Context, conn: sqlite3.Connection, body: dict[str, Any]) -> dict[str, Any]:
+    from linja.learning import practice
+
+    cfg = ctx.load_config()
+    course_id = body.get("course_id")
+    if course_id is not None:
+        _course(conn, int(course_id))
+    pid = _practice_call(
+        lambda: practice.start(
+            conn,
+            str(body.get("kind", "daily")),
+            course_id,
+            body.get("chapter"),
+            int(body.get("count", 20)),
+            int(body.get("time_limit_min", 0)),
+            daily_range=(cfg.learning.daily_min, cfg.learning.daily_max),
+        )
+    )
+    return dict(practice.view(conn, pid))
+
+
+def practice_view(conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
+    from linja.learning import practice
+
+    return dict(_practice_call(lambda: practice.view(conn, pid)))
+
+
+def practice_answer(ctx: Context, conn: sqlite3.Connection, pid: int, qid: int, given: str) -> dict[str, Any]:
+    """Objective questions are graded by code; the rest by the Coach's AI (REQUIREMENTS §4.10)."""
+    from linja.backends import BackendError
+    from linja.i18n import t
+    from linja.learning import practice
+    from linja.roles import coach
+
+    cfg = ctx.load_config()
+
+    def grader(q: dict[str, Any], answer: str) -> dict[str, Any]:
+        result, _ = coach.grade(ctx.backend(cfg, "coach"), q, answer, t("ai.output_language"))
+        return dict(result)
+
+    try:
+        return dict(_practice_call(lambda: practice.answer(conn, pid, qid, given, grader)))
+    except BackendError as err:
+        # Keep the answer ungraded rather than lose it; the student still sees the model answer.
+        record_ungraded = _practice_call(lambda: practice.answer(conn, pid, qid, given, None))
+        db.record_event(conn, "coach_grading_failed", "practice", pid, error=str(err)[:300])
+        return dict(record_ungraded)
+
+
+def practice_finish(conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
+    from linja.learning import practice
+
+    return dict(_practice_call(lambda: practice.finish(conn, pid)))
+
+
+def mistakes(conn: sqlite3.Connection, course_id: int | None = None) -> list[dict[str, Any]]:
+    from linja.learning import practice
+
+    return practice.mistakes(conn, course_id)
+
+
+def practice_summary(conn: sqlite3.Connection) -> dict[str, int]:
+    from linja.learning import practice
+
+    return practice.summary(conn)

@@ -59,6 +59,19 @@ class SyncBody(BaseModel):
     courses: list[str] | None = None
 
 
+class PracticeBody(BaseModel):
+    kind: str = "daily"
+    course_id: int | None = None
+    chapter: str | None = None
+    count: int = Field(default=20, ge=1, le=100)
+    time_limit_min: int = Field(default=0, ge=0, le=600)
+
+
+class AnswerBody(BaseModel):
+    question_id: int
+    answer: str = Field(max_length=20_000)
+
+
 def create_app(
     ctx: services.Context, token: str, run_workers: bool = True, dashboard_dir: Path | None = None
 ) -> FastAPI:
@@ -261,6 +274,60 @@ def create_app(
     @app.delete("/api/sources/canvas/login", dependencies=[Auth])
     def canvas_logout() -> dict[str, Any]:
         return services.canvas_logout(ctx)
+
+    # ---- course library and learning (REQUIREMENTS §4.9, §4.10)
+
+    def _call(fn: Any) -> Any:
+        try:
+            return fn()
+        except Exception as err:
+            raise translate(err) from err
+
+    @app.get("/api/courses", dependencies=[Auth])
+    def courses(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.courses(c)
+
+    @app.get("/api/courses/{course_id}/library", dependencies=[Auth])
+    def course_library(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.course_library(c, course_id))  # type: ignore[no-any-return]
+
+    @app.get("/api/library/{file_id}", dependencies=[Auth])
+    def library_preview(file_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.library_preview(c, file_id))  # type: ignore[no-any-return]
+
+    @app.get("/api/courses/{course_id}/knowledge", dependencies=[Auth])
+    def knowledge(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.knowledge(c, course_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/learn", status_code=202, dependencies=[Auth])
+    def learn(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return {"batch_id": _call(lambda: services.request_learning(c, course_id))}
+
+    @app.get("/api/practice/summary", dependencies=[Auth])
+    def practice_summary(c: sqlite3.Connection = Conn) -> dict[str, int]:
+        return services.practice_summary(c)
+
+    @app.get("/api/practice/mistakes", dependencies=[Auth])
+    def practice_mistakes(course_id: int | None = None, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.mistakes(c, course_id)
+
+    @app.post("/api/practice", status_code=201, dependencies=[Auth])
+    def practice_start(body: PracticeBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.practice_start(ctx, c, body.model_dump()))  # type: ignore[no-any-return]
+
+    @app.get("/api/practice/{pid}", dependencies=[Auth])
+    def practice_view(pid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.practice_view(c, pid))  # type: ignore[no-any-return]
+
+    @app.post("/api/practice/{pid}/answer", dependencies=[Auth])
+    def practice_answer(pid: int, body: AnswerBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(  # type: ignore[no-any-return]
+            lambda: services.practice_answer(ctx, c, pid, body.question_id, body.answer)
+        )
+
+    @app.post("/api/practice/{pid}/finish", dependencies=[Auth])
+    def practice_finish(pid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.practice_finish(c, pid))  # type: ignore[no-any-return]
 
     @app.get("/api/pet", dependencies=[Auth])
     def pet(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any]:

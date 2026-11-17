@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from linja import __version__
 from linja.workspace.paths import safe_filename, unique_path
@@ -232,6 +232,24 @@ class CanvasClient:
 
     def files(self, course_id: str) -> list[dict[str, Any]]:
         return self.get_paginated(f"{API}/courses/{int(course_id)}/files")
+
+    def folders(self, course_id: str) -> list[dict[str, Any]]:
+        """Flat list of every folder; ``full_name`` is the whole path (Canvas docs, Files API)."""
+        return self.get_paginated(f"{API}/courses/{int(course_id)}/folders")
+
+    def pages(self, course_id: str) -> list[dict[str, Any]]:
+        """Wiki pages with their HTML ``body`` (``include[]=body``, Canvas docs, Pages API)."""
+        return self.get_paginated(f"{API}/courses/{int(course_id)}/pages", {"include[]": ["body"]})
+
+    def page(self, course_id: str, url_or_id: str) -> dict[str, Any]:
+        data: dict[str, Any] = self.get_json(f"{API}/courses/{int(course_id)}/pages/{quote(url_or_id, safe='')}")
+        return data
+
+    def announcements(self, course_id: str, start_date: str, end_date: str) -> list[dict[str, Any]]:
+        """All announcements in a window. Without explicit dates Canvas returns only the
+        last 14 days (Canvas docs, Announcements API), so both dates are required here."""
+        params = {"context_codes[]": [f"course_{int(course_id)}"], "start_date": start_date, "end_date": end_date}
+        return self.get_paginated(f"{API}/announcements", params)
 
     def get_file(self, ref: str) -> dict[str, Any]:
         """``ref`` is a numeric id or a data-api-endpoint URL on our origin."""

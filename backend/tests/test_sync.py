@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -32,9 +31,19 @@ class FakeClient:
              "submission_types": ["external_tool"]},
         ]  # fmt: skip
         self.files_list: list[dict[str, Any]] = [
-            {"id": 900, "display_name": "Course Syllabus.pdf"},
-            {"id": 901, "display_name": "Lecture 1.pdf"},
+            {"id": 900, "display_name": "Course Syllabus.pdf", "folder_id": 1, "updated_at": "2026-09-01T00:00:00Z",
+             "url": f"{ORIGIN}/dl/900", "size": 10, "content-type": "application/pdf"},
+            {"id": 901, "display_name": "Lecture 1.pdf", "folder_id": 2, "updated_at": "2026-09-01T00:00:00Z",
+             "url": f"{ORIGIN}/dl/901", "size": 10, "content-type": "application/pdf"},
+        ]  # fmt: skip
+        self.folders_list: list[dict[str, Any]] = [
+            {"id": 1, "full_name": "course files"},
+            {"id": 2, "full_name": "course files/Week 1"},
         ]
+        self.pages_list: list[dict[str, Any]] = []
+        self.announcements_list: list[dict[str, Any]] = []
+        self.announcement_calls: list[tuple[str, str]] = []
+        self.file_bytes: dict[str, bytes] = {}
         self.fail_files_with: CanvasError | None = None
         self.auth_fail = False
         self.downloads: list[str] = []
@@ -64,14 +73,27 @@ class FakeClient:
     def list_assignments(self, cid: str) -> list[dict[str, Any]]:
         return self.assignments
 
+    def folders(self, cid: str) -> list[dict[str, Any]]:
+        return self.folders_list
+
+    def pages(self, cid: str) -> list[dict[str, Any]]:
+        return self.pages_list
+
+    def page(self, cid: str, url: str) -> dict[str, Any]:
+        raise CanvasError(ErrorKind.NOT_FOUND, "HTTP 404")
+
+    def announcements(self, cid: str, start: str, end: str) -> list[dict[str, Any]]:
+        self.announcement_calls.append((start, end))
+        return self.announcements_list
+
     def get_file(self, ref: str) -> dict[str, Any]:
         fid = ref.rsplit("/", 1)[-1]
-        return {"id": fid, "display_name": f"file-{fid}.pdf", "url": f"{ORIGIN}/dl/{fid}"}
+        return {"id": fid, "display_name": f"file-{fid}.pdf", "url": f"{ORIGIN}/dl/{fid}", "updated_at": "2026-09-01"}
 
     def download(self, obj: dict[str, Any], dest: Path) -> Path:
         dest.mkdir(parents=True, exist_ok=True)
         p = dest / obj["display_name"]
-        p.write_bytes(b"%PDF-fake")
+        p.write_bytes(self.file_bytes.get(str(obj["id"]), b"%PDF-fake " + str(obj["id"]).encode()))
         self.downloads.append(str(obj["id"]))
         return p
 
@@ -95,9 +117,9 @@ def test_first_sync_discovers_and_files_everything(conn, tmp_path) -> None:
         assert (adir / sub).is_dir()
     course_dir = adir.parent / "_course"
     assert "Generative AI must be disclosed." in (course_dir / "syllabus.md").read_text("utf-8")
-    # Only rule-like materials are downloaded: syllabus by file name, rubric via module title.
-    assert sorted(json.loads((course_dir / "materials" / "index.json").read_text("utf-8"))) == ["900", "902"]
-    assert "901" not in client.downloads
+    # The course library takes everything (REQUIREMENTS §4.9): listed files, the module
+    # file and the file linked from the assignment.
+    assert {"900", "901", "902", "77"} <= set(client.downloads)
 
 
 def test_rule_based_todos(conn, tmp_path) -> None:
@@ -168,19 +190,3 @@ def test_auth_failure_inside_optional_endpoint_still_aborts(conn, tmp_path) -> N
     client.fail_files_with = CanvasError(ErrorKind.AUTH, "HTTP 401")
     with pytest.raises(SyncAuthError):
         run_sync(conn, tmp_path, client)
-
-
-def test_failed_material_is_not_retried_until_course_changes(conn, tmp_path) -> None:
-    client = FakeClient()
-    original = client.get_file
-
-    def get_file(ref: str) -> dict[str, Any]:
-        if ref == "900":
-            raise CanvasError(ErrorKind.FORBIDDEN, "locked")
-        return original(ref)
-
-    client.get_file = get_file  # type: ignore[method-assign]
-    assert any("900" in p for p in run_sync(conn, tmp_path, client).problems)
-    assert not any("900" in p for p in run_sync(conn, tmp_path, client).problems)
-    client.files_list.append({"id": 903, "display_name": "Lecture 2.pdf"})  # course materials changed
-    assert any("900" in p for p in run_sync(conn, tmp_path, client).problems)

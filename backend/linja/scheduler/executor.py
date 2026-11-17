@@ -15,10 +15,12 @@ import threading
 from linja import services
 from linja.core.db import record_event
 from linja.core.states import State
+from linja.learning import batches
 from linja.roles import user_review
 from linja.roles.orchestrator import RunLock, RunLockError, recover_interrupted
 
 log = logging.getLogger(__name__)
+LEARNING_OFFSET = 1_000_000
 
 
 class Executor:
@@ -29,8 +31,9 @@ class Executor:
         self._thread: threading.Thread | None = None
 
     def tick(self) -> int | None:
-        """Run at most one queued assignment (returns its id) or, if none is queued, one
-        review request (returns minus its id). None when idle or locked."""
+        """Run at most one unit of work, in priority order: a queued assignment (returns
+        its id), a Teacher review request (minus its id), a learning batch for the Coach
+        (minus 1_000_000 minus its id). None when idle or locked."""
         conn = self.ctx.connect()
         try:
             try:
@@ -39,6 +42,7 @@ class Executor:
                 return None  # another process (e.g. `linja run`) is working
             try:
                 recover_interrupted(conn)
+                batches.recover_interrupted(conn)
                 row = conn.execute(
                     "SELECT a.id FROM assignment a WHERE a.state = ? AND NOT EXISTS "
                     "(SELECT 1 FROM run r WHERE r.assignment_id = a.id AND r.status = 'running') "
@@ -48,8 +52,14 @@ class Executor:
                 if row is None:
                     # No queued run: handle one Teacher review request instead (ARCHITECTURE §10).
                     cfg = self.ctx.load_config()
-                    done = user_review.process_one(conn, self.ctx.backend(cfg), self.ctx.packs_dir(cfg))
-                    return -done if done else None
+                    done = user_review.process_one(conn, self.ctx.backend(cfg, "teacher"), self.ctx.packs_dir(cfg))
+                    if done:
+                        return -done
+                    batch = batches.next_pending(conn)
+                    if batch is None:
+                        return None
+                    services.run_learning_batch(self.ctx, conn, int(batch["id"]))
+                    return -LEARNING_OFFSET - int(batch["id"])
                 aid = int(row["id"])
                 outcome = services.make_orchestrator(self.ctx, conn).execute(aid)
                 log.info("assignment %s finished as %s", aid, outcome.state)

@@ -24,6 +24,7 @@ from linja.core import todos
 from linja.core.db import record_event, utcnow
 from linja.core.states import IN_PROGRESS, State, TransitionError, transition
 from linja.i18n import t
+from linja.library.sync import read_index, text_of
 from linja.packs import loader
 from linja.roles import coach as coach_role
 from linja.roles import main as main_role
@@ -31,7 +32,6 @@ from linja.roles import teacher as teacher_role
 from linja.roles.solver import StatusReview, review_status
 from linja.roles.teacher import TeacherReview
 from linja.workspace import paths
-from linja.workspace.extract import extract_text
 
 MATERIAL_BUDGET_CHARS = 60_000
 # Package-manager and interpreter caches an agent may leave in out/. They are not
@@ -124,15 +124,46 @@ def course_material_sections(course_dir: Path) -> list[tuple[str, str]]:
         p = cdir / name
         if p.is_file():
             sections.append((title, p.read_text(encoding="utf-8")))
-    mdir = cdir / "materials"
-    if mdir.is_dir():
-        for f in sorted(mdir.iterdir()):
-            if f.name == "index.json" or not f.is_file():
-                continue
-            ex = extract_text(f)
-            if ex.text.strip():
-                sections.append((f"Course file: {f.name}", ex.text))
-    return _bounded(sections, MATERIAL_BUDGET_CHARS)
+    # Rules, rubrics and policies from the course library (REQUIREMENTS §4.9).
+    index = read_index(course_dir)
+    for e in index:
+        if e["category"] == "syllabus" and e["kind"] not in ("syllabus", "front_page") and e["path"]:
+            text = text_of(course_dir, int(e["id"]))
+            if text.strip():
+                sections.append((f"Course file: {e['title']}", text))
+    sections = _bounded(sections, MATERIAL_BUDGET_CHARS)
+    listing = [
+        f"{e['id']} | {e['category']} | {e['title']}" + (f" | {e['location']}" if e["location"] else "")
+        for e in index
+        if e["path"] and e["category"] != "announcements"
+    ]
+    if listing:
+        sections.append(("Course library (id | category | title | where)", "\n".join(listing[:400])))
+    return sections
+
+
+MAX_MATERIALS_BYTES = 200 * 1024 * 1024
+
+
+def copy_materials(course_dir: Path, ids: list[str], dest: Path) -> list[str]:
+    """Copy the course files Main chose into the Solver's ./materials/ (REQUIREMENTS
+    §4.9). Returns the copied names. Copies only: the library itself is never touched."""
+    by_id = {str(e["id"]): e for e in read_index(course_dir)}
+    copied: list[str] = []
+    total = 0
+    for i in ids:
+        e = by_id.get(str(i))
+        if e is None or not e["path"]:
+            continue
+        src = Path(e["path"])
+        if not src.is_file() or total + src.stat().st_size > MAX_MATERIALS_BYTES:
+            continue
+        target = paths.unique_path(dest / e["category"] / src.name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target)
+        total += src.stat().st_size
+        copied.append(target.relative_to(dest).as_posix())
+    return copied
 
 
 def manifest_of(vdir: Path) -> list[dict[str, object]]:
@@ -217,6 +248,7 @@ class Orchestrator:
         max_run_minutes: int = 0,
         teacher: ChatBackend | None = None,
         coach: ChatBackend | None = None,
+        on_distilled: Callable[[int, Path], None] | None = None,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -227,6 +259,8 @@ class Orchestrator:
         # REQUIREMENTS §7: every role may use its own backend and model.
         self.teacher = teacher or chat
         self.coach = coach or chat
+        # (assignment id, study notes path) -> None: feeds the course knowledge base.
+        self.on_distilled = on_distilled
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -544,6 +578,12 @@ class Orchestrator:
         work = self.scratch_root / "solver"
         paths.safe_rmtree_within(work, self.scratch_root)
         shutil.copytree(adir / "source", work / "source")
+        # The assignment folder sits inside its course folder (ARCHITECTURE §10).
+        materials = copy_materials(adir.parent, analysis.relevant_materials, work / "materials")
+        if materials:
+            data.append(("Course materials provided under ./materials/", "\n".join(materials)))
+            prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions)
+            (rdir / f"final_prompt{suffix}.md").write_text(prompt, encoding="utf-8")
         if base is not None:
             shutil.copytree(base, work / "out")  # revise starting from the previous version
         else:
@@ -658,7 +698,10 @@ class Orchestrator:
         self.usage.add(usage)
         learn = adir / "learn"
         learn.mkdir(exist_ok=True)
-        (paths.unique_path(learn / f"study-v{version or 0}.md")).write_text(text, encoding="utf-8")
+        study = paths.unique_path(learn / f"study-v{version or 0}.md")
+        study.write_text(text, encoding="utf-8")
+        if self.on_distilled is not None:
+            self.on_distilled(aid, study)
 
         final_state = State.READY if review.final == "DONE" else State.READY_PARTIAL
         self._step(run_id, aid, final_state)

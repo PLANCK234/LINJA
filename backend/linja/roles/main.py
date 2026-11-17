@@ -13,6 +13,7 @@ from linja.backends import BackendError, ChatBackend, Usage
 from linja.packs.loader import data_block
 
 CATEGORIES = ["coding", "math", "writing", "general"]
+MAX_RELEVANT = 8
 
 _ITEM = {
     "type": "object",
@@ -40,6 +41,7 @@ ANALYSIS_SCHEMA: dict[str, Any] = {
         "rubric_excerpts",
         "extra_instructions",
         "referenced_files",
+        "relevant_materials",
     ],
     "properties": {
         "category": {"type": "string", "enum": CATEGORIES},
@@ -52,6 +54,7 @@ ANALYSIS_SCHEMA: dict[str, Any] = {
         "rubric_excerpts": {"type": "array", "items": _QUOTE},
         "extra_instructions": {"type": "string"},
         "referenced_files": {"type": "array", "items": {"type": "string"}},
+        "relevant_materials": {"type": "array", "items": {"type": "string"}},
     },
 }
 
@@ -78,6 +81,8 @@ Return JSON with:
   copied exactly with their section title as source. [] if none.
 - referenced_files: exact names of course files the assignment tells the student to download or use
   (e.g. "starter.zip" in "download starter.zip from Files"), as written. [] if none.
+- relevant_materials: ids (from the "Course library" listing) of at most 8 course files that would help
+  to do THIS assignment well, e.g. the lecture slides on its topic or a required template. [] if none.
 - extra_instructions: short, concrete guidance for the Solver specific to this assignment (format,
   constraints stated by the course, which grading criteria matter). Do not repeat the assignment text.
 """
@@ -95,6 +100,7 @@ class Analysis:
     rubric_excerpts: list[dict[str, str]]
     extra_instructions: str
     referenced_files: list[str] = field(default_factory=list)
+    relevant_materials: list[str] = field(default_factory=list)
     rejected_quotes: list[dict[str, str]] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
 
@@ -173,6 +179,51 @@ def analyze(chat: ChatBackend, sections: list[tuple[str, str]]) -> Analysis:
         rubric_excerpts=rubric,
         extra_instructions=d["extra_instructions"],
         referenced_files=d["referenced_files"],
+        relevant_materials=[str(x) for x in d.get("relevant_materials", [])][:MAX_RELEVANT],
         rejected_quotes=rej1 + rej2,
         usage=result.usage,
     )
+
+
+CLASSIFY_TASK = """You are the Main role of LINJA. Sort course files into folders for the student.
+Do not run any commands. For every item in the data below, choose exactly one category:
+- syllabus: course outline, rules, grading schemes, rubrics, academic integrity or AI policies.
+- announcements: announcements or news from the teacher.
+- lectures: lecture slides, lecture notes, tutorial or lab sheets used in class.
+- assignments: assignment or project briefs, starter code, templates, datasets for assignments.
+- exams: exam information, past papers, practice or revision material.
+- readings: textbook chapters, papers, articles to read.
+- other: anything else.
+Each item has a key, its file name, where it sits in the course (folder or module), and its first lines.
+Return JSON {"items": [{"key": ..., "category": ...}]} with one entry per key, keys copied exactly.
+"""
+
+
+def classify_materials(chat: ChatBackend, items: list[dict[str, str]]) -> dict[str, str]:
+    """Main sorts the course files rules could not place (ARCHITECTURE §6). Names
+    and text are untrusted course content and go inside the data block."""
+    from linja.library.catalog import CATEGORIES
+
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["items"],
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["key", "category"],
+                    "properties": {"key": {"type": "string"}, "category": {"type": "string", "enum": list(CATEGORIES)}},
+                },
+            }
+        },
+    }
+    sections = [
+        (f"Item {i['key']}", f"name: {i['name']}\nlocation: {i['location']}\nfirst lines:\n{i['text']}") for i in items
+    ]
+    _, block = data_block(sections)
+    result = chat.complete(f"{CLASSIFY_TASK}\n{block}\n", schema)
+    keys = {i["key"] for i in items}
+    return {e["key"]: e["category"] for e in result.data["items"] if e["key"] in keys}

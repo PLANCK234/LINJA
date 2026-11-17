@@ -2,16 +2,15 @@
 
 Change detection hashes description, dates, submission types and the attachment
 list. A change archives the old ``source/`` and notifies; it never re-runs.
-Course materials (syllabus, front page, modules, file list, and files whose names
-look like course rules) are fetched so Main can find rubrics and AI rules that are
-not in the assignment itself (REQUIREMENTS §3.1).
+Raw course data (syllabus, front page, modules, file list) is kept under ``_course/``;
+the course library (``library/``) downloads and sorts everything for the student,
+Main, the Solver and the Coach (REQUIREMENTS §3.1, §4.9).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,21 +20,13 @@ from linja.core import activity, todos
 from linja.core.db import record_event, utcnow
 from linja.core.states import State, transition
 from linja.i18n import t
+from linja.library.sync import Classifier, sync_library
 from linja.settings.config import TriggerMode
 from linja.sources import html_text
 from linja.sources.canvas_api import CanvasClient, CanvasError, ErrorKind
 from linja.workspace import paths
 
 SOURCE = "canvas"
-
-# Plain "AI" is deliberately absent: it matches course codes such as "AIXX1234".
-# Name matching is only a cheap pre-filter; Main decides what is relevant (spike 5b).
-MATERIAL_NAME_RE = re.compile(
-    r"rubric|grading|marking|assessment|syllabus|outline|policy|policies|course[ _-]?info|handbook|"
-    r"评分|大纲|课程(介绍|说明|信息)|考核",
-    re.IGNORECASE,
-)
-MAX_MATERIAL_DOWNLOADS = 5
 
 
 class SyncAuthError(Exception):
@@ -49,8 +40,9 @@ class SyncReport:
     changed: int = 0
     unchanged: int = 0
     attachments: int = 0
-    materials: int = 0
+    materials: int = 0  # course library files downloaded or updated
     problems: list[str] = field(default_factory=list)
+    library_changed: dict[int, list[int]] = field(default_factory=dict)  # course id -> course_file ids
 
 
 def content_hash(a: dict[str, Any], attachment_ids: list[str]) -> str:
@@ -139,59 +131,15 @@ def sync_course_context(
     (cdir / "modules.json").write_text(json.dumps(modules, ensure_ascii=False, indent=2), encoding="utf-8")
     (cdir / "files.json").write_text(json.dumps(files, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Candidate materials: by name in the file list, module File items, and file
-    # links inside the syllabus / front page.
-    candidates: dict[str, str] = {}  # file id -> ref (id or api endpoint)
-    for f in files:
-        if MATERIAL_NAME_RE.search(str(f.get("display_name") or "")):
-            candidates[str(f["id"])] = str(f["id"])
-    for m in modules:
-        for it in m.get("items") or []:
-            hay = f"{it.get('title', '')} {m.get('name', '')}"
-            if it.get("type") == "File" and it.get("content_id") and MATERIAL_NAME_RE.search(hay):
-                candidates.setdefault(str(it["content_id"]), str(it["content_id"]))
-    for lk in syllabus.links + front_text.links:
-        if lk.kind == "canvas_file" and lk.file_id and MATERIAL_NAME_RE.search(lk.label or ""):
-            ref = lk.api_endpoint if lk.api_endpoint and client.is_own_origin(lk.api_endpoint) else lk.file_id
-            candidates.setdefault(lk.file_id, ref)
-
     basis = json.dumps(
         [syllabus_html, front_html, [(f.get("id"), f.get("updated_at")) for f in files], len(modules)], default=str
     )
     new_hash = hashlib.sha256(basis.encode()).hexdigest()
-
-    mdir = cdir / "materials"
-    mdir.mkdir(parents=True, exist_ok=True)
-    index_path, failed_path = mdir / "index.json", mdir / "failed.json"
-    index: dict[str, str] = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
-    failed: dict[str, Any] = json.loads(failed_path.read_text(encoding="utf-8")) if failed_path.exists() else {}
-    # A file that could not be fetched (e.g. locked) is not retried on every sync,
-    # only after the course materials change.
-    if failed.get("context_hash") != new_hash:
-        failed = {"context_hash": new_hash, "ids": []}
-    downloaded = 0
-    for file_id, ref in candidates.items():
-        if file_id in index or file_id in failed["ids"] or downloaded >= MAX_MATERIAL_DOWNLOADS:
-            continue
-        obj = _optional(report, f"material {file_id}", lambda ref=ref: client.get_file(ref))
-        path = (
-            _optional(report, f"material {file_id}", lambda obj=obj: client.download(obj, mdir))
-            if obj is not None
-            else None
-        )
-        if path is None:
-            failed["ids"].append(file_id)
-            continue
-        index[file_id] = path.name
-        downloaded += 1
-    index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
-    failed_path.write_text(json.dumps(failed, ensure_ascii=False, indent=2), encoding="utf-8")
-    report.materials += downloaded
     if new_hash != course["context_hash"]:
         conn.execute(
             "UPDATE course SET context_hash = ?, synced_at = ? WHERE id = ?", (new_hash, utcnow(), course["id"])
         )
-        record_event(conn, "course_context_changed", "course", course["id"], materials=len(index))
+        record_event(conn, "course_context_changed", "course", course["id"])
 
 
 def _rule_todos(conn: sqlite3.Connection, assignment_id: int, types: list[str], content: html_text.HtmlContent) -> None:
@@ -318,14 +266,23 @@ def sync_assignment(
     todos.write_todo_md(conn, aid)
 
 
+@dataclass
+class LibraryOptions:
+    enabled: bool = True
+    max_file_mb: int = 200
+    classify: Classifier | None = None  # Main's batch classifier; None: rules only
+
+
 def sync_all(
     conn: sqlite3.Connection,
     client: CanvasClient,
     workspace: Path,
     trigger: TriggerMode,
     course_filter: set[str] | None = None,
+    library: LibraryOptions | None = None,
 ) -> SyncReport:
     report = SyncReport()
+    lib = library or LibraryOptions()
     try:
         courses = client.list_courses()
         for c in courses:
@@ -344,6 +301,12 @@ def sync_all(
                 continue
             for a in assignments:
                 sync_assignment(conn, client, course, a, trigger, report)
+            if lib.enabled:
+                lrep = sync_library(conn, client, course, c, assignments, lib.max_file_mb, lib.classify)
+                report.materials += lrep.downloaded + lrep.new_versions
+                report.problems += [f"{course['code']}: {p}" for p in lrep.problems]
+                if lrep.changed:
+                    report.library_changed[int(course["id"])] = lrep.changed
     except CanvasError as err:
         if err.kind is ErrorKind.AUTH:
             todos.add(conn, todos.NewTodo(todos.Kind.CONNECTION, "blocking", t("todo.connection_expired")), dedupe=True)
@@ -355,5 +318,9 @@ def sync_all(
         "UPDATE todo SET status = 'done', resolved_at = ? WHERE kind = ? AND status = 'open'",
         (utcnow(), todos.Kind.CONNECTION),
     )
-    record_event(conn, "sync_completed", **{k: v for k, v in report.__dict__.items() if k != "problems"})
+    record_event(
+        conn,
+        "sync_completed",
+        **{k: v for k, v in report.__dict__.items() if k not in ("problems", "library_changed")},
+    )
     return report
