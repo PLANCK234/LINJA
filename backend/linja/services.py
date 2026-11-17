@@ -8,7 +8,9 @@ the API layer is a thin translation to HTTP and the CLI a thin translation to te
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -55,6 +57,9 @@ class Context:
     client_factory: Callable[[str, str, str], Any] = CanvasClient
     # Detects installed AI backends; tests inject a fake (no subprocess).
     detect_backends: Callable[[], list[dict[str, Any]]] | None = None
+    # Opens the system file manager; tests replace it (no windows pop up during tests).
+    reveal: Callable[[Path], None] | None = None
+    local_clients: frozenset[str] = frozenset()  # extra hosts treated as local (tests)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -224,7 +229,45 @@ def today(conn: sqlite3.Connection, now: datetime | None = None, days: int = 7) 
 # ------------------------------------------------------------------- actions
 
 
+_SYNC_LOCK = threading.Lock()
+SYNC_LOCK_STALE = timedelta(hours=2)
+
+
+class SyncBusy(Conflict):
+    """Another sync is running (REQUIREMENTS §4.9.1: one at a time, no double downloads)."""
+
+
 def sync(ctx: Context, conn: sqlite3.Connection, courses: set[str] | None = None) -> SyncReport:
+    """One sync at a time: in this process (lock) and across processes (lock file).
+    Concurrent syncs used to download the same attachments several times."""
+    if not _SYNC_LOCK.acquire(blocking=False):
+        raise SyncBusy("a sync is already running")
+    lock = ctx.data_dir / "sync.lock"
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            age = datetime.now(UTC) - datetime.fromtimestamp(lock.stat().st_mtime, UTC)
+            if age < SYNC_LOCK_STALE:
+                raise SyncBusy("a sync is already running") from None
+            lock.unlink(missing_ok=True)  # left behind by a crashed process
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        with os.fdopen(fd, "w") as f:
+            f.write(str(os.getpid()))
+        try:
+            return _sync_locked(ctx, conn, courses)
+        finally:
+            lock.unlink(missing_ok=True)
+    finally:
+        _SYNC_LOCK.release()
+
+
+def sync_running() -> bool:
+    return _SYNC_LOCK.locked()
+
+
+def _sync_locked(ctx: Context, conn: sqlite3.Connection, courses: set[str] | None) -> SyncReport:
     cfg = ctx.load_config()
     if not cfg.canvas.base_url:
         raise NotConfigured("canvas url")
@@ -843,3 +886,108 @@ def practice_summary(conn: sqlite3.Connection) -> dict[str, int]:
     from linja.learning import practice
 
     return practice.summary(conn)
+
+
+# ------------------------------------------------- brief, folders, workbench
+
+
+def _canvas_origin(ctx: Context) -> str | None:
+    cfg = ctx.load_config()
+    return origin_of(cfg.canvas.base_url) if cfg.canvas.base_url else None
+
+
+def assignment_brief(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    """REQUIREMENTS §4.9.1: the formatted assignment, English first, with highlights."""
+    from linja import brief
+
+    try:
+        return brief.build(conn, aid, _canvas_origin(ctx))
+    except LookupError as err:
+        raise NotFound(str(err)) from err
+
+
+def translate_brief(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    """Chinese by the Coach, once; later calls read the saved translation."""
+    from linja import brief
+
+    cfg = ctx.load_config()
+    try:
+        return brief.translate(conn, aid, ctx.backend(cfg, "coach"), _canvas_origin(ctx))
+    except LookupError as err:
+        raise NotFound(str(err)) from err
+
+
+ASSIGNMENT_AREAS = {"attachments": ("source", "attachments"), "source": ("source",), "ai": ("ai",),
+                    "mine": ("mine", "draft"), "learn": ("learn",), "folder": ()}  # fmt: skip
+
+
+def folder_target(ctx: Context, conn: sqlite3.Connection, kind: str, item_id: int, area: str) -> Path:
+    """Resolve what to show in the file manager. Only ids and fixed area names come in;
+    the path is built here and must lie inside the workspace (ARCHITECTURE §10)."""
+    from linja.library.catalog import CATEGORIES, folder_name
+    from linja.library.sync import library_root
+
+    root = ctx.load_config().workspace_path.resolve()
+    if kind == "assignment":
+        row = conn.execute("SELECT dir FROM assignment WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise NotFound(f"assignment {item_id}")
+        if area not in ASSIGNMENT_AREAS:
+            raise ValueError(f"unknown area {area!r}")
+        target = Path(row["dir"]).joinpath(*ASSIGNMENT_AREAS[area])
+        target.mkdir(parents=True, exist_ok=True)
+    elif kind == "course":
+        row = conn.execute("SELECT dir FROM course WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise NotFound(f"course {item_id}")
+        lib = library_root(Path(row["dir"]))
+        if area == "library":
+            target = lib
+        elif area in CATEGORIES:
+            target = lib / folder_name(area)
+        elif area == "knowledge":
+            from linja.i18n import t as tr
+
+            target = Path(row["dir"]) / tr("learning.root")
+        else:
+            raise ValueError(f"unknown area {area!r}")
+        target.mkdir(parents=True, exist_ok=True)
+    elif kind == "library":
+        row = conn.execute("SELECT path FROM course_file WHERE id = ?", (item_id,)).fetchone()
+        if row is None or not row["path"]:
+            raise NotFound(f"library file {item_id}")
+        target = Path(row["path"])
+    else:
+        raise ValueError(f"unknown kind {kind!r}")
+    resolved = target.resolve()
+    if not resolved.is_relative_to(root) or not resolved.exists():
+        raise NotFound("folder is not available")
+    return resolved
+
+
+def reveal_in_file_manager(path: Path) -> None:
+    """Open the folder (or the folder with the file selected) in the system file manager."""
+    import subprocess
+    import sys
+
+    if sys.platform == "win32":
+        if path.is_file():
+            subprocess.Popen(["explorer", f"/select,{path}"])
+        else:
+            os.startfile(path)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(path)] if path.is_file() else ["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path.parent if path.is_file() else path)])
+
+
+def open_folder(ctx: Context, conn: sqlite3.Connection, kind: str, item_id: int, area: str) -> dict[str, Any]:
+    target = folder_target(ctx, conn, kind, item_id, area)
+    (ctx.reveal or reveal_in_file_manager)(target)
+    return {"opened": str(target)}
+
+
+def agents(conn: sqlite3.Connection) -> dict[str, Any]:
+    from linja import agents as agents_mod
+
+    return agents_mod.state(conn, sync_running())

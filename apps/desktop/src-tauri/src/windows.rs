@@ -59,6 +59,13 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             }
             return false;
         }
+        // linja://canvas-login: the Dashboard's "log in in a browser window" button
+        // (REQUIREMENTS §5): the same login window as the tray item, no cookie pasting.
+        if url.scheme() == "linja" && url.host_str() == Some("canvas-login") {
+            let app = app.clone();
+            thread::spawn(move || connect_canvas(&app));
+            return false;
+        }
         if url.scheme() == "linja" {
             let route = url.path().to_string();
             let app = app.clone();

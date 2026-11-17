@@ -116,6 +116,8 @@ class Scheduler:
             return ["sync"]
         except services.NotConfigured:
             return []
+        except services.SyncBusy:
+            return ["sync:busy"]  # someone pressed "sync now"; that sync covers this one
         except SyncAuthError:
             return ["sync:auth"]  # sync already raised the connection TODO
         except Exception as err:  # noqa: BLE001 - network trouble must not kill the scheduler

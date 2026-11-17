@@ -19,12 +19,12 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 from linja.core.db import record_event, utcnow
 from linja.i18n import t
-from linja.library.catalog import CATEGORIES, classify_by_rule, folder_name
+from linja.library.catalog import CATEGORIES, classify_by_rule, folder_name, subfolder
 from linja.sources import html_text
 from linja.sources.canvas_api import CanvasClient, CanvasError, ErrorKind
 from linja.workspace import paths
@@ -265,12 +265,42 @@ def _stage(client: CanvasClient, item: Item, staging: Path, report: LibraryRepor
     return True
 
 
-def _place(lib: Path, category: str, staged: Path) -> Path:
-    dest_dir = lib / folder_name(category)
+def _place(lib: Path, category: str, staged: Path, sub: PurePath | None = None) -> Path:
+    dest_dir = lib / folder_name(category) / (sub or PurePath())
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = paths.unique_path(dest_dir / staged.name)
     shutil.move(str(staged), dest)
     return dest
+
+
+def migrate_categories(conn: sqlite3.Connection, course_id: int, lib: Path) -> int:
+    """Move files of the pre-2026-11-17 categories into the four current ones. A file
+    is moved only if its bytes are unchanged since LINJA wrote it; otherwise it stays
+    where the student may be using it, and only its category changes."""
+    from linja.library.catalog import LEGACY, legacy_target
+
+    moved = 0
+    rows = conn.execute(
+        f"SELECT * FROM course_file WHERE course_id = ? AND category IN ({','.join('?' for _ in LEGACY)})",
+        (course_id, *sorted(LEGACY)),
+    ).fetchall()
+    old_dirs: set[Path] = set()
+    for r in rows:
+        cat = legacy_target(r["category"], r["kind"], r["title"], r["location"])
+        path = r["path"]
+        src = Path(path) if path else None
+        if src is not None and src.is_file() and _hash_bytes(src.read_bytes()) == r["content_hash"]:
+            old_dirs.add(src.parent)
+            path = str(_place(lib, cat, src, subfolder(cat, r["kind"], r["location"])))
+            moved += 1
+        conn.execute("UPDATE course_file SET category = ?, path = ?, updated_at = ? WHERE id = ?",
+                     (cat, path, utcnow(), r["id"]))  # fmt: skip
+    for d in sorted(old_dirs, key=lambda p: len(p.parts), reverse=True):
+        try:
+            d.rmdir()  # only if empty: never removes anything a student put there
+        except OSError:
+            pass
+    return moved
 
 
 def _write_text_cache(cdir: Path, file_id: int, text: str) -> int:
@@ -303,6 +333,7 @@ def sync_library(
     paths.safe_rmtree_within(staging, cdir)
     staging.mkdir(parents=True)
 
+    migrate_categories(conn, int(course["id"]), lib)
     col = _Collector(client, str(course["external_id"]), report, max_file_mb * 1024 * 1024)
     col.collect(course_raw, assignments, now)
 
@@ -372,7 +403,7 @@ def sync_library(
     for i, (item, row) in enumerate(fresh):
         category, how = decided[i]
         assert item.staged is not None
-        dest = _place(lib, category, item.staged)
+        dest = _place(lib, category, item.staged, subfolder(category, item.kind, item.location))
         fid = _upsert(conn, int(course["id"]), item, row, dest, category, how, 0)
         chars = _write_text_cache(cdir, fid, item.text)
         conn.execute("UPDATE course_file SET text_chars = ? WHERE id = ?", (chars, fid))
@@ -391,7 +422,7 @@ def sync_library(
             continue
         src = Path(r["path"])
         if cat != r["category"] and src.is_file() and _hash_bytes(src.read_bytes()) == r["content_hash"]:
-            src = _place(lib, cat, src)
+            src = _place(lib, cat, src, subfolder(cat, r["kind"], r["location"]))
         conn.execute(
             "UPDATE course_file SET category = ?, classified_by = 'main', path = ?, updated_at = ? WHERE id = ?",
             (cat, str(src), utcnow(), r["id"]),

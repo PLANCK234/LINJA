@@ -135,7 +135,7 @@ def course_material_sections(course_dir: Path) -> list[tuple[str, str]]:
     listing = [
         f"{e['id']} | {e['category']} | {e['title']}" + (f" | {e['location']}" if e["location"] else "")
         for e in index
-        if e["path"] and e["category"] != "announcements"
+        if e["path"] and e["kind"] != "announcement"
     ]
     if listing:
         sections.append(("Course library (id | category | title | where)", "\n".join(listing[:400])))
@@ -586,6 +586,7 @@ class Orchestrator:
             (rdir / f"final_prompt{suffix}.md").write_text(prompt, encoding="utf-8")
         if base is not None:
             shutil.copytree(base, work / "out")  # revise starting from the previous version
+            paths.make_writable(work / "out")  # the version itself is read-only
         else:
             (work / "out").mkdir()
         self.conn.execute("UPDATE run SET rounds = rounds + 1 WHERE id = ?", (run_id,))
@@ -602,6 +603,7 @@ class Orchestrator:
         if any((work / "out").iterdir()):
             version, vdir = paths.next_version_dir(adir, "ai")
             shutil.copytree(work / "out", vdir, ignore=shutil.ignore_patterns(*TOOL_CACHE_DIRS))
+            paths.make_read_only(vdir)  # REQUIREMENTS §4.9.1: an AI version is never edited
             self.conn.execute(
                 "INSERT INTO artifact (assignment_id, run_id, origin, version, path, manifest_json, created_at) "
                 "VALUES (?, ?, 'ai', ?, ?, ?, ?)",

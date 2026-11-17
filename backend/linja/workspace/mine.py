@@ -106,6 +106,7 @@ def seed_from(conn: sqlite3.Connection, aid: int, adir: Path, artifact_id: int) 
     if draft.is_dir():
         draft.rmdir()  # empty directory only
     shutil.copytree(art["path"], draft)
+    paths.make_writable(draft)  # the AI version is read-only; the student's copy is not
     origin = {"artifact_id": art["id"], "origin": art["origin"], "version": art["version"], "at": utcnow()}
     _origin_file(adir).parent.mkdir(parents=True, exist_ok=True)
     _origin_file(adir).write_text(json.dumps(origin), encoding="utf-8")

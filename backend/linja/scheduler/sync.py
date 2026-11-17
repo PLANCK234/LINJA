@@ -190,6 +190,7 @@ def _write_source(
             if err.kind is ErrorKind.AUTH:
                 raise
             failed.append(lk.label or lk.url)
+    paths.make_read_only(src)
     return got, failed
 
 

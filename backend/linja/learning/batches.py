@@ -27,8 +27,8 @@ from linja.workspace import paths
 CHUNK_CHARS = 12_000  # course text per extraction call
 POINTS_PER_QUESTION_CALL = 6
 # Material that teaches comes first when the budget is short.
-_CATEGORY_ORDER = {c: i for i, c in enumerate(("lectures", "readings", "exams", "syllabus", "assignments", "other"))}
-SKIP_CATEGORIES = {"announcements"}  # administrative; rules already reach Main via the syllabus
+_CATEGORY_ORDER = {c: i for i, c in enumerate(("slides", "other", "labs", "syllabus"))}
+SKIP_KINDS = {"announcement"}  # administrative; rules already reach Main via the syllabus
 
 Reason = str  # "materials_changed" | "assignment_distilled" | "user"
 
@@ -97,7 +97,7 @@ def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -
         for r in conn.execute(
             f"SELECT * FROM course_file WHERE id IN ({marks}) AND course_id = ?", (*ids, course["id"])
         ):
-            if r["category"] in SKIP_CATEGORIES:
+            if r["kind"] in SKIP_KINDS:
                 continue
             text = text_of(cdir, int(r["id"])).strip()
             if text:

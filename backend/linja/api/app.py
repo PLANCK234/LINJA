@@ -67,6 +67,15 @@ class PracticeBody(BaseModel):
     time_limit_min: int = Field(default=0, ge=0, le=600)
 
 
+class OpenBody(BaseModel):
+    kind: str
+    id: int
+    area: str = "folder"
+
+
+LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost"}
+
+
 class AnswerBody(BaseModel):
     question_id: int
     answer: str = Field(max_length=20_000)
@@ -302,6 +311,26 @@ def create_app(
     @app.post("/api/courses/{course_id}/learn", status_code=202, dependencies=[Auth])
     def learn(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return {"batch_id": _call(lambda: services.request_learning(c, course_id))}
+
+    @app.get("/api/assignments/{aid}/brief", dependencies=[Auth])
+    def assignment_brief(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.assignment_brief(ctx, c, aid))  # type: ignore[no-any-return]
+
+    @app.post("/api/assignments/{aid}/translate", dependencies=[Auth])
+    def translate_brief(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.translate_brief(ctx, c, aid))  # type: ignore[no-any-return]
+
+    @app.post("/api/open", dependencies=[Auth])
+    def open_folder(body: OpenBody, request: Request, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        # Only meaningful on the student's own computer (ARCHITECTURE §10, §13).
+        host = request.client.host if request.client else ""
+        if host not in LOCAL_CLIENTS | ctx.local_clients:
+            raise HTTPException(403, "folders can only be opened on this computer")
+        return _call(lambda: services.open_folder(ctx, c, body.kind, body.id, body.area))  # type: ignore[no-any-return]
+
+    @app.get("/api/agents", dependencies=[Auth])
+    def agents(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.agents(c)
 
     @app.get("/api/practice/summary", dependencies=[Auth])
     def practice_summary(c: sqlite3.Connection = Conn) -> dict[str, int]:

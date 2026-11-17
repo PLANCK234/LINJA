@@ -10,10 +10,13 @@ Rules enforced here:
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 _ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
@@ -89,10 +92,36 @@ def next_version_dir(adir: Path, origin: str) -> tuple[int, Path]:
     return n, base / f"v{n}"
 
 
+def _set_mode(tree: Path, writable: bool) -> None:
+    targets = [tree] if tree.is_file() else [p for p in tree.rglob("*") if p.is_file()]
+    for p in targets:
+        mode = p.stat().st_mode
+        p.chmod(mode | stat.S_IWRITE if writable else mode & ~(stat.S_IWRITE | stat.S_IWGRP | stat.S_IWOTH))
+
+
+def make_read_only(tree: Path) -> None:
+    """Originals and AI versions are never edited in place (REQUIREMENTS §4.9.1)."""
+    if tree.exists():
+        _set_mode(tree, writable=False)
+
+
+def make_writable(tree: Path) -> None:
+    """Copies that someone is meant to work on (Solver scratch, mine/draft)."""
+    if tree.exists():
+        _set_mode(tree, writable=True)
+
+
+def _clear_readonly_and_retry(func: Any, path: str, _exc_info: Any) -> None:
+    # Windows refuses to delete read-only files; scratch copies may carry the flag.
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
 def safe_rmtree_within(path: Path, root: Path) -> None:
     """Delete ``path`` only if it lies strictly inside ``root`` (LINJA scratch space)."""
     path, root = path.resolve(), root.resolve()
     if path == root or not path.is_relative_to(root):
         raise ValueError(f"refusing to delete {path}: outside {root}")
     if path.exists():
-        shutil.rmtree(path)
+        # onerror, not onexc: the project supports Python 3.11.
+        shutil.rmtree(path, onerror=_clear_readonly_and_retry)

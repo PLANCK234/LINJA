@@ -187,13 +187,10 @@ def analyze(chat: ChatBackend, sections: list[tuple[str, str]]) -> Analysis:
 
 CLASSIFY_TASK = """You are the Main role of LINJA. Sort course files into folders for the student.
 Do not run any commands. For every item in the data below, choose exactly one category:
-- syllabus: course outline, rules, grading schemes, rubrics, academic integrity or AI policies.
-- announcements: announcements or news from the teacher.
-- lectures: lecture slides, lecture notes, tutorial or lab sheets used in class.
-- assignments: assignment or project briefs, starter code, templates, datasets for assignments.
-- exams: exam information, past papers, practice or revision material.
-- readings: textbook chapters, papers, articles to read.
-- other: anything else.
+- syllabus: course outline, rules, grading schemes, rubrics, academic integrity or AI policies, announcements.
+- slides: lecture slides or lecture notes presented in class.
+- labs: lab sheets, code examples, notebooks, starter code, datasets, anything meant to be run or programmed.
+- other: anything else (readings, past papers, revision material, assignment briefs, ...).
 Each item has a key, its file name, where it sits in the course (folder or module), and its first lines.
 Return JSON {"items": [{"key": ..., "category": ...}]} with one entry per key, keys copied exactly.
 """
