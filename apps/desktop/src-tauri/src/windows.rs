@@ -50,6 +50,15 @@ fn page_url(ep: &Endpoint, route: &str, extra: &str) -> Result<Url, String> {
 /// there instead of navigating the pet window (no IPC needed for the remote page).
 fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
     move |url: &Url| {
+        // linja://drag: the pet page saw the mouse held down and moving. Dragging is
+        // started from Rust while the button is still down, so the remote page needs
+        // no window permission (DESIGN §6: the pet's position is the user's choice).
+        if url.scheme() == "linja" && url.host_str() == Some("drag") {
+            if let Some(pet) = app.get_webview_window(PET) {
+                let _ = pet.start_dragging();
+            }
+            return false;
+        }
         if url.scheme() == "linja" {
             let route = url.path().to_string();
             let app = app.clone();

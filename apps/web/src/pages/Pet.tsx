@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
 import { useData } from "../useData";
@@ -29,6 +29,26 @@ export function PetPage() {
     return undefined;
   }, [bubbleKey, data?.bubble]);
 
+  // In the shell, press-and-move drags the pet (the shell starts the native drag on
+  // linja://drag); a plain click still opens the Dashboard.
+  const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  const inShell = document.documentElement.classList.contains("in-shell");
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (inShell && e.button === 0) press.current = { x: e.clientX, y: e.clientY, dragged: false };
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const p = press.current;
+    if (!p || p.dragged || (e.buttons & 1) === 0) return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) {
+      p.dragged = true;
+      window.location.href = "linja://drag";
+    }
+  };
+  const onClick = (e: React.MouseEvent) => {
+    if (press.current?.dragged) e.preventDefault(); // the gesture was a drag, not a click
+    press.current = null;
+  };
+
   if (!data) return null;
   return (
     <div className="pet">
@@ -47,7 +67,12 @@ export function PetPage() {
           </div>
         </div>
       )}
-      <a className={`pet-figure pet-${data.state}${data.urgent ? " pet-urgent" : ""}`} {...openHref(data.target)} aria-label={t(`pet.state.${data.state}`)}>
+      <a className={`pet-figure pet-${data.state}${data.urgent ? " pet-urgent" : ""}`} {...openHref(data.target)}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onClick={onClick}
+        draggable={false}
+        aria-label={t(`pet.state.${data.state}`)}>
         <img className="pet-body" src="/app-icon.png" alt="" draggable={false} />
         <span className="pet-badge" aria-hidden="true" />
       </a>
