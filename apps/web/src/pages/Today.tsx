@@ -1,5 +1,6 @@
 import { api } from "../api";
 import { StateBadge } from "../components/Status";
+import { GlobalStage } from "../components/AgentStage";
 import { TodoItem } from "../components/TodoItem";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
@@ -24,6 +25,7 @@ export function TodayPage() {
     <div>
       <h1>{t("today.title")}</h1>
       <p className="summary">{summary}</p>
+      <GlobalStage />
 
       <section className="section" aria-labelledby="needs-you">
         <h2 id="needs-you">{t("today.needsYou")}</h2>

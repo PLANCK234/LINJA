@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, ROLES, type Role, type Settings } from "../api";
+import { api, inShell, ROLES, type Role, type Settings } from "../api";
 import { t } from "../i18n";
+import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
@@ -13,6 +14,7 @@ export function SettingsPage() {
     <div>
       <h1>{t("settings.title")}</h1>
       <p className="muted mono small">{t("settings.workspace", { path: data.workspace })}</p>
+      <ProfileSection s={data} reload={reload} />
       <RolesSection s={data} reload={reload} />
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
@@ -71,11 +73,16 @@ function CanvasSection({ s, reload }: { s: Settings; reload: () => void }) {
             </label>
           ))}
         </fieldset>
+        <CanvasWindowLogin url={url} />
+        {/* Pasting stays available, folded away inside the shell (REQUIREMENTS §5). */}
+        <details className="paste" open={!inShell()}>
+          <summary>{t("login.paste.summary")}</summary>
         <label className="field">
           {t("settings.secret")}
           <input className="input mono" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
           <span className="muted small">{t("settings.secretHint")}</span>
         </label>
+        </details>
         <div className="card-row">
           <button className="button button-primary" type="button" onClick={() => void saveConnection()}>
             {t("settings.login")}
@@ -229,6 +236,45 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
           {t("settings.save")}
         </button>
         {note && <span role="status">{note}</span>}
+      </div>
+    </section>
+  );
+}
+
+/** "个人信息" (REQUIREMENTS §4.11): agents fill names, IDs and file names from it. */
+function ProfileSection({ s, reload }: { s: Settings; reload: () => void }) {
+  const [form, setForm] = useState(s.profile);
+  const [note, setNote] = useState<string | null>(null);
+  const fields = ["name", "student_id", "email", "notes"] as const;
+  const save = () =>
+    void api
+      .updateSettings(Object.fromEntries(fields.map((f) => [`profile.${f}`, form[f]])))
+      .then(() => {
+        setNote(t("settings.saved"));
+        reload();
+      })
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+  return (
+    <section className="section" aria-labelledby="profile">
+      <h2 id="profile">{t("profile.title")}</h2>
+      <p className="muted">{t("profile.intro")}</p>
+      <div className="card">
+        {fields.map((f) => (
+          <label key={f} className="field">
+            {t(`profile.${f}`)}
+            {f === "notes" ? (
+              <textarea className="input" rows={2} value={form[f]} onChange={(e) => setForm({ ...form, [f]: e.target.value })} />
+            ) : (
+              <input className="input" value={form[f]} onChange={(e) => setForm({ ...form, [f]: e.target.value })} />
+            )}
+          </label>
+        ))}
+        <div className="card-row">
+          <button className="button button-primary" type="button" onClick={save}>
+            {t("settings.save")}
+          </button>
+          {note && <span role="status">{note}</span>}
+        </div>
       </div>
     </section>
   );

@@ -181,3 +181,93 @@ def test_a_run_leaves_the_ai_version_read_only(client: TestClient, ctx: services
     client.post(f"/api/assignments/{aid}/mine/seed/{art}", headers=H)
     draft = vdir.parent.parent / "mine" / "draft"
     assert all(os.access(p, os.W_OK) for p in draft.rglob("*") if p.is_file())
+
+
+def test_only_slide_pdfs_are_served(client: TestClient, ctx: services.Context, tmp_path: Path) -> None:
+    from linja.scheduler.sync import LibraryOptions, sync_all
+    from tests.test_sync import FakeClient
+
+    conn = ctx.connect()
+    sync_all(conn, FakeClient(), tmp_path / "ws", "ask", library=LibraryOptions())  # type: ignore[arg-type]
+    rows = {r["title"]: r for r in conn.execute("SELECT * FROM course_file")}
+    slides, syllabus = rows["Lecture 1.pdf"]["id"], rows["Course Syllabus.pdf"]["id"]
+    r = client.get(f"/api/library/{slides}/pdf", headers=H)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert client.get(f"/api/library/{syllabus}/pdf", headers=H).status_code == 404
+    lib = client.get(f"/api/courses/{rows['Lecture 1.pdf']['course_id']}/library", headers=H).json()
+    assert {f["title"] for f in lib["files"] if f["viewable"]} == {"Lecture 1.pdf"}
+
+
+def test_a_report_that_could_not_be_read_is_reread_not_resolved(client: TestClient, ctx: services.Context) -> None:
+    from linja.backends import SolverResult
+
+    calls: list[str] = []
+
+    class BomSolver:
+        name, model = "fake", None
+
+        def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> SolverResult:
+            calls.append("solve")
+            (workdir / "out" / "a.md").write_text("answer", encoding="utf-8")
+            status = {"status": "PARTIAL", "summary": "needs ID", "deliverables": [{"path": "out/a.md"}],
+                      "verification": [], "unfinished": [], "needs_user": []}  # fmt: skip
+            (workdir / "status.json").write_text("garbage" + json.dumps(status), encoding="utf-8")
+            return SolverResult(0, False, 1.0, Usage())
+
+    backend = ctx.extra["backend"]
+    backend.solver = BomSolver()
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    conn = ctx.connect()
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "BLOCKED"
+
+    # The report was fine after all (here: repaired; in real life: a BOM LINJA now reads).
+    run_dir = (
+        Path(conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()[0]) / ".linja" / "runs" / "1"
+    )
+    text = (run_dir / "status.json").read_text(encoding="utf-8").removeprefix("garbage")
+    (run_dir / "status.json").write_text(text, encoding="utf-8-sig")
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    assert calls == ["solve"]  # not solved again
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY_PARTIAL"
+    assert conn.execute("SELECT COUNT(*) FROM artifact WHERE origin = 'ai'").fetchone()[0] == 1
+
+
+def test_profile_chat_and_revise_from_chat(client: TestClient, ctx: services.Context) -> None:
+    r = client.patch("/api/settings", json={"profile.name": "Test Student", "profile.student_id": "12345"}, headers=H)
+    assert r.json()["profile"]["student_id"] == "12345"
+
+    aid = _local(client)
+    assert client.post(f"/api/assignments/{aid}/revise", headers=H).status_code == 409  # nothing to revise yet
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+
+    r = client.post(
+        f"/api/assignments/{aid}/chat", json={"text": "AI-use statement: I used LINJA for drafting."}, headers=H
+    )
+    assert r.status_code == 202
+    msgs = client.get(f"/api/assignments/{aid}/chat", headers=H).json()
+    assert [(m["speaker"], m["status"]) for m in msgs] == [("user", "done"), ("solver", "done")]  # reply ran
+    assert msgs[1]["body"]
+    assert client.post(f"/api/assignments/{aid}/chat", json={"text": "  "}, headers=H).status_code == 422
+
+    backend = ctx.extra["backend"]
+    assert client.post(f"/api/assignments/{aid}/revise", headers=H).status_code == 202
+    Executor(ctx).tick()
+    prompt = backend.solver.prompts[-1]
+    assert "## From the student" in prompt
+    assert "I used LINJA for drafting." in prompt and "12345" in prompt
+    # The student's words sit outside the course-data block.
+    assert prompt.index("I used LINJA for drafting.") < prompt.index("course-data-")
+    versions = [v["version"] for v in client.get(f"/api/assignments/{aid}", headers=H).json()["versions"]]
+    assert versions == [1, 2]
+    assert len(backend.solver.prompts) == 2  # one revision round, not a full re-run of Main
+
+
+def test_non_solving_items_never_block_by_contract() -> None:
+    from linja.packs.loader import SOLVER_HEADER
+
+    assert "NEVER a reason to report PARTIAL or BLOCKED" in SOLVER_HEADER
+    assert "Do not invent an AI-use statement" in SOLVER_HEADER

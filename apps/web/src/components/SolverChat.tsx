@@ -1,0 +1,93 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import { localTime, t } from "../i18n";
+import { useData } from "../useData";
+import { AgentFace } from "./AgentFace";
+
+/** Talk to the Solver (REQUIREMENTS §4.12): questions, the AI-use statement in the
+ * student's own words, changes; then one click to revise the latest version. */
+export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }) {
+  const { data, reload } = useData(() => api.chat(id), [id]);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+
+  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), [data?.length]);
+
+  const send = () => {
+    const body = text.trim();
+    if (!body) return;
+    setText("");
+    void api
+      .sendChat(id, body)
+      .then(reload)
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+  };
+  const revise = () =>
+    void api
+      .revise(id)
+      .then(() => setNote(t("chat.reviseQueued")))
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+
+  return (
+    <div className="chat card">
+      <div className="chat-log" aria-live="polite">
+        {(data ?? []).length === 0 && (
+          <div className="chat-empty">
+            <AgentFace role="solver" mood="idle" size={48} />
+            <p className="muted">{t("chat.empty")}</p>
+          </div>
+        )}
+        {(data ?? []).map((m) =>
+          m.speaker === "user" ? (
+            <div key={m.id} className="msg msg-user">
+              <p>{m.body}</p>
+              <span className="msg-time">{localTime(m.created_at)}</span>
+            </div>
+          ) : (
+            <div key={m.id} className={`msg msg-solver is-${m.status}`}>
+              <AgentFace role="solver" mood={m.status === "pending" ? "working" : "idle"} size={32} />
+              <div>
+                {m.status === "pending" ? (
+                  <span className="bubble bubble-solver bubble-inline" aria-label={t("chat.thinking")}>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                ) : (
+                  <p>{m.status === "failed" ? t("chat.failed", { detail: m.body }) : m.body}</p>
+                )}
+              </div>
+            </div>
+          ),
+        )}
+        <div ref={end} />
+      </div>
+      <div className="chat-input">
+        <textarea
+          className="answer-box"
+          rows={2}
+          aria-label={t("chat.placeholder")}
+          placeholder={t("chat.placeholder")}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+        />
+        <div className="card-row">
+          <button className="button button-primary" type="button" disabled={!text.trim()} onClick={send}>
+            {t("chat.send")}
+          </button>
+          <button className="button" type="button" disabled={!canRevise} onClick={revise} title={t("chat.reviseHint")}>
+            {t("chat.revise")}
+          </button>
+        </div>
+        {note && <p role="status">{note}</p>}
+      </div>
+    </div>
+  );
+}

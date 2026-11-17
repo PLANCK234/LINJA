@@ -88,6 +88,7 @@ export type Settings = {
     roles: Record<Role, RoleChoice>;
   };
   packs: string[];
+  profile: Profile;
 };
 
 export type Role = "main" | "solver" | "teacher" | "coach";
@@ -129,6 +130,7 @@ export type LibraryFile = {
   version: number;
   updated_at: string;
   has_text: boolean;
+  viewable: boolean;
 };
 export type Library = {
   course: { id: number; name: string; code: string };
@@ -174,6 +176,41 @@ export type Practice = {
   score: number | null;
   questions: Question[];
 };
+
+export type Spans = [number, number][];
+export type Brief = {
+  id: number;
+  title: string;
+  course_code: string;
+  course_name: string;
+  due_at: string | null;
+  lock_at: string | null;
+  submission_types: string[];
+  allowed_attempts: number | null;
+  html_url: string | null;
+  en: { text: string; highlights: Spans };
+  zh: { text: string; highlights: Spans } | null;
+  attachments: { name: string; size: number }[];
+  ai_versions: { id: number; version: number; files: number; created_at: string }[];
+};
+
+export type ChatMessage = {
+  id: number;
+  speaker: "user" | "solver";
+  body: string;
+  status: "pending" | "done" | "failed";
+  created_at: string;
+};
+export type Profile = { name: string; student_id: string; email: string; notes: string };
+
+export type AgentState = {
+  role: Role;
+  state: "working" | "idle" | "sleeping";
+  task: string;
+  assignment_id: number | null;
+  course_id: number | null;
+};
+export type Agents = { agents: AgentState[]; edges: { from: Role; to: Role; active: boolean; back: boolean }[] };
 
 export type FileEntry = {
   id: number;
@@ -268,6 +305,21 @@ export const api = {
   today: () => call<Today>("GET", "/api/today"),
   assignments: (all = false) => call<AssignmentSummary[]>("GET", `/api/assignments${all ? "?all=true" : ""}`),
   flow: (id: number) => call<Flow>("GET", `/api/assignments/${id}/flow`),
+  brief: (id: number) => call<Brief>("GET", `/api/assignments/${id}/brief`),
+  translate: (id: number) => call<Brief>("POST", `/api/assignments/${id}/translate`),
+  agents: () => call<Agents>("GET", "/api/agents"),
+  chat: (id: number) => call<ChatMessage[]>("GET", `/api/assignments/${id}/chat`),
+  sendChat: (id: number, text: string) => call<{ reply_id: number }>("POST", `/api/assignments/${id}/chat`, { text }),
+  revise: (id: number) => call<{ queued: number }>("POST", `/api/assignments/${id}/revise`),
+  openFolder: (kind: "assignment" | "course" | "library", id: number, area = "folder") =>
+    call<{ opened: string }>("POST", "/api/open", { kind, id, area }),
+  slidePdf: async (fileId: number): Promise<string> => {
+    // The PDF needs the auth header, so it is fetched and shown from a blob URL.
+    const res = await fetch(`/api/library/${fileId}/pdf`, { headers: { Authorization: `Bearer ${token()}` } });
+    if (res.status === 401) throw new AuthError();
+    if (!res.ok) throw new Error(res.statusText);
+    return URL.createObjectURL(await res.blob());
+  },
   courses: () => call<Course[]>("GET", "/api/courses"),
   library: (courseId: number) => call<Library>("GET", `/api/courses/${courseId}/library`),
   libraryPreview: (fileId: number) =>
@@ -326,11 +378,27 @@ export function subscribe(onChange: () => void): () => void {
   source.addEventListener("teacher_reviewed", handler);
   source.addEventListener("mine_changed", handler);
   source.addEventListener("mine_snapshot", handler);
-  for (const name of ["run_started", "library_changed", "learning_started", "learning_finished", "learning_requested"]) {
+  for (const name of [
+    "run_started",
+    "library_changed",
+    "learning_started",
+    "learning_finished",
+    "learning_requested",
+    "sync_completed",
+    "review_requested",
+    "canvas_logged_in",
+    "chat_message",
+    "run_revising",
+  ]) {
     source.addEventListener(name, handler);
   }
   return () => {
     window.clearTimeout(timer);
     source.close();
   };
+}
+
+/** True inside the desktop shell, where linja:// links reach the shell (ARCHITECTURE §14). */
+export function inShell(): boolean {
+  return document.documentElement.classList.contains("in-shell");
 }

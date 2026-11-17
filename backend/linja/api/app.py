@@ -20,7 +20,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -65,6 +66,10 @@ class PracticeBody(BaseModel):
     chapter: str | None = None
     count: int = Field(default=20, ge=1, le=100)
     time_limit_min: int = Field(default=0, ge=0, le=600)
+
+
+class ChatBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
 
 
 class OpenBody(BaseModel):
@@ -300,6 +305,12 @@ def create_app(
     def course_library(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.course_library(c, course_id))  # type: ignore[no-any-return]
 
+    @app.get("/api/library/{file_id}/pdf", dependencies=[Auth])
+    def library_pdf(file_id: int, c: sqlite3.Connection = Conn) -> FileResponse:
+        """Slides are read inside LINJA (REQUIREMENTS §4.9); everything else opens in a folder."""
+        path = _call(lambda: services.slide_pdf(c, file_id))
+        return FileResponse(path, media_type="application/pdf", content_disposition_type="inline")
+
     @app.get("/api/library/{file_id}", dependencies=[Auth])
     def library_preview(file_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.library_preview(c, file_id))  # type: ignore[no-any-return]
@@ -327,6 +338,21 @@ def create_app(
         if host not in LOCAL_CLIENTS | ctx.local_clients:
             raise HTTPException(403, "folders can only be opened on this computer")
         return _call(lambda: services.open_folder(ctx, c, body.kind, body.id, body.area))  # type: ignore[no-any-return]
+
+    @app.get("/api/assignments/{aid}/chat", dependencies=[Auth])
+    def chat_list(aid: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.chat_messages(c, aid))  # type: ignore[no-any-return]
+
+    @app.post("/api/assignments/{aid}/chat", status_code=202, dependencies=[Auth])
+    def chat_post(aid: int, body: ChatBody, tasks: BackgroundTasks, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        reply_id = _call(lambda: services.chat_post(c, aid, body.text))
+        tasks.add_task(services.chat_reply, ctx, aid, reply_id)
+        return {"reply_id": reply_id}
+
+    @app.post("/api/assignments/{aid}/revise", status_code=202, dependencies=[Auth])
+    def revise(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        _call(lambda: services.request_revision(ctx, c, aid))
+        return {"queued": aid}
 
     @app.get("/api/agents", dependencies=[Auth])
     def agents(c: sqlite3.Connection = Conn) -> dict[str, Any]:

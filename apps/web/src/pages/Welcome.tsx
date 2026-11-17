@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { api } from "../api";
+import { api, inShell } from "../api";
 import { t } from "../i18n";
+import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { useData } from "../useData";
 
 const STEPS = ["ai", "canvas", "trigger", "done"] as const;
@@ -99,11 +100,15 @@ function CanvasStep({ next }: { next: () => void }) {
           </label>
         ))}
       </fieldset>
+      <CanvasWindowLogin url={url} onStarted={next} />
+      <details className="paste" open={!inShell()}>
+        <summary>{t("login.paste.summary")}</summary>
       <label className="field">
         {t("settings.secret")}
         <input className="input mono" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
         <span className="muted small">{t("settings.secretHint")}</span>
       </label>
+      </details>
       {message && <p role="status">{message}</p>}
       <div className="card-row">
         <button className="button button-primary" type="button" disabled={!url || !secret} onClick={() => void connect()}>

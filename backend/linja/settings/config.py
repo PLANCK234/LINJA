@@ -78,6 +78,23 @@ def _backend_settings(raw: dict[str, Any]) -> BackendSettings:
 
 
 @dataclass
+class Profile:
+    """The student's own details (REQUIREMENTS §4.11). Not credentials, so not in the
+    keychain, but never logged or put into events either."""
+
+    name: str = ""
+    student_id: str = ""
+    email: str = ""
+    notes: str = ""  # anything else agents should know (group number, preferred language, ...)
+
+    def as_text(self) -> str:
+        lines = [f"{label}: {value}" for label, value in (
+            ("Name", self.name), ("Student ID", self.student_id), ("Email", self.email), ("Other", self.notes)
+        ) if value.strip()]  # fmt: skip
+        return "\n".join(lines)
+
+
+@dataclass
 class LibrarySettings:
     enabled: bool = True  # REQUIREMENTS §4.9: download and sort all course material
     max_file_mb: int = 200
@@ -103,6 +120,7 @@ class Config:
     backend: BackendSettings = field(default_factory=BackendSettings)
     library: LibrarySettings = field(default_factory=LibrarySettings)
     learning: LearningSettings = field(default_factory=LearningSettings)
+    profile: Profile = field(default_factory=Profile)
 
     @property
     def workspace_path(self) -> Path:
@@ -129,6 +147,7 @@ def load() -> Config:
         backend=_backend_settings(raw.get("backend", {})),
         library=LibrarySettings(**raw.get("library", {})),
         learning=LearningSettings(**raw.get("learning", {})),
+        profile=Profile(**raw.get("profile", {})),
     )
 
 

@@ -249,6 +249,7 @@ class Orchestrator:
         teacher: ChatBackend | None = None,
         coach: ChatBackend | None = None,
         on_distilled: Callable[[int, Path], None] | None = None,
+        student_context: Callable[[int], str] | None = None,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -261,6 +262,8 @@ class Orchestrator:
         self.coach = coach or chat
         # (assignment id, study notes path) -> None: feeds the course knowledge base.
         self.on_distilled = on_distilled
+        # assignment id -> the student's profile and chat instructions (REQUIREMENTS §4.11, §4.12)
+        self.student_context = student_context
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -379,10 +382,123 @@ class Orchestrator:
         vdir = Path(prev["vpath"]) if prev["vpath"] else None
         return self._distill_and_finish(run_id, aid, adir, assignment_text, pack, review, prev["version"], vdir)
 
+    def rereadable(self, aid: int) -> sqlite3.Row | None:
+        """The latest run, if it was judged BLOCKED only because the Solver's report
+        could not be read, and it left a version behind (ARCHITECTURE §5 "重读")."""
+        last = self.conn.execute(
+            "SELECT r.*, ar.version, ar.path AS vpath FROM run r "
+            "JOIN artifact ar ON ar.run_id = r.id AND ar.origin = 'ai' "
+            "WHERE r.assignment_id = ? ORDER BY r.id DESC, ar.version DESC LIMIT 1",
+            (aid,),
+        ).fetchone()
+        if last is None or last["status"] != "blocked" or not last["pack_id"]:
+            return None
+        a = self.conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()
+        prev = Path(a["dir"]) / ".linja" / "runs" / str(last["id"])
+        try:
+            old = json.loads((prev / "review.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        unreadable = old.get("reported") is None and any("status.json unreadable" in p for p in old.get("problems", []))
+        if not unreadable or not (prev / "status.json").is_file() or not (prev / "analysis.json").is_file():
+            return None
+        return last
+
+    def _reread(self, run_id: int, a: sqlite3.Row, adir: Path, rdir: Path, prev: sqlite3.Row) -> RunOutcome:
+        aid = int(a["id"])
+        prev_dir = adir / ".linja" / "runs" / str(prev["id"])
+        for name in ("analysis.json", "status.json", "final_prompt.md"):
+            if (prev_dir / name).is_file():
+                shutil.copy2(prev_dir / name, rdir / name)
+        raw = json.loads((prev_dir / "analysis.json").read_text(encoding="utf-8"))
+        raw["usage"] = Usage(**raw.get("usage", {}))
+        analysis = main_role.Analysis(**raw)
+        pack = loader.load(self.packs_dir, str(prev["pack_id"]))
+        vdir = Path(prev["vpath"])
+        # Rebuild the Solver's view (status.json next to out/) to check it again.
+        work = self.scratch_root / "reread"
+        paths.safe_rmtree_within(work, self.scratch_root)
+        shutil.copytree(vdir, work / "out")
+        shutil.copy2(prev_dir / "status.json", work / "status.json")
+        review = review_status(work)
+        paths.safe_rmtree_within(work, self.scratch_root)
+        (rdir / "review.json").write_text(json.dumps(asdict(review), ensure_ascii=False, indent=2), "utf-8")
+        self.conn.execute(
+            "UPDATE run SET category = ?, pack_id = ?, pack_version = ?, rounds = ? WHERE id = ?",
+            (analysis.category, pack.id, pack.version, prev["rounds"], run_id),
+        )
+        record_event(self.conn, "run_reread", "run", run_id, from_run=prev["id"], status=review.final)
+        if review.final == "BLOCKED":
+            self._step(run_id, aid, State.ANALYZING, reason=f"re-read run {prev['id']}")
+            self._step(run_id, aid, State.BLOCKED, reason="solver report still not usable")
+            self._finalize_todos(run_id, aid, analysis, review, blocked_reason="; ".join(review.problems))
+            self._finish(run_id, "blocked")
+            return RunOutcome(run_id, State.BLOCKED, prev["version"], review.summary)
+        assignment_text = (adir / "source" / "assignment.md").read_text(encoding="utf-8")
+        return self._review_and_finish(
+            run_id, aid, adir, rdir, pack, analysis, assignment_text, review, prev["version"], vdir
+        )
+
     def run(self, assignment_id: int, fresh: bool = False) -> RunOutcome:
         """Queue and execute immediately (CLI path)."""
         self.enqueue(assignment_id, fresh)
         return self.execute(assignment_id)
+
+    def enqueue_revision(self, assignment_id: int) -> None:
+        """Revise the latest AI version following the student's chat (REQUIREMENTS §4.12)."""
+        if self.revisable(assignment_id) is None:
+            raise ValueError("there is no AI version to revise yet")
+        transition(self.conn, assignment_id, State.QUEUED, reason="student asked for a revision")
+        record_event(self.conn, "run_queued", "assignment", assignment_id, fresh=False, revise=True)
+
+    def revisable(self, aid: int) -> sqlite3.Row | None:
+        """The latest run that left an AI version and a usable analysis."""
+        row = self.conn.execute(
+            "SELECT r.*, ar.version, ar.path AS vpath FROM run r "
+            "JOIN artifact ar ON ar.run_id = r.id AND ar.origin = 'ai' "
+            "WHERE r.assignment_id = ? AND r.pack_id IS NOT NULL ORDER BY ar.version DESC LIMIT 1",
+            (aid,),
+        ).fetchone()
+        if row is None:
+            return None
+        a = self.conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()
+        ok = (Path(a["dir"]) / ".linja" / "runs" / str(row["id"]) / "analysis.json").is_file()
+        return row if ok else None
+
+    def _queued_revise(self, assignment_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT payload FROM event WHERE type = 'run_queued' AND entity_id = ? ORDER BY id DESC LIMIT 1",
+            (assignment_id,),
+        ).fetchone()
+        return bool(row and json.loads(row["payload"]).get("revise"))
+
+    def _revise(self, run_id: int, a: sqlite3.Row, adir: Path, rdir: Path, prev: sqlite3.Row) -> RunOutcome:
+        aid = int(a["id"])
+        prev_dir = adir / ".linja" / "runs" / str(prev["id"])
+        shutil.copy2(prev_dir / "analysis.json", rdir / "analysis.json")
+        raw = json.loads((prev_dir / "analysis.json").read_text(encoding="utf-8"))
+        raw["usage"] = Usage(**raw.get("usage", {}))
+        analysis = main_role.Analysis(**raw)
+        pack = loader.load(self.packs_dir, str(prev["pack_id"]))
+        self.conn.execute(
+            "UPDATE run SET category = ?, pack_id = ?, pack_version = ? WHERE id = ?",
+            (analysis.category, pack.id, pack.version, run_id),
+        )
+        record_event(self.conn, "run_revising", "run", run_id, from_version=prev["version"])
+        self._step(run_id, aid, State.SOLVING, reason=f"revise v{prev['version']} from the student's chat")
+        assignment_text = (adir / "source" / "assignment.md").read_text(encoding="utf-8")
+        rnd = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, Path(prev["vpath"]), None)
+        if rnd.backend_failed:
+            raise BackendError(f"solver produced no status ({rnd.failure})")
+        if rnd.review.final == "BLOCKED" or rnd.version is None:
+            # The earlier version stays the latest usable one.
+            self._step(run_id, aid, State.BLOCKED, reason="revision: blocked")
+            self._finalize_todos(run_id, aid, analysis, rnd.review, blocked_reason=rnd.review.summary)
+            self._finish(run_id, "blocked")
+            return RunOutcome(run_id, State.BLOCKED, rnd.version, rnd.review.summary)
+        return self._review_and_finish(
+            run_id, aid, adir, rdir, pack, analysis, assignment_text, rnd.review, rnd.version, rnd.vdir
+        )
 
     def enqueue(self, assignment_id: int, fresh: bool = False) -> None:
         """User said go: move to QUEUED. The executor (or the CLI) picks it up.
@@ -409,7 +525,10 @@ class Orchestrator:
             raise ValueError(f"assignment {assignment_id} not found")
         if a["state"] != State.QUEUED:
             raise TransitionError(f"assignment {assignment_id} is {a['state']}, not QUEUED")
-        prev = None if self._queued_fresh(assignment_id) else self.resumable(assignment_id)
+        fresh = self._queued_fresh(assignment_id)
+        revise = None if fresh or not self._queued_revise(assignment_id) else self.revisable(assignment_id)
+        prev = None if fresh or revise is not None else self.resumable(assignment_id)
+        reread = None if fresh or prev is not None or revise is not None else self.rereadable(assignment_id)
         cur = self.conn.execute(
             "INSERT INTO run (assignment_id, status, step, backend, model, started_at) "
             "VALUES (?, 'running', ?, ?, ?, ?)",
@@ -433,6 +552,10 @@ class Orchestrator:
         try:
             if prev is not None:
                 return self._resume(run_id, a, adir, rdir, prev)
+            if revise is not None:
+                return self._revise(run_id, a, adir, rdir, revise)
+            if reread is not None:
+                return self._reread(run_id, a, adir, rdir, reread)
             return self._run(run_id, a, adir, rdir)
         except (BackendError, loader.PackError, OSError) as err:
             # LINJA's own failure, distinct from "the assignment cannot be done".
@@ -494,6 +617,21 @@ class Orchestrator:
             self._finish(run_id, "blocked")
             return RunOutcome(run_id, State.BLOCKED, version, review.summary)
 
+        return self._review_and_finish(run_id, aid, adir, rdir, pack, analysis, assignment_text, review, version, vdir)
+
+    def _review_and_finish(
+        self,
+        run_id: int,
+        aid: int,
+        adir: Path,
+        rdir: Path,
+        pack: loader.Pack,
+        analysis: main_role.Analysis,
+        assignment_text: str,
+        review: StatusReview,
+        version: int | None,
+        vdir: Path | None,
+    ) -> RunOutcome:
         # Record what the student must do now, so a later failure (e.g. in
         # distillation) cannot lose it.
         self._finalize_todos(run_id, aid, analysis, review)
@@ -571,7 +709,8 @@ class Orchestrator:
             data.append(
                 ("Teacher feedback on your previous version (revise ./out/ accordingly)", feedback.feedback_text())
             )
-        prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions)
+        student = self.student_context(aid) if self.student_context else ""
+        prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions, student)
         suffix = "" if round_no == 1 else f"-r{round_no}"
         (rdir / f"final_prompt{suffix}.md").write_text(prompt, encoding="utf-8")  # REQUIREMENTS §4.3
 
@@ -582,7 +721,7 @@ class Orchestrator:
         materials = copy_materials(adir.parent, analysis.relevant_materials, work / "materials")
         if materials:
             data.append(("Course materials provided under ./materials/", "\n".join(materials)))
-            prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions)
+            prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions, student)
             (rdir / f"final_prompt{suffix}.md").write_text(prompt, encoding="utf-8")
         if base is not None:
             shutil.copytree(base, work / "out")  # revise starting from the previous version

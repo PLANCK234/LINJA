@@ -275,7 +275,21 @@ CREATE TABLE review_item (
 )
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5]
+# v6: the student's conversation with the Solver (REQUIREMENTS §4.12).
+SCHEMA_V6 = """
+CREATE TABLE chat_message (
+    id INTEGER PRIMARY KEY,
+    assignment_id INTEGER NOT NULL REFERENCES assignment(id),
+    speaker TEXT NOT NULL CHECK (speaker IN ('user', 'solver')),
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('pending', 'done', 'failed')),
+    run_id INTEGER REFERENCES run(id),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_chat_assignment ON chat_message(assignment_id)
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6]
 
 
 def utcnow() -> str:

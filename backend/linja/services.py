@@ -315,6 +315,7 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
         teacher=teacher_backend,
         coach=coach_backend,
         on_distilled=_on_distilled(conn) if cfg.learning.auto else None,
+        student_context=lambda aid: student_context(ctx, conn, aid),
     )
 
 
@@ -382,6 +383,10 @@ EDITABLE = {
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
     "onboarded": ("onboarded", bool),
+    "profile.name": ("profile.name", None),
+    "profile.student_id": ("profile.student_id", None),
+    "profile.email": ("profile.email", None),
+    "profile.notes": ("profile.notes", None),
 }
 
 
@@ -410,6 +415,12 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "roles": {r: _role_view(cfg, r) for r in cfgmod.ROLES},
         },
         "packs": loader.available(ctx.packs_dir(cfg)),
+        "profile": {
+            "name": cfg.profile.name,
+            "student_id": cfg.profile.student_id,
+            "email": cfg.profile.email,
+            "notes": cfg.profile.notes,
+        },
     }
 
 
@@ -627,6 +638,12 @@ def canvas_login(ctx: Context, secret: str) -> dict[str, Any]:
         raise ValueError(f"Canvas did not accept it ({err.kind})") from err
     host = origin_of(cfg.canvas.base_url).removeprefix("https://")
     secrets.set(secrets.canvas_secret_name(host, cfg.canvas.auth), secret)
+    # Lets an open Dashboard notice a login done in the shell's window. No secret in it.
+    conn = ctx.connect()
+    try:
+        db.record_event(conn, "canvas_logged_in", courses=len(courses))
+    finally:
+        conn.close()
     return {"logged_in": True, "courses": len(courses)}
 
 
@@ -741,9 +758,15 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
 
     course = _course(conn, course_id)
     keys = ("id", "kind", "title", "category", "location", "size", "content_type", "skipped_reason", "version")
+    pdf = {"slides"}
     files = [
         {k: r[k] for k in keys}
-        | {"updated_at": r["remote_updated_at"] or r["updated_at"], "has_text": r["text_chars"] > 0}
+        | {
+            "updated_at": r["remote_updated_at"] or r["updated_at"],
+            "has_text": r["text_chars"] > 0,
+            # Read inside LINJA only for slides that are PDFs (REQUIREMENTS §4.9).
+            "viewable": r["category"] in pdf and bool(r["path"]) and str(r["path"]).lower().endswith(".pdf"),
+        }
         for r in conn.execute(
             "SELECT * FROM course_file WHERE course_id = ? ORDER BY category, title COLLATE NOCASE", (course_id,)
         )
@@ -991,3 +1014,121 @@ def agents(conn: sqlite3.Connection) -> dict[str, Any]:
     from linja import agents as agents_mod
 
     return agents_mod.state(conn, sync_running())
+
+
+def slide_pdf(conn: sqlite3.Connection, file_id: int) -> Path:
+    """The PDF of a slides file. PPTX conversion is not done yet (owner, 2026-11-17)."""
+    r = conn.execute("SELECT category, path FROM course_file WHERE id = ?", (file_id,)).fetchone()
+    if r is None or not r["path"]:
+        raise NotFound(f"library file {file_id}")
+    path = Path(r["path"])
+    if r["category"] != "slides" or path.suffix.lower() != ".pdf" or not path.is_file():
+        raise NotFound("no PDF to show for this file")
+    return path
+
+
+# ------------------------------------------------------- talking to the Solver
+
+
+def student_context(ctx: Context, conn: sqlite3.Connection, aid: int) -> str:
+    """Profile plus everything the student said in this assignment's chat: the
+    student's own instructions for the Solver (REQUIREMENTS §4.11, §4.12)."""
+    profile = ctx.load_config().profile.as_text()
+    said = [r["body"] for r in conn.execute(
+        "SELECT body FROM chat_message WHERE assignment_id = ? AND speaker = 'user' ORDER BY id", (aid,)
+    )]  # fmt: skip
+    parts = []
+    if profile:
+        parts.append("Profile (use it for names, IDs and file names):\n" + profile)
+    if said:
+        parts.append(
+            "What the student told you in the chat, oldest first (follow it):\n" + "\n".join(f"- {s}" for s in said)
+        )
+    return "\n\n".join(parts)
+
+
+def chat_messages(conn: sqlite3.Connection, aid: int) -> list[dict[str, Any]]:
+    if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
+        raise NotFound(f"assignment {aid}")
+    return [dict(r) for r in conn.execute(
+        "SELECT id, speaker, body, status, created_at FROM chat_message WHERE assignment_id = ? ORDER BY id", (aid,)
+    )]  # fmt: skip
+
+
+MAX_CHAT_CHARS = 4000
+
+
+def chat_post(conn: sqlite3.Connection, aid: int, text: str) -> int:
+    """Save the student's message and a pending Solver reply; the reply is written
+    in the background (chat_reply) and announced with a chat_message event."""
+    text = text.strip()
+    if not text:
+        raise ValueError("empty message")
+    if len(text) > MAX_CHAT_CHARS:
+        raise ValueError(f"message longer than {MAX_CHAT_CHARS} characters")
+    if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
+        raise NotFound(f"assignment {aid}")
+    now = db.utcnow()
+    conn.execute(
+        "INSERT INTO chat_message (assignment_id, speaker, body, created_at) VALUES (?, 'user', ?, ?)", (aid, text, now)
+    )
+    cur = conn.execute(
+        "INSERT INTO chat_message (assignment_id, speaker, body, status, created_at) "
+        "VALUES (?, 'solver', '', 'pending', ?)",
+        (aid, now),
+    )
+    db.record_event(conn, "chat_message", "assignment", aid, speaker="user")
+    return int(cur.lastrowid or 0)
+
+
+def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
+    """Background: the Solver answers with the AI the user chose for it (REQUIREMENTS §7)."""
+    from linja import brief
+    from linja.roles import solver as solver_role
+
+    conn = ctx.connect()
+    try:
+        a = conn.execute("SELECT * FROM assignment WHERE id = ?", (aid,)).fetchone()
+        adir = Path(a["dir"])
+        sections = [("Assignment", brief.english_text(a, adir, _canvas_origin(ctx)))]
+        run = conn.execute("SELECT id FROM run WHERE assignment_id = ? ORDER BY id DESC LIMIT 1", (aid,)).fetchone()
+        if run is not None:
+            status = adir / ".linja" / "runs" / str(run["id"]) / "status.json"
+            if status.is_file():
+                sections.append(("Your last report (status.json)", status.read_text(encoding="utf-8-sig")[:8000]))
+        art = conn.execute(
+            "SELECT version, manifest_json FROM artifact WHERE assignment_id = ? AND origin = 'ai' "
+            "ORDER BY version DESC LIMIT 1",
+            (aid,),
+        ).fetchone()
+        if art is not None:
+            names = [m["path"] for m in json.loads(art["manifest_json"] or "[]")][:200]
+            sections.append((f"Files in your version {art['version']}", "\n".join(names)))
+        history = [(r["speaker"], r["body"]) for r in conn.execute(
+            "SELECT speaker, body FROM chat_message WHERE assignment_id = ? AND status = 'done' ORDER BY id", (aid,)
+        )]  # fmt: skip
+        cfg = ctx.load_config()
+        try:
+            text = solver_role.chat_reply(ctx.backend(cfg, "solver"), sections, cfg.profile.as_text(), history)
+            conn.execute("UPDATE chat_message SET body = ?, status = 'done' WHERE id = ?", (text, reply_id))
+        except Exception as err:  # noqa: BLE001 - shown in the chat; the conversation goes on
+            conn.execute(
+                "UPDATE chat_message SET body = ?, status = 'failed' WHERE id = ?",
+                (f"{type(err).__name__}: {err}"[:300], reply_id),
+            )
+        db.record_event(conn, "chat_message", "assignment", aid, speaker="solver")
+    finally:
+        conn.close()
+
+
+def request_revision(ctx: Context, conn: sqlite3.Connection, aid: int) -> None:
+    """ "Revise from the chat" (REQUIREMENTS §4.12): queued like any run."""
+    row = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+    if row is None:
+        raise NotFound(f"assignment {aid}")
+    if State(row["state"]) not in STARTABLE:
+        raise Conflict(f"assignment {aid} is {row['state']}")
+    try:
+        make_orchestrator(ctx, conn).enqueue_revision(aid)
+    except ValueError as err:
+        raise Conflict(str(err)) from err

@@ -1021,3 +1021,676 @@ a.course-card:hover {
 .section > .segmented {
   align-self: flex-start; /* a control, not a full-width band */
 }
+
+/* =====================================================================
+   Playful layer (DESIGN §1 and §7, owner revision 2026-11-17): every action
+   answers, the agents are alive. Turned off by prefers-reduced-motion below.
+   ===================================================================== */
+
+/* ---- page entrance ---- */
+.content > * {
+  animation: rise var(--duration-ui) var(--ease) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-2));
+  }
+}
+
+.section {
+  animation: rise calc(var(--duration-ui) * 1.6) var(--ease) both;
+}
+
+/* ---- presses, hovers ---- */
+.button {
+  transition:
+    transform var(--duration-ui) var(--ease-pop),
+    border-color var(--duration-ui) var(--ease),
+    box-shadow var(--duration-ui) var(--ease);
+}
+
+.button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+
+.button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.card,
+a.row,
+.option {
+  transition:
+    transform var(--duration-ui) var(--ease),
+    box-shadow var(--duration-ui) var(--ease),
+    border-color var(--duration-ui) var(--ease);
+}
+
+a.row:hover {
+  transform: translateX(var(--space-1));
+}
+
+a.course-card:hover,
+.lab-card:hover {
+  transform: translateY(calc(var(--space-1) * -1));
+}
+
+.check:active {
+  transform: scale(0.8);
+}
+
+.nav a {
+  transition:
+    background var(--duration-ui) var(--ease),
+    transform var(--duration-ui) var(--ease-pop);
+}
+
+.nav a:hover {
+  transform: translateX(2px);
+}
+
+/* ---- hero: a slow sheen sweeps across ---- */
+.hero,
+.brief-hero {
+  position: relative;
+  overflow: hidden;
+}
+
+.hero::after,
+.brief-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 35%, var(--color-on-hero-muted) 50%, transparent 65%);
+  opacity: 0.12;
+  transform: translateX(-100%);
+  animation: sheen calc(var(--duration-loop) * 2.5) var(--ease) infinite;
+  pointer-events: none;
+}
+
+@keyframes sheen {
+  60%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* ---- workbench ---- */
+.stage {
+  position: relative;
+  margin: var(--space-5) 0 var(--space-2);
+  padding: var(--space-4) 0 var(--space-3);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-border);
+  background: var(--gradient-card);
+  box-shadow: var(--shadow-card), var(--highlight-top);
+  animation: rise calc(var(--duration-ui) * 2) var(--ease) both;
+}
+
+.stage-lines {
+  position: absolute;
+  left: 0;
+  top: var(--space-4);
+  width: 100%;
+  height: var(--stage-row);
+  overflow: visible;
+}
+
+.stage-compact .stage-lines {
+  height: var(--stage-row-compact);
+}
+
+.edge path {
+  fill: none;
+  stroke: var(--color-border);
+  stroke-width: 3;
+  stroke-dasharray: 2 10;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.edge.is-active path {
+  stroke: var(--color-text);
+  stroke-dasharray: 8 8;
+  animation: flow calc(var(--duration-loop) / 3) linear infinite;
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.edge-packet {
+  fill: var(--color-text);
+}
+
+.stage-agents {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.stage-agent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  text-align: center;
+  text-decoration: none;
+  color: inherit;
+  padding: 0 var(--space-2);
+}
+
+.stage-face {
+  position: relative;
+  height: var(--stage-row);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage-compact .stage-face {
+  height: var(--stage-row-compact);
+}
+
+.stage-name {
+  font-size: var(--font-size-sm);
+}
+
+.stage-task {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  min-height: calc(var(--font-size-xs) * 3);
+}
+
+.face {
+  transition: transform var(--duration-ui) var(--ease-pop);
+  filter: drop-shadow(0 3px 0 var(--color-border));
+}
+
+a.stage-agent:hover .face {
+  transform: scale(1.08) rotate(-3deg);
+}
+
+.face-working {
+  animation: bob calc(var(--duration-loop) / 4) var(--ease) infinite alternate;
+}
+
+.face-working .face-mouth {
+  animation: talk calc(var(--duration-loop) / 6) steps(2) infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.face-idle .face-eye,
+.face-working .face-eye {
+  animation: blink calc(var(--duration-loop) * 2) steps(1) infinite;
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+
+.face-sleeping {
+  animation: breathe calc(var(--duration-loop) * 1.4) ease-in-out infinite;
+  opacity: 0.75;
+}
+
+.face-stuck {
+  animation: shake calc(var(--duration-loop) / 4) ease-in-out 2;
+}
+
+@keyframes bob {
+  to {
+    transform: translateY(calc(var(--space-1) * -1.5));
+  }
+}
+
+@keyframes talk {
+  50% {
+    transform: scaleY(0.3);
+  }
+}
+
+@keyframes blink {
+  0%,
+  92% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.15);
+  }
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(0.96) translateY(2px);
+  }
+}
+
+@keyframes shake {
+  25% {
+    transform: translateX(-3px) rotate(-3deg);
+  }
+  75% {
+    transform: translateX(3px) rotate(3deg);
+  }
+}
+
+/* typing bubble above a working agent */
+.bubble {
+  position: absolute;
+  top: var(--space-1);
+  right: calc(50% - var(--space-7) - var(--space-2));
+  display: inline-flex;
+  gap: 3px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  border: 2px solid currentColor;
+  box-shadow: var(--shadow-card);
+  animation: pop var(--duration-ui) var(--ease-pop) both;
+}
+
+.bubble-main {
+  color: var(--agent-main);
+}
+
+.bubble-solver {
+  color: var(--agent-solver);
+}
+
+.bubble-teacher {
+  color: var(--agent-teacher);
+}
+
+.bubble-coach {
+  color: var(--agent-coach);
+}
+
+.bubble i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dot calc(var(--duration-loop) / 2) ease-in-out infinite;
+}
+
+.bubble i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.bubble i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+/* floating Zs over a dozing agent */
+.zzz {
+  position: absolute;
+  top: 0;
+  right: calc(50% - var(--space-7));
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.zzz i {
+  position: absolute;
+  font-style: normal;
+  opacity: 0;
+  animation: float-z calc(var(--duration-loop) * 1.2) ease-out infinite;
+}
+
+.zzz i:nth-child(2) {
+  animation-delay: 0.8s;
+  font-size: var(--font-size-md);
+}
+
+.zzz i:nth-child(3) {
+  animation-delay: 1.6s;
+  font-size: var(--font-size-lg);
+}
+
+@keyframes float-z {
+  0% {
+    transform: translate(0, 18px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(14px, -10px);
+    opacity: 0;
+  }
+}
+
+.stuck-mark {
+  position: absolute;
+  top: var(--space-1);
+  right: calc(50% - var(--space-6));
+  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-lg);
+  color: var(--color-attention);
+  animation: pop var(--duration-ui) var(--ease-pop) both;
+}
+
+@media (max-width: 640px) {
+  .stage-task {
+    display: none; /* names stay; the relay strip below repeats the details */
+  }
+}
+
+/* ---- assignment brief ---- */
+.brief-hero {
+  border-radius: var(--radius-card);
+  padding: var(--space-5);
+  background: var(--gradient-hero);
+  color: var(--color-on-hero);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.brief-hero .button {
+  background: var(--color-on-hero);
+  color: var(--color-bg);
+  border-color: transparent;
+  text-decoration: none;
+}
+
+.countdown-urgent {
+  color: var(--color-urgent);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chip {
+  font-size: var(--font-size-xs);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-on-hero-muted);
+  color: var(--color-on-hero);
+}
+
+.brief-text {
+  white-space: pre-wrap;
+  font-size: var(--font-size-md);
+  max-width: var(--reading-width);
+  line-height: var(--line-height-body);
+}
+
+.hl {
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+  background: linear-gradient(transparent 0, var(--highlighter) 0) no-repeat 0 0 / 0% 100%;
+  animation: highlighter calc(var(--duration-ui) * 3) var(--ease) forwards;
+}
+
+@keyframes highlighter {
+  to {
+    background-size: 100% 100%;
+  }
+}
+
+.translating {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text-muted);
+}
+
+.brief-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--card-min-width), 1fr));
+  gap: var(--space-4);
+}
+
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.file-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.file-name {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+/* ---- folder buttons ---- */
+.button-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.folder-glyph,
+.folder-big {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-radius: 2px;
+  position: relative;
+}
+
+.folder-glyph::before,
+.folder-big::before {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: -5px;
+  width: 6px;
+  height: 3px;
+  border: 2px solid currentColor;
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+}
+
+.folder-big {
+  width: 28px;
+  height: 20px;
+}
+
+.button-folder.is-done {
+  border-color: var(--color-done);
+  color: var(--color-done);
+  animation: pop var(--duration-ui) var(--ease-pop);
+}
+
+.button-folder.is-failed {
+  color: var(--color-attention);
+  animation: shake calc(var(--duration-loop) / 4) ease-in-out;
+}
+
+/* ---- library ---- */
+.count-pill {
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--gradient-ink);
+  color: var(--color-on-primary);
+  vertical-align: middle;
+}
+
+.lab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min-width), 1fr));
+  gap: var(--space-3);
+}
+
+.lab-names {
+  overflow-wrap: anywhere;
+}
+
+.pdf-frame {
+  width: 100%;
+  height: var(--pdf-height);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  margin-top: var(--space-2);
+  animation: rise calc(var(--duration-ui) * 2) var(--ease) both;
+}
+
+.search {
+  flex: 1;
+}
+
+/* ---- login ---- */
+.login-window {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.paste summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+}
+
+/* ---- practice wins and misses ---- */
+.feedback.is-right {
+  animation: pop calc(var(--duration-ui) * 1.5) var(--ease-pop);
+}
+
+.feedback.is-wrong {
+  animation: shake calc(var(--duration-loop) / 4) ease-in-out;
+}
+
+.option.is-right {
+  animation: pop calc(var(--duration-ui) * 1.5) var(--ease-pop);
+}
+
+.score {
+  animation: pop calc(var(--duration-ui) * 3) var(--ease-pop) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .hl {
+    background-size: 100% 100%;
+  }
+}
+
+/* ---- chat with the Solver (REQUIREMENTS §4.12) ---- */
+.chat {
+  gap: var(--space-3);
+}
+
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: var(--pdf-height);
+  overflow-y: auto;
+  padding: var(--space-2) 0;
+}
+
+.chat-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.msg {
+  max-width: 85%;
+  animation: pop var(--duration-ui) var(--ease-pop) both;
+}
+
+.msg p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.msg-user {
+  align-self: flex-end;
+  background: var(--gradient-ink);
+  color: var(--color-on-primary);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-card) var(--radius-card) var(--radius-tag) var(--radius-card);
+}
+
+.msg-time {
+  display: block;
+  font-size: var(--font-size-xs);
+  opacity: 0.6;
+  text-align: right;
+}
+
+.msg-solver {
+  align-self: flex-start;
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.msg-solver > div {
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--agent-solver);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-card) var(--radius-card) var(--radius-card) var(--radius-tag);
+}
+
+.msg-solver.is-failed > div {
+  border-left-color: var(--color-attention);
+  color: var(--color-text-muted);
+}
+
+.bubble-inline {
+  position: static;
+}
+
+.chat-input {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

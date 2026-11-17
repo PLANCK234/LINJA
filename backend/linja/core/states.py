@@ -29,7 +29,9 @@ ALLOWED: dict[State, frozenset[State]] = {
     S.DISCOVERED: frozenset({S.AWAITING_GO, S.IDLE, S.QUEUED}),
     S.AWAITING_GO: frozenset({S.QUEUED, S.IDLE}),
     S.IDLE: frozenset({S.QUEUED}),
-    S.QUEUED: frozenset({S.ANALYZING, S.DISTILLING, S.FAILED}),  # DISTILLING: resume (§5)
+    # DISTILLING: resume; REVIEWING: re-read a report that could not be read (§5)
+    # SOLVING: revise the latest version from the student's chat (§4.12)
+    S.QUEUED: frozenset({S.ANALYZING, S.DISTILLING, S.REVIEWING, S.SOLVING, S.FAILED}),
     S.ANALYZING: frozenset({S.BLOCKED, S.SOLVING, S.FAILED}),
     S.SOLVING: frozenset({S.REVIEWING, S.BLOCKED, S.FAILED}),
     S.REVIEWING: frozenset({S.SOLVING, S.DISTILLING, S.FAILED}),

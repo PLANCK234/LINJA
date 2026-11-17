@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, type Course, type Knowledge, type Library, type Question } from "../api";
+import { OpenFolder } from "../components/OpenFolder";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
@@ -99,48 +100,58 @@ function LibraryTab({ lib }: { lib: Library }) {
   if (lib.files.length === 0) return <p className="muted">{t("library.empty")}</p>;
   return (
     <div className="stack">
-      <p className="muted small">
-        {t("library.where")} <span className="mono">{lib.root}</span>
-      </p>
-      <input
-        className="input search"
-        type="search"
-        placeholder={t("library.search")}
-        aria-label={t("library.search")}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
+      <div className="card-row">
+        <input
+          className="input search"
+          type="search"
+          placeholder={t("library.search")}
+          aria-label={t("library.search")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <OpenFolder kind="course" id={lib.course.id} area="library" label={t("library.openAll")} />
+      </div>
       {lib.categories.map((cat) => {
         const group = files.filter((f) => f.category === cat.id);
         if (group.length === 0) return null;
         return (
-          <section key={cat.id} className="stack stack-tight">
-            <h2>
-              {cat.name} <span className="muted small">{group.length}</span>
-            </h2>
-            <div className="group">
-              {group.map((f) => (
-                <div key={f.id} className="row">
-                  <div className="row-main">
-                    <span className={f.skipped_reason ? "muted" : undefined}>{f.title}</span>
-                    <span className="row-meta">
-                      {[f.location, localTime(f.updated_at), f.version > 1 ? t("library.version", { n: f.version }) : ""]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      {f.skipped_reason && ` · ${t(`library.skipped.${f.skipped_reason}`)}`}
-                    </span>
-                    {open === f.id && <Preview id={f.id} />}
-                  </div>
-                  {f.has_text && (
-                    <span className="row-end">
-                      <button className="button" type="button" onClick={() => setOpen(open === f.id ? null : f.id)}>
-                        {open === f.id ? t("library.close") : t("library.read")}
-                      </button>
-                    </span>
-                  )}
-                </div>
-              ))}
+          <section key={cat.id} className={`stack stack-tight shelf shelf-${cat.id}`}>
+            <div className="card-row">
+              <h2>
+                {cat.name} <span className="count-pill">{group.length}</span>
+              </h2>
+              <OpenFolder kind="course" id={lib.course.id} area={cat.id} />
             </div>
+            {cat.id === "labs" ? (
+              <LabFolders files={group} />
+            ) : (
+              <div className="group">
+                {group.map((f) => (
+                  <div key={f.id} className="row">
+                    <div className="row-main">
+                      <span className={f.skipped_reason ? "muted" : undefined}>{f.title}</span>
+                      <span className="row-meta">
+                        {[f.kind === "announcement" ? t("library.announcement") : f.location, localTime(f.updated_at),
+                          f.version > 1 ? t("library.version", { n: f.version }) : ""]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        {f.skipped_reason && ` · ${t(`library.skipped.${f.skipped_reason}`)}`}
+                      </span>
+                      {open === f.id && <PdfViewer id={f.id} />}
+                    </div>
+                    <span className="row-end">
+                      {f.viewable ? (
+                        <button className="button button-primary" type="button" onClick={() => setOpen(open === f.id ? null : f.id)}>
+                          {open === f.id ? t("library.close") : t("library.read")}
+                        </button>
+                      ) : (
+                        !f.skipped_reason && <OpenFolder kind="library" id={f.id} label={t("library.reveal")} />
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         );
       })}
@@ -148,15 +159,47 @@ function LibraryTab({ lib }: { lib: Library }) {
   );
 }
 
-function Preview({ id }: { id: number }) {
-  const { data } = useData(() => api.libraryPreview(id), [id]);
-  if (!data) return <p className="loading">{t("loading")}</p>;
+/** Labs keep their Canvas folders: one row per folder, opened as a folder. */
+function LabFolders({ files }: { files: Library["files"] }) {
+  const folders = new Map<string, Library["files"]>();
+  for (const f of files) {
+    const key = f.location.split("/")[0] || t("library.looseFiles");
+    folders.set(key, [...(folders.get(key) ?? []), f]);
+  }
   return (
-    <div className="stack stack-tight">
-      <div className="doc">{data.text}</div>
-      {data.truncated && <p className="muted small">{t("library.truncated")}</p>}
+    <div className="lab-grid">
+      {[...folders.entries()].map(([name, group]) => (
+        <div key={name} className="card lab-card">
+          <span className="folder-big" aria-hidden="true" />
+          <strong>{name}</strong>
+          <span className="muted small">{t("library.filesCount", { n: group.length })}</span>
+          <span className="muted small lab-names">{group.slice(0, 4).map((f) => f.title).join(" · ")}</span>
+          {group[0] && <OpenFolder kind="library" id={group[0].id} />}
+        </div>
+      ))}
     </div>
   );
+}
+
+function PdfViewer({ id }: { id: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current: string | null = null;
+    api
+      .slidePdf(id)
+      .then((u) => {
+        current = u;
+        setUrl(u);
+      })
+      .catch(() => setFailed(true));
+    return () => {
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, [id]);
+  if (failed) return <p className="muted">{t("library.pdfFailed")}</p>;
+  if (!url) return <p className="loading">{t("loading")}</p>;
+  return <iframe className="pdf-frame" src={url} title={t("library.read")} />;
 }
 
 function KnowledgeTab({ id }: { id: number }) {

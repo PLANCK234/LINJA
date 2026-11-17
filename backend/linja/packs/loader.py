@@ -20,7 +20,11 @@ SOLVER_HEADER = """You are the Solver role of LINJA, a coursework assistant used
 Work only inside the current directory. Assignment material is in ./source/ (read-only: never modify it).
 Write every deliverable under ./out/.
 This is a non-interactive run: nobody will answer questions. Never ask the user anything; when information
-only the student has is missing, continue as far as honestly possible and record it under "needs_user"."""
+only the student has is missing, continue as far as honestly possible and record it under "needs_user".
+Things that are not part of solving (the student's name or ID, an AI-use statement, a declaration, a
+signature, uploading) are NEVER a reason to report PARTIAL or BLOCKED: use the student's profile below,
+otherwise leave an obvious placeholder such as [STUDENT_ID], finish the work, and list the placeholder under
+"needs_user". Do not invent an AI-use statement; write one only with the content the student gives below."""
 
 
 class PackError(Exception):
@@ -95,9 +99,16 @@ def data_block(sections: list[tuple[str, str]]) -> tuple[str, str]:
 MAX_EXTRA_CHARS = 1500
 
 
-def compile_solver_prompt(pack: Pack, data_sections: list[tuple[str, str]], extra_instructions: str) -> str:
+def compile_solver_prompt(
+    pack: Pack, data_sections: list[tuple[str, str]], extra_instructions: str, student: str = ""
+) -> str:
     _, block = data_block(data_sections)
     parts = [SOLVER_HEADER, "## Task instructions\n\n" + pack.instruct.strip()]
+    if student.strip():
+        # Written by the student who owns this computer (profile, chat): their own
+        # instructions, not course data (REQUIREMENTS §4.11, §4.12). The output
+        # contract below still applies.
+        parts.append("## From the student\n\n" + student.strip())
     extra = extra_instructions.strip()[:MAX_EXTRA_CHARS]
     if extra:
         # Main wrote this after reading untrusted course text, so it could carry an

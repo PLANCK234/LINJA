@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { api, type AssignmentDetail, type Documents, type Fallback } from "../api";
+import { AssignmentBrief } from "../components/AssignmentBrief";
+import { AssignmentStage } from "../components/AgentStage";
 import { FlowStrip } from "../components/FlowStrip";
+import { SolverChat } from "../components/SolverChat";
 import { OriginTag, StateBadge, SubmissionBadge } from "../components/Status";
 import { TodoItem } from "../components/TodoItem";
 import { localTime, t } from "../i18n";
@@ -9,7 +12,7 @@ import { Feedback } from "./Feedback";
 import { dueClass } from "./Today";
 
 // Fixed order, TODO first (DESIGN.md §5).
-const TABS = ["todo", "task", "answers", "review", "learn", "submit"] as const;
+const TABS = ["todo", "chat", "task", "answers", "review", "learn", "submit"] as const;
 type Tab = (typeof TABS)[number];
 
 export function AssignmentDetailPage({ id }: { id: number }) {
@@ -35,6 +38,7 @@ export function AssignmentDetailPage({ id }: { id: number }) {
         )}
       </div>
       <p className="muted">{a.course_name}</p>
+      <AssignmentStage id={a.id} />
       <FlowStrip id={a.id} />
       {!a.active && <p className="muted">{t("detail.inactive")}</p>}
       <div className="card-row">
@@ -60,7 +64,8 @@ export function AssignmentDetailPage({ id }: { id: number }) {
 
       <div className="tab-panel" role="tabpanel">
         {tab === "todo" && <TodoTab a={a} reload={detail.reload} />}
-        {tab === "task" && <TaskTab docs={docs.data} />}
+        {tab === "chat" && <SolverChat id={a.id} canRevise={a.versions.some((v) => v.origin === "ai") && a.can_start} />}
+        {tab === "task" && <AssignmentBrief id={a.id} />}
         {tab === "answers" && <AnswersTab a={a} reload={detail.reload} />}
         {tab === "review" && <ReviewTab a={a} />}
         {tab === "learn" && <LearnTab docs={docs.data} />}
@@ -78,18 +83,6 @@ function TodoTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) {
         <TodoItem key={todo.id} todo={todo} showAssignment={false} onDone={(tid) => void api.todoDone(tid).then(reload)} />
       ))}
     </ul>
-  );
-}
-
-function TaskTab({ docs }: { docs: Documents | null }) {
-  if (!docs) return <p className="loading">{t("loading")}</p>;
-  return (
-    <div className="stack">
-      <div className="doc">{docs.task}</div>
-      {docs.attachments.length > 0 && (
-        <p className="muted mono small">{t("detail.attachments", { names: docs.attachments.join(", ") })}</p>
-      )}
-    </div>
   );
 }
 
