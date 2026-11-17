@@ -19,10 +19,11 @@ export function AssignmentDetailPage({ id }: { id: number }) {
   const detail = useData(() => api.assignment(id), [id]);
   const docs = useData(() => api.documents(id), [id]);
   const [tab, setTab] = useState<Tab>("todo");
+  // All hooks before the early return: React needs the same hooks on every render.
+  const [problem, setProblem] = useState<string | null>(null);
   const a = detail.data;
   if (!a) return <Feedback error={detail.error} authError={detail.authError} />;
 
-  const [problem, setProblem] = useState<string | null>(null);
   const fail = (e: unknown) => setProblem(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
   const start = () => void api.start(id, false).then(detail.reload).catch(fail);
   // With an AI version, carrying on from it is the normal next step (REQUIREMENTS §4.12).

@@ -60,6 +60,7 @@ class Context:
     # Opens the system file manager; tests replace it (no windows pop up during tests).
     reveal: Callable[[Path], None] | None = None
     local_clients: frozenset[str] = frozenset()  # extra hosts treated as local (tests)
+    run_inline: bool = False  # tests run background work synchronously
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -1079,6 +1080,15 @@ def chat_post(conn: sqlite3.Connection, aid: int, text: str) -> int:
     )
     db.record_event(conn, "chat_message", "assignment", aid, speaker="user")
     return int(cur.lastrowid or 0)
+
+
+def start_chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
+    """Answer on a thread of its own: never on a request connection, so the
+    student's next click is served at once (owner, 2026-11-17)."""
+    if ctx.run_inline:  # tests: deterministic, no stray threads
+        chat_reply(ctx, aid, reply_id)
+        return
+    threading.Thread(target=chat_reply, args=(ctx, aid, reply_id), name=f"linja-chat-{aid}", daemon=True).start()
 
 
 def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:

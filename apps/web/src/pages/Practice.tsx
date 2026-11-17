@@ -17,7 +17,9 @@ export function PracticePage({ id }: { id: number }) {
   const q: Question | undefined = questions[index];
   const finished = Boolean(data?.finished_at);
 
-  useEffect(() => setDraft(q?.attempt?.answer ?? ""), [q?.id]);
+  useEffect(() => {
+    setDraft(q?.attempt?.answer ?? "");
+  }, [q?.id]);
 
   const submit = (answer: string) => {
     if (!q || q.attempt || busy || !answer.trim()) return;

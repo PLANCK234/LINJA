@@ -113,7 +113,9 @@ function GeneralSection({ s, reload }: { s: Settings; reload: () => void }) {
     max_run_minutes: s.backend.max_run_minutes,
   });
   const [saved, setSaved] = useState<string | null>(null);
-  useEffect(() => setSaved(null), [form]);
+  useEffect(() => {
+    setSaved(null);
+  }, [form]);
 
   const save = () =>
     void api

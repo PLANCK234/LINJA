@@ -241,6 +241,7 @@ def ctx(home: Path, tmp_path: Path) -> services.Context:
         data_dir=home,
         backend_factory=lambda cfg, scratch: backend,
         canvas_factory=lambda cfg: canvas if cfg.canvas.base_url else None,
+        run_inline=True,
     )
     c.extra["backend"] = backend
     return c

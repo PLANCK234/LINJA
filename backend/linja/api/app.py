@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
@@ -344,9 +344,10 @@ def create_app(
         return _call(lambda: services.chat_messages(c, aid))  # type: ignore[no-any-return]
 
     @app.post("/api/assignments/{aid}/chat", status_code=202, dependencies=[Auth])
-    def chat_post(aid: int, body: ChatBody, tasks: BackgroundTasks, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+    def chat_post(aid: int, body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         reply_id = _call(lambda: services.chat_post(c, aid, body.text))
-        tasks.add_task(services.chat_reply, ctx, aid, reply_id)
+        # The Solver may think for a minute; the student's requests must not wait for it.
+        services.start_chat_reply(ctx, aid, reply_id)
         return {"reply_id": reply_id}
 
     @app.post("/api/assignments/{aid}/revise", status_code=202, dependencies=[Auth])
@@ -462,5 +463,17 @@ def create_app(
     # so the browser needs no CORS. Mounted last so /api routes take precedence.
     if dashboard_dir is not None and (dashboard_dir / "index.html").is_file():
         app.mount("/", StaticFiles(directory=dashboard_dir, html=True), name="dashboard")
+
+        @app.middleware("http")
+        async def fresh_page(request: Request, call_next: Any) -> Any:
+            # index.html names the hashed bundles of the current build; if a window keeps
+            # an old copy it keeps running the old interface after an update.
+            response = await call_next(request)
+            path = request.url.path
+            if path == "/" or path.endswith(".html"):
+                response.headers["Cache-Control"] = "no-cache"
+            elif path.startswith("/assets/"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return response
 
     return app

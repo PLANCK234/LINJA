@@ -272,3 +272,15 @@ def test_non_solving_items_never_block_by_contract() -> None:
 
     assert "NEVER a reason to report PARTIAL or BLOCKED" in SOLVER_HEADER
     assert "Do not invent an AI-use statement" in SOLVER_HEADER
+
+
+def test_web_effects_never_return_a_value() -> None:
+    """A useEffect written as `() => expr` returns expr; React then calls it as a
+    cleanup. scrollIntoView returns a Promise in recent Chromium, which froze the chat."""
+    import re
+
+    web = Path(__file__).resolve().parents[2] / "apps" / "web" / "src"
+    if not web.is_dir():
+        pytest.skip("web app not present")
+    for f in web.rglob("*.tsx"):
+        assert not re.search(r"useEffect\(\(\)\s*=>\s*[^{\s]", f.read_text("utf-8")), f.name

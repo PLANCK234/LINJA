@@ -12,7 +12,11 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
   const [note, setNote] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), [data?.length]);
+  useEffect(() => {
+    // A block, not an expression: scrollIntoView returns a Promise in recent Chromium, and
+    // React would take a returned value for a cleanup function.
+    void end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [data?.length]);
 
   const send = () => {
     const body = text.trim();
