@@ -23,7 +23,8 @@ h3 {
 }
 
 h1 {
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-xl); /* large title (DESIGN §3) */
+  letter-spacing: var(--tracking-title);
 }
 
 h2 {
@@ -35,8 +36,8 @@ a {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: var(--focus-ring); /* soft halo instead of a hard outline */
 }
 
 code,
@@ -123,6 +124,7 @@ code,
 
 .summary {
   font-size: var(--font-size-lg);
+  color: var(--color-text-muted);
   margin: var(--space-2) 0 0;
 }
 
@@ -381,13 +383,15 @@ code,
   max-width: var(--reading-width);
 }
 
-/* ---- desktop pet (placeholder figure; DESIGN.md §6) ---- */
+/* ---- desktop pet (placeholder figure: the app icon with a state badge; DESIGN.md §6) ---- */
 .pet {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-2);
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  min-height: 100vh;
 }
 
 .pet-bubble {
@@ -395,13 +399,13 @@ code,
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-float); /* the one place shadows are allowed */
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   max-width: calc(var(--nav-width) + var(--space-7));
   font-size: var(--font-size-sm);
 }
 
 .pet-bubble p {
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-3);
   display: -webkit-box;
   -webkit-line-clamp: 2; /* at most two lines */
   -webkit-box-orient: vertical;
@@ -410,31 +414,60 @@ code,
 
 .pet-figure {
   position: relative;
-  width: calc(var(--space-7) * 2);
-  height: calc(var(--space-7) * 2);
   display: block;
-  color: var(--color-primary);
+  width: calc(var(--space-7) + var(--space-5));
+  height: calc(var(--space-7) + var(--space-5));
+  color: var(--color-text-muted);
   transition: transform var(--duration-ui) var(--ease);
 }
 
 .pet-body {
-  position: absolute;
-  inset: var(--space-4);
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.85;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-float);
+  display: block;
 }
 
-.pet-prop {
+/* State badge: colour plus shape, never colour alone (DESIGN §2). */
+.pet-badge {
   position: absolute;
-  width: var(--space-5);
-  height: var(--space-6);
-  right: 0;
-  bottom: var(--space-3);
-  border: 2px solid var(--color-text-muted);
-  border-radius: var(--radius-tag);
-  background: var(--color-surface);
-  display: none; /* the "paper" prop, shown in some states */
+  top: calc(var(--space-1) * -1);
+  right: calc(var(--space-1) * -1);
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: 50%;
+  border: 2px solid var(--color-surface);
+  background: currentColor;
+  display: none;
+}
+
+.pet-needs_you,
+.pet-new_assignment,
+.pet-deadline {
+  color: var(--color-attention);
+}
+
+.pet-done {
+  color: var(--color-primary);
+}
+
+.pet-urgent {
+  color: var(--color-urgent);
+}
+
+.pet-needs_you .pet-badge,
+.pet-new_assignment .pet-badge,
+.pet-deadline .pet-badge,
+.pet-submission .pet-badge,
+.pet-done .pet-badge {
+  display: block;
+}
+
+.pet-new_assignment .pet-badge,
+.pet-deadline .pet-badge {
+  background: var(--color-surface); /* hollow ring: something to look at, not urgent */
+  border-color: currentColor;
 }
 
 .pet-idle .pet-body {
@@ -442,26 +475,188 @@ code,
 }
 
 .pet-working .pet-body {
-  transform: translateY(var(--space-1)); /* head down, writing */
+  animation: breathe 1.6s var(--ease) infinite alternate;
 }
 
-.pet-new_assignment .pet-prop,
-.pet-needs_you .pet-prop,
-.pet-submission .pet-prop {
-  display: block; /* holding up / handing over a sheet */
-}
-
-.pet-needs_you,
-.pet-new_assignment {
-  color: var(--color-attention);
-}
-
-.pet-urgent {
-  color: var(--color-urgent);
+.pet-figure:hover {
+  transform: translateY(calc(var(--space-1) * -0.5));
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pet-idle .pet-body {
+  .pet-idle .pet-body,
+  .pet-working .pet-body {
     animation: none; /* static poses only */
   }
+}
+
+/* ---- inside the desktop shell (DESIGN §4.1) ----
+   The window paints Mica (Windows) / vibrancy (macOS); the sidebar lets it show
+   through while the reading area stays a solid paper surface. */
+html.in-shell,
+html.in-shell body {
+  background: transparent;
+}
+
+html.in-shell .nav {
+  background: transparent;
+  border-right-color: transparent;
+}
+
+html.in-shell .content {
+  background: var(--color-bg);
+  min-height: 100vh;
+  max-width: none;
+  border-left: 1px solid var(--color-border);
+}
+
+/* ---- the pet window is transparent; only the figure and bubble are visible ---- */
+html.pet-mode,
+html.pet-mode body {
+  background: transparent;
+  overflow: hidden;
+}
+
+/* WebView2 cannot blur what lies behind a transparent window: backdrop-filter makes
+   the whole bubble disappear (seen in the live shell). The bubble is therefore a solid
+   card; the frosted material stays reserved for places that have content behind them. */
+
+
+
+/* ---- first-run wizard: centred, icon, large title, one main action (DESIGN §4.1) ---- */
+.welcome {
+  max-width: calc(var(--reading-width) * 0.7);
+  margin: 0 auto;
+  padding: var(--space-7) 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-4);
+}
+
+.welcome-icon {
+  border-radius: var(--radius-card);
+}
+
+.welcome-steps {
+  display: flex;
+  gap: var(--space-2);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.welcome-steps li {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  background: var(--color-border);
+}
+
+.welcome-steps li.is-done {
+  background: var(--color-text-muted);
+}
+
+.welcome-steps li.is-current {
+  background: var(--color-primary);
+  width: var(--space-5); /* the current step reads as a short bar */
+  border-radius: var(--radius-tag);
+}
+
+.welcome-body {
+  width: 100%;
+  text-align: left;
+}
+
+.welcome-body .button-large {
+  width: 100%;
+}
+
+.button-large {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+/* ---- inset grouped lists: one surface, rows divided by hairlines (DESIGN §4.1) ---- */
+.group {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.row + .row {
+  border-top: 1px solid var(--color-border);
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.row-meta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.row-end {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+a.row {
+  text-decoration: none;
+  color: inherit;
+  transition: background var(--duration-ui) var(--ease);
+}
+
+a.row:hover {
+  background: var(--color-bg);
+}
+
+/* Round check button (reminders style). */
+.check {
+  flex-shrink: 0;
+  width: calc(var(--space-4) + var(--space-1));
+  height: calc(var(--space-4) + var(--space-1));
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: background var(--duration-ui) var(--ease);
+}
+
+.check-blocking {
+  color: var(--color-attention);
+}
+
+.check-info {
+  color: var(--color-text-muted);
+}
+
+.check:hover {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.group.section {
+  gap: 0; /* rows are divided by hairlines, not gaps */
 }

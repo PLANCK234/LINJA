@@ -1,0 +1,167 @@
+//! Starts and guards the backend (ARCHITECTURE §14). The backend stays independent
+//! (rule 8): the shell attaches to one that is already running, and otherwise starts
+//! `uv run linja serve` and restarts it if it dies.
+
+use std::{
+    fs::OpenOptions,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::local_http::{self, Endpoint};
+
+pub const PORT: u16 = 8765;
+const MAX_RESTARTS: u32 = 5;
+
+#[derive(Default)]
+pub struct Supervisor {
+    endpoint: RwLock<Option<Endpoint>>,
+    child: Mutex<Option<Child>>,
+    shutting_down: AtomicBool,
+}
+
+impl Supervisor {
+    pub fn endpoint(&self) -> Option<Endpoint> {
+        self.endpoint.read().ok().and_then(|e| e.clone())
+    }
+
+    /// Reads run/api.json (written by `linja serve`) and checks /api/health.
+    fn discover(data_dir: &Path) -> Option<Endpoint> {
+        let raw = std::fs::read_to_string(data_dir.join("run").join("api.json")).ok()?;
+        let info: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let ep = Endpoint::from_url(info["url"].as_str()?, info["token"].as_str()?).ok()?;
+        match local_http::get(&ep, "/api/health") {
+            Ok((200, _)) => Some(ep),
+            _ => None,
+        }
+    }
+
+    fn spawn(data_dir: &Path, backend_dir: &Path) -> Result<Child, String> {
+        let run_dir = data_dir.join("run");
+        std::fs::create_dir_all(&run_dir).map_err(|e| e.to_string())?;
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(run_dir.join("backend.log"))
+            .map_err(|e| e.to_string())?;
+        let mut cmd = Command::new("uv");
+        cmd.args(["run", "linja", "serve", "--port", &PORT.to_string()])
+            .current_dir(backend_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log.try_clone().map_err(|e| e.to_string())?))
+            .stderr(Stdio::from(log));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000; // no console window flashing up
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.spawn().map_err(|e| {
+            format!(
+                "could not start `uv run linja serve` in {}: {e}",
+                backend_dir.display()
+            )
+        })
+    }
+
+    fn wait_ready(&self, data_dir: &Path, timeout: Duration) -> Option<Endpoint> {
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            if let Some(ep) = Self::discover(data_dir) {
+                return Some(ep);
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        None
+    }
+
+    /// Attach or start. Blocks until the backend answers (or fails).
+    pub fn ensure(
+        self: &Arc<Self>,
+        data_dir: &Path,
+        backend_dir: &Path,
+    ) -> Result<Endpoint, String> {
+        if let Some(ep) = Self::discover(data_dir) {
+            *self.endpoint.write().unwrap() = Some(ep.clone());
+            return Ok(ep); // started by someone else: not ours to restart or stop
+        }
+        let child = Self::spawn(data_dir, backend_dir)?;
+        *self.child.lock().unwrap() = Some(child);
+        let ep = self
+            .wait_ready(data_dir, Duration::from_secs(90))
+            .ok_or_else(|| "the backend did not become ready within 90 s".to_string())?;
+        *self.endpoint.write().unwrap() = Some(ep.clone());
+        Ok(ep)
+    }
+
+    /// Restart the backend we own whenever it exits. Calls `on_change(true)` after a
+    /// restart (new token) and `on_change(false)` when giving up.
+    pub fn guard(
+        self: &Arc<Self>,
+        data_dir: PathBuf,
+        backend_dir: PathBuf,
+        on_change: impl Fn(bool) + Send + 'static,
+    ) {
+        let me = Arc::clone(self);
+        thread::spawn(move || {
+            let mut failures = 0u32;
+            loop {
+                thread::sleep(Duration::from_secs(2));
+                if me.shutting_down.load(Ordering::SeqCst) {
+                    return;
+                }
+                let exited = {
+                    let mut guard = me.child.lock().unwrap();
+                    match guard.as_mut() {
+                        None => return, // attached to an external backend
+                        Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+                    }
+                };
+                if !exited {
+                    continue;
+                }
+                failures += 1;
+                if failures > MAX_RESTARTS {
+                    on_change(false);
+                    return;
+                }
+                thread::sleep(Duration::from_secs(2u64.pow(failures.min(5)))); // 2, 4, 8, 16, 32 s
+                match Self::spawn(&data_dir, &backend_dir) {
+                    Ok(child) => {
+                        *me.child.lock().unwrap() = Some(child);
+                        if let Some(ep) = me.wait_ready(&data_dir, Duration::from_secs(90)) {
+                            *me.endpoint.write().unwrap() = Some(ep);
+                            failures = 0;
+                            on_change(true);
+                        }
+                    }
+                    Err(_) => continue,
+                }
+            }
+        });
+    }
+
+    /// Stop the backend if the shell started it.
+    pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        if let Some(mut child) = self.child.lock().unwrap().take() {
+            // `uv run` starts Python as a child process; ending the tree avoids an orphan.
+            #[cfg(windows)]
+            {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}

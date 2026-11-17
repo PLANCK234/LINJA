@@ -147,5 +147,6 @@
   "welcome.trigger.note": "以后可以在设置里随时更改。",
   "welcome.done.title": "设置完成",
   "welcome.done.body": "LINJA 准备好了。需要你亲自做的事，会出现在“今日”页的最上面。",
-  "welcome.done.go": "打开今日"
+  "welcome.done.go": "打开今日",
+  "todo.blockingLabel": "影响提交"
 }

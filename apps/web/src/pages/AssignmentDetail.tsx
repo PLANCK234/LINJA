@@ -70,7 +70,7 @@ export function AssignmentDetailPage({ id }: { id: number }) {
 function TodoTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) {
   if (a.todos.length === 0) return <p className="muted">{t("today.empty.needsYou")}</p>;
   return (
-    <ul className="list">
+    <ul className="group">
       {a.todos.map((todo) => (
         <TodoItem key={todo.id} todo={todo} showAssignment={false} onDone={(tid) => void api.todoDone(tid).then(reload)} />
       ))}

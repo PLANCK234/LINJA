@@ -187,7 +187,10 @@ def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     # autocommit; explicit transactions where needed. The busy timeout lets the server's
     # threads (API, executor, scheduler) wait for each other's writes instead of failing.
-    conn = sqlite3.connect(path, isolation_level=None, timeout=30)
+    # check_same_thread=False: FastAPI may open a per-request connection in one worker
+    # thread and close it in another (found in the live shell, M5). Connections are
+    # never shared between concurrent users; each request and worker opens its own.
+    conn = sqlite3.connect(path, isolation_level=None, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     _ensure_wal(conn)

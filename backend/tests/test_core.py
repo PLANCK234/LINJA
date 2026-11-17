@@ -221,3 +221,24 @@ def test_v4_keeps_existing_reviews(tmp_path: Path) -> None:
     c = db.connect(tmp_path / "old.db")
     assert c.execute("SELECT summary FROM review").fetchone()[0] == "kept"
     c.execute("INSERT INTO review (round, needs_revision, created_at) VALUES (1, 0, 'x')")  # run_id now optional
+
+
+def test_connection_can_be_closed_from_another_thread(tmp_path: Path) -> None:
+    """FastAPI may open a request's connection in one worker thread and close it in
+    another; that must not raise (found live in the desktop shell)."""
+    import threading
+
+    c = db.connect(tmp_path / "x.db")
+    errors: list[BaseException] = []
+
+    def close() -> None:
+        try:
+            c.execute("SELECT 1")
+            c.close()
+        except BaseException as err:  # noqa: BLE001 - asserted below
+            errors.append(err)
+
+    th = threading.Thread(target=close)
+    th.start()
+    th.join()
+    assert errors == []

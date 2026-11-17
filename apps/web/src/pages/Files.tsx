@@ -14,25 +14,23 @@ export function FilesPage() {
       {data.length === 0 ? (
         <p className="muted section">{t("files.empty")}</p>
       ) : (
-        <ul className="list section">
+        <div className="group section">
           {data.map((f) => (
-            <li key={f.id} className="card">
-              <div className="card-row">
-                <a href={`#/assignments/${f.assignment_id}`}>
-                  {f.course_code} {f.title}
-                </a>
-                <span>
-                  <OriginTag origin={f.origin} /> {t("detail.version", { n: f.version })}
-                  {f.is_candidate ? ` · ${t("detail.isCandidate")}` : ""}
+            <a key={f.id} className="row" href={`#/assignments/${f.assignment_id}`}>
+              <div className="row-main">
+                <span>{f.title}</span>
+                <span className="row-meta">
+                  {f.course_code} · {t("files.count", { n: f.manifest.length })} · {localTime(f.created_at)}
                 </span>
+                <span className="row-meta mono">{f.path}</span>
               </div>
-              <span className="muted mono small">{f.path}</span>
-              <span className="muted small">
-                {t("files.count", { n: f.manifest.length })} · {localTime(f.created_at)}
+              <span className="row-end">
+                <OriginTag origin={f.origin} /> {t("detail.version", { n: f.version })}
+                {f.is_candidate ? ` · ${t("detail.isCandidate")}` : ""}
               </span>
-            </li>
+            </a>
           ))}
-        </ul>
+        </div>
       )}
     </div>
   );

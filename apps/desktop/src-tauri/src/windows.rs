@@ -1,0 +1,300 @@
+//! The three windows (ARCHITECTURE §14): Dashboard, desktop pet, Canvas login.
+//! Windows hold no business logic (rule 7): they load the Dashboard web app from the
+//! local backend, and the pet only renders what /api/pet decides.
+//!
+//! Tauri notes (docs.rs, tauri 2.12.6): creating windows from synchronous event
+//! handlers deadlocks on Windows, so callers spawn a thread; `cookies_for_url` returns
+//! HTTP-only cookies and is also called off the main thread.
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    webview::PageLoadEvent,
+    window::{Effect, EffectsBuilder},
+};
+
+use crate::{
+    Shell,
+    local_http::{self, Endpoint},
+    notify,
+    support::{data_dir, t, t_with},
+};
+
+pub const DASHBOARD: &str = "dashboard";
+pub const PET: &str = "pet";
+pub const CANVAS: &str = "canvas";
+
+fn page_url(ep: &Endpoint, route: &str, extra: &str) -> Result<Url, String> {
+    // The token travels in the fragment, which is never sent to the server.
+    format!(
+        "{}/#{}?token={}&shell=1{}",
+        ep.base_url(),
+        route,
+        ep.token,
+        extra
+    )
+    .parse()
+    .map_err(|e| format!("bad url: {e}"))
+}
+
+/// Links in the pet window use linja://open/<route>; the shell opens the Dashboard
+/// there instead of navigating the pet window (no IPC needed for the remote page).
+fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
+    move |url: &Url| {
+        if url.scheme() == "linja" {
+            let route = url.path().to_string();
+            let app = app.clone();
+            thread::spawn(move || show_dashboard(&app, &route));
+            return false;
+        }
+        true
+    }
+}
+
+pub fn show_dashboard(app: &AppHandle, route: &str) {
+    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+        return;
+    };
+    let route = if route.is_empty() { "/" } else { route };
+    if let Some(window) = app.get_webview_window(DASHBOARD) {
+        if let Ok(url) = page_url(&ep, route, "") {
+            let _ = window.navigate(url);
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let Ok(url) = page_url(&ep, route, "") else {
+        return;
+    };
+    let built = WebviewWindowBuilder::new(app, DASHBOARD, WebviewUrl::External(url))
+        .title(t("window.dashboard"))
+        .inner_size(1180.0, 780.0)
+        .min_inner_size(360.0, 480.0)
+        // DESIGN §4.1: system material behind the sidebar; the page paints the content area.
+        .transparent(true)
+        .effects(
+            EffectsBuilder::new()
+                .effects([Effect::Mica, Effect::Acrylic])
+                .build(),
+        )
+        .on_navigation(intercept_open(app.clone()))
+        .build();
+    if let Err(err) = built {
+        notify::send(app, &format!("{err}"));
+    }
+}
+
+// ------------------------------------------------------------------- pet
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PetPlace {
+    x: i32,
+    y: i32,
+}
+
+fn pet_place_file() -> PathBuf {
+    data_dir().join("desktop-pet.json")
+}
+
+pub fn save_pet_position(pos: PhysicalPosition<i32>) {
+    let _ = std::fs::write(
+        pet_place_file(),
+        serde_json::json!({"x": pos.x, "y": pos.y}).to_string(),
+    );
+}
+
+pub fn pet_route(focus: bool) -> &'static str {
+    if focus { "/pet?focus=1" } else { "/pet" }
+}
+
+pub fn show_pet(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    let Some(ep) = shell.supervisor.endpoint() else {
+        return;
+    };
+    if let Some(window) = app.get_webview_window(PET) {
+        let _ = window.show();
+        return;
+    }
+    let focus = shell.focus.load(Ordering::SeqCst);
+    let (route, extra) = match pet_route(focus).split_once('?') {
+        Some((r, q)) => (r.to_string(), format!("&{q}")),
+        None => (pet_route(focus).to_string(), String::new()),
+    };
+    let Ok(url) = page_url(&ep, &route, &extra) else {
+        return;
+    };
+    let built = WebviewWindowBuilder::new(app, PET, WebviewUrl::External(url))
+        .title("LINJA")
+        .inner_size(300.0, 300.0)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false) // DESIGN §6: never takes keyboard focus
+        .on_navigation(intercept_open(app.clone()))
+        .build();
+    match built {
+        Ok(window) => place_pet(&window),
+        Err(err) => notify::send(app, &format!("{err}")),
+    }
+}
+
+/// Last position the user dragged it to, else the bottom-right corner of the screen.
+fn place_pet(window: &WebviewWindow) {
+    let saved = std::fs::read_to_string(pet_place_file())
+        .ok()
+        .and_then(|raw| serde_json::from_str::<PetPlace>(&raw).ok());
+    if let Some(p) = saved {
+        let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
+        return;
+    }
+    if let (Ok(Some(monitor)), Ok(size)) = (window.primary_monitor(), window.outer_size()) {
+        let area = monitor.size();
+        let margin = (24.0 * monitor.scale_factor()) as i32;
+        let x = area.width as i32 - size.width as i32 - margin;
+        let y = area.height as i32 - size.height as i32 - margin * 3; // above the taskbar
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+pub fn reload_pet(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(PET) {
+        let _ = window.destroy();
+    }
+    show_pet(app);
+}
+
+// ---------------------------------------------------------------- canvas
+
+/// "Logged in" is judged by the API answering JSON, not by the cookie existing:
+/// Canvas issues an anonymous session before login (docs/spikes/m0-window.md).
+const LOGIN_PROBE: &str = r##"(() => {
+  try {
+    const x = new XMLHttpRequest();
+    x.open("GET", "/api/v1/courses?per_page=1", false);
+    x.setRequestHeader("Accept", "application/json");
+    x.send();
+    return { status: x.status, json: (x.getResponseHeader("content-type") || "").includes("json") };
+  } catch (e) { return { status: 0, json: false }; }
+})()"##;
+
+pub fn connect_canvas(app: &AppHandle) {
+    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+        return;
+    };
+    let settings: serde_json::Value = match local_http::get(&ep, "/api/settings") {
+        Ok((200, body)) => serde_json::from_str(&body).unwrap_or_default(),
+        _ => serde_json::Value::Null,
+    };
+    let Some(base) = settings["canvas"]["base_url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<Url>().ok())
+    else {
+        notify::send(app, &t("notify.canvas_needs_url"));
+        show_dashboard(app, "/settings");
+        return;
+    };
+    if let Some(window) = app.get_webview_window(CANVAS) {
+        let _ = window.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, CANVAS, WebviewUrl::External(base.clone()))
+        .title(t("window.canvas"))
+        .inner_size(1000.0, 760.0)
+        .on_page_load(|_, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                // Nothing is read here: the watcher thread probes on its own schedule.
+            }
+        })
+        .build();
+    let Ok(window) = built else { return };
+    let app = app.clone();
+    thread::spawn(move || watch_login(app, window, base, ep));
+}
+
+fn watch_login(app: AppHandle, window: WebviewWindow, base: Url, ep: Endpoint) {
+    let logged_in = Arc::new(AtomicBool::new(false));
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(15 * 60) {
+        thread::sleep(Duration::from_secs(3));
+        if app.get_webview_window(CANVAS).is_none() {
+            return; // the user closed the window
+        }
+        let on_canvas = window
+            .url()
+            .map(|u| u.host() == base.host() && !u.path().starts_with("/login"))
+            .unwrap_or(false);
+        if !on_canvas {
+            continue;
+        }
+        let flag = Arc::clone(&logged_in);
+        let _ = window.eval_with_callback(LOGIN_PROBE, move |json| {
+            if json.contains("\"status\":200") && json.contains("\"json\":true") {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        thread::sleep(Duration::from_millis(800));
+        if !logged_in.load(Ordering::SeqCst) {
+            continue;
+        }
+        // Hand the session straight to the backend, which keeps it in the OS keychain
+        // only (rule 9). It is never written to disk or logged by the shell.
+        let header = match window.cookies_for_url(base.clone()) {
+            Ok(cookies) => cookies
+                .iter()
+                .map(|c| format!("{}={}", c.name(), c.value()))
+                .collect::<Vec<_>>()
+                .join("; "),
+            Err(err) => {
+                notify::send(
+                    &app,
+                    &t_with("notify.canvas_failed", &[("detail", &err.to_string())]),
+                );
+                return;
+            }
+        };
+        let body = serde_json::json!({ "secret": header }).to_string();
+        match local_http::post(
+            &ep,
+            "/api/sources/canvas/login",
+            &body,
+            Duration::from_secs(60),
+        ) {
+            Ok((200, resp)) => {
+                let n = serde_json::from_str::<serde_json::Value>(&resp)
+                    .ok()
+                    .and_then(|v| v["courses"].as_u64())
+                    .unwrap_or(0);
+                notify::send(
+                    &app,
+                    &t_with("notify.canvas_connected", &[("n", &n.to_string())]),
+                );
+                let _ = window.destroy();
+            }
+            Ok((_, resp)) => {
+                let detail: String = resp.chars().take(120).collect();
+                notify::send(
+                    &app,
+                    &t_with("notify.canvas_failed", &[("detail", &detail)]),
+                );
+            }
+            Err(err) => notify::send(&app, &t_with("notify.canvas_failed", &[("detail", &err)])),
+        }
+        return;
+    }
+}

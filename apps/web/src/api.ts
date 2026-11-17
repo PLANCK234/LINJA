@@ -109,18 +109,42 @@ export class AuthError extends Error {}
 
 const TOKEN_KEY = "linja-token";
 
-/** `linja dashboard` opens /#token=...; the fragment never reaches the server. */
+/** The token arrives in the URL fragment (never sent to the server): `#token=...`
+ * from `linja dashboard`, or `#/pet?token=...&shell=1` from the desktop shell. The
+ * token is removed from the address bar; the route and other parameters are kept. */
 export function captureToken(): void {
-  const match = window.location.hash.match(/token=([^&]+)/);
-  if (match?.[1]) {
+  const { route, params, token: found } = parseFragment(window.location.hash);
+  if (found) {
     try {
-      sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(match[1]));
+      sessionStorage.setItem(TOKEN_KEY, found);
     } catch {
       // Storage can be unavailable (private mode); the token then lives for this page only.
-      memoryToken = decodeURIComponent(match[1]);
+      memoryToken = found;
     }
-    history.replaceState(null, "", window.location.pathname + "#/");
+    const query = params.toString();
+    history.replaceState(null, "", `${window.location.pathname}#${route}${query ? `?${query}` : ""}`);
   }
+  let inShell = params.get("shell") === "1";
+  try {
+    if (inShell) sessionStorage.setItem("linja-shell", "1");
+    inShell = inShell || sessionStorage.getItem("linja-shell") === "1";
+  } catch {
+    /* the class below still applies for this page */
+  }
+  if (inShell) document.documentElement.classList.add("in-shell");
+}
+
+/** Split `#/route?a=b` (or the legacy `#token=...`) into route, params and token. */
+export function parseFragment(hash: string): { route: string; params: URLSearchParams; token: string | null } {
+  const body = hash.replace(/^#/, "");
+  if (body.startsWith("token=")) {
+    return { route: "/", params: new URLSearchParams(), token: decodeURIComponent(body.slice(6).split("&")[0] ?? "") || null };
+  }
+  const [path = "", query = ""] = body.split("?");
+  const params = new URLSearchParams(query);
+  const token = params.get("token");
+  params.delete("token");
+  return { route: path || "/", params, token };
 }
 
 let memoryToken: string | null = null;

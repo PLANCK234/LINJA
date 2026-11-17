@@ -1,0 +1,23 @@
+{
+  "app.name": "LINJA",
+  "tray.tooltip": "LINJA",
+  "tray.open": "打开 LINJA",
+  "tray.pet.show": "显示桌宠",
+  "tray.pet.hide": "隐藏桌宠",
+  "tray.focus.on": "专注模式：开",
+  "tray.focus.off": "专注模式：关",
+  "tray.canvas": "连接 Canvas…",
+  "tray.sync": "立即同步",
+  "tray.quit": "退出 LINJA",
+  "window.dashboard": "LINJA",
+  "window.canvas": "登录 Canvas",
+  "notify.backend_starting": "正在启动 LINJA 后端。",
+  "notify.backend_failed": "LINJA 后端启动失败。请确认已安装 uv，然后在托盘菜单里重新打开 LINJA。",
+  "notify.backend_restarted": "LINJA 后端意外退出，已经重新启动。",
+  "notify.backend_gave_up": "LINJA 后端反复退出，已停止重启。请查看数据目录下的 run/backend.log。",
+  "notify.canvas_needs_url": "还没有设置学校的 Canvas 地址。请先在设置里填写。",
+  "notify.canvas_connected": "已连接 Canvas，能看到 {n} 门课。",
+  "notify.canvas_failed": "Canvas 登录没有保存成功：{detail}",
+  "notify.sync_done": "同步完成：新作业 {new} 份，有变化 {changed} 份。",
+  "notify.sync_failed": "同步没有成功：{detail}"
+}

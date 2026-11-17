@@ -11,9 +11,9 @@ import { TodayPage } from "./pages/Today";
 
 /** Hash routes keep the static build servable from any path without a router dependency. */
 function useRoute(): string {
-  const [route, setRoute] = useState(() => window.location.hash.slice(1) || "/");
+  const [route, setRoute] = useState(() => window.location.hash.slice(1).split("?")[0] || "/");
   useEffect(() => {
-    const onHash = () => setRoute(window.location.hash.slice(1) || "/");
+    const onHash = () => setRoute(window.location.hash.slice(1).split("?")[0] || "/");
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -36,7 +36,10 @@ export function App() {
   }, []);
   const detail = route.match(/^\/assignments\/(\d+)$/);
   // The pet window has no navigation chrome (it is a small transparent window in the shell).
-  if (route.startsWith("/pet")) return <PetPage />;
+  if (route.startsWith("/pet")) {
+    document.documentElement.classList.add("pet-mode");
+    return <PetPage />;
+  }
   if (onboarded === false)
     return (
       <main className="content">

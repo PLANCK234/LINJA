@@ -30,7 +30,7 @@ export function TodayPage() {
         {data.needs_you.length === 0 ? (
           <p className="muted">{t("today.empty.needsYou")}</p>
         ) : (
-          <ul className="list">
+          <ul className="group">
             {data.needs_you.map((todo) => (
               <TodoItem key={todo.id} todo={todo} onDone={done} />
             ))}
@@ -43,19 +43,21 @@ export function TodayPage() {
         {data.due_soon.length === 0 ? (
           <p className="muted">{t("today.empty.dueSoon")}</p>
         ) : (
-          <ul className="list">
+          <div className="group">
             {data.due_soon.map((a) => (
-              <li key={a.id} className="card">
-                <div className="card-row">
-                  <a href={`#/assignments/${a.id}`}>
-                    {a.course_code} {a.title}
-                  </a>
-                  <StateBadge state={a.state} />
+              <a key={a.id} className="row" href={`#/assignments/${a.id}`}>
+                <div className="row-main">
+                  <span>{a.title}</span>
+                  <span className="row-meta">
+                    {a.course_code} · <span className={dueClass(a.due_at)}>{t("detail.due", { due: localTime(a.due_at) })}</span>
+                  </span>
                 </div>
-                <span className={dueClass(a.due_at)}>{t("detail.due", { due: localTime(a.due_at) })}</span>
-              </li>
+                <span className="row-end">
+                  <StateBadge state={a.state} />
+                </span>
+              </a>
             ))}
-          </ul>
+          </div>
         )}
       </section>
 
@@ -64,16 +66,17 @@ export function TodayPage() {
         {data.recently_finished.length === 0 ? (
           <p className="muted">{t("today.empty.finished")}</p>
         ) : (
-          <ul className="list">
+          <div className="group">
             {data.recently_finished.map((r) => (
-              <li key={r.run_id} className="card card-row">
-                <a href={`#/assignments/${r.assignment_id}`}>
-                  {r.course_code} {r.title}
-                </a>
-                <span className="muted small">{localTime(r.finished_at)}</span>
-              </li>
+              <a key={r.run_id} className="row" href={`#/assignments/${r.assignment_id}`}>
+                <div className="row-main">
+                  <span>{r.title}</span>
+                  <span className="row-meta">{r.course_code}</span>
+                </div>
+                <span className="row-end row-meta">{localTime(r.finished_at)}</span>
+              </a>
             ))}
-          </ul>
+          </div>
         )}
       </section>
     </div>

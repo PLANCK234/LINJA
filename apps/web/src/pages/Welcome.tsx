@@ -11,25 +11,28 @@ export function WelcomePage({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
   const name = STEPS[step]!;
   return (
-    <div>
-      <p className="muted small">{t("welcome.step", { n: step + 1, total: STEPS.length })}</p>
+    <div className="welcome">
+      <img className="welcome-icon" src="/app-icon.png" alt="" width={88} height={88} />
+      <ol className="welcome-steps" aria-label={t("welcome.step", { n: step + 1, total: STEPS.length })}>
+        {STEPS.map((s, i) => (
+          <li key={s} className={i === step ? "is-current" : i < step ? "is-done" : undefined} />
+        ))}
+      </ol>
       <h1>{t(`welcome.${name}.title`)}</h1>
-      <div className="section">
+      <div className="welcome-body">
         {name === "ai" && <AiStep next={() => setStep(1)} />}
         {name === "canvas" && <CanvasStep next={() => setStep(2)} />}
         {name === "trigger" && <TriggerStep next={() => setStep(3)} />}
         {name === "done" && (
           <div className="stack">
-            <p>{t("welcome.done.body")}</p>
-            <div>
-              <button
-                className="button button-primary"
-                type="button"
-                onClick={() => void api.updateSettings({ onboarded: true }).then(onDone)}
-              >
-                {t("welcome.done.go")}
-              </button>
-            </div>
+            <p className="muted">{t("welcome.done.body")}</p>
+            <button
+              className="button button-primary button-large"
+              type="button"
+              onClick={() => void api.updateSettings({ onboarded: true }).then(onDone)}
+            >
+              {t("welcome.done.go")}
+            </button>
           </div>
         )}
       </div>
@@ -56,7 +59,7 @@ function AiStep({ next }: { next: () => void }) {
       ))}
       {usable.length === 0 && <p className="muted">{t("welcome.ai.none")}</p>}
       <div>
-        <button className="button button-primary" type="button" disabled={usable.length === 0} onClick={next}>
+        <button className="button button-primary button-large" type="button" disabled={usable.length === 0} onClick={next}>
           {t("welcome.next")}
         </button>
       </div>
@@ -127,7 +130,7 @@ function TriggerStep({ next }: { next: () => void }) {
       </fieldset>
       <p className="muted small">{t("welcome.trigger.note")}</p>
       <div>
-        <button className="button button-primary" type="button" onClick={() => void api.updateSettings({ trigger }).then(next)}>
+        <button className="button button-primary button-large" type="button" onClick={() => void api.updateSettings({ trigger }).then(next)}>
           {t("welcome.next")}
         </button>
       </div>

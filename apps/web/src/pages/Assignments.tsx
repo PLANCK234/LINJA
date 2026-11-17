@@ -14,24 +14,25 @@ export function AssignmentsPage() {
       {data.length === 0 ? (
         <p className="muted section">{t("assignments.empty")}</p>
       ) : (
-        <ul className="list section">
+        <div className="group section">
           {data.map((a) => (
-            <li key={a.id} className="card">
-              <div className="card-row">
-                <a href={`#/assignments/${a.id}`}>
-                  {a.course_code} {a.title}
-                </a>
-                <StateBadge state={a.state} />
-              </div>
-              <div className="card-row small">
-                <span className={dueClass(a.due_at)}>
-                  {a.due_at ? t("detail.due", { due: localTime(a.due_at) }) : t("detail.noDue")}
+            <a key={a.id} className="row" href={`#/assignments/${a.id}`}>
+              <div className="row-main">
+                <span>{a.title}</span>
+                <span className="row-meta">
+                  {a.course_code} ·{" "}
+                  <span className={dueClass(a.due_at)}>
+                    {a.due_at ? t("detail.due", { due: localTime(a.due_at) }) : t("detail.noDue")}
+                  </span>
+                  {a.blocking_todos > 0 && <span className="attention"> · {t("assignments.needsYou", { n: a.blocking_todos })}</span>}
                 </span>
-                {a.blocking_todos > 0 && <span className="attention">{t("assignments.needsYou", { n: a.blocking_todos })}</span>}
               </div>
-            </li>
+              <span className="row-end">
+                <StateBadge state={a.state} />
+              </span>
+            </a>
           ))}
-        </ul>
+        </div>
       )}
     </div>
   );

@@ -1,0 +1,22 @@
+[package]
+name = "linja-desktop"
+version = "0.1.0"
+description = "LINJA desktop shell: keeps the backend running, tray, pet, Dashboard and Canvas windows"
+license = "AGPL-3.0-only"
+edition = "2024"
+rust-version = "1.90"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "linja_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.5" }
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2.12.6", features = ["tray-icon"] }
+tauri-plugin-notification = "2.8.1"

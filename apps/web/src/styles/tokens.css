@@ -9,7 +9,9 @@
   --color-attention: #b7791f; /* amber: "needs you", due within 24 h */
   --color-urgent: #b5483a; /* brick: due within 3 h, failed, unconfirmed */
 
-  --font-sans: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  /* Native system fonts on every platform (DESIGN §3). */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI Variable Text",
+    "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   --font-size-xs: 12px;
   --font-size-sm: 14px;
@@ -20,6 +22,7 @@
   --font-weight-bold: 600;
   --line-height-body: 1.6;
   --line-height-title: 1.3;
+  --tracking-title: -0.015em; /* large titles sit slightly tighter */
 
   --space-1: 4px;
   --space-2: 8px;
@@ -33,6 +36,10 @@
   --radius-control: 8px;
   --radius-tag: 6px;
   --shadow-float: 0 2px 8px rgb(0 0 0 / 0.08); /* overlays and pet bubbles only */
+  /* Frosted material for floating surfaces only (DESIGN §4.1). */
+  --material-float: color-mix(in srgb, var(--color-surface) 72%, transparent);
+  --material-blur: 20px;
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--color-primary) 35%, transparent);
 
   --reading-width: 720px;
   --nav-width: 200px;
