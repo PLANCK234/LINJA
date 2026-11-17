@@ -20,6 +20,7 @@ export type AssignmentSummary = {
   state: string;
   course_code: string;
   blocking_todos: number;
+  active?: boolean;
 };
 
 export type Version = {
@@ -52,6 +53,7 @@ export type AssignmentDetail = AssignmentSummary & {
   html_url: string | null;
   allowed_attempts: number | null;
   can_start: boolean;
+  active: boolean;
   versions: Version[];
   reviews: Review[];
   todos: Todo[];
@@ -78,8 +80,99 @@ export type Settings = {
   onboarded: boolean;
   sync_interval_hours: number;
   canvas: { base_url: string; auth: "token" | "cookie"; logged_in: boolean };
-  backend: { kind: string; model: string | null; max_run_tokens: number; max_run_minutes: number };
+  backend: {
+    kind: string;
+    model: string | null;
+    max_run_tokens: number;
+    max_run_minutes: number;
+    roles: Record<Role, RoleChoice>;
+  };
   packs: string[];
+};
+
+export type Role = "main" | "solver" | "teacher" | "coach";
+export const ROLES: Role[] = ["main", "solver", "teacher", "coach"];
+export type RoleChoice = { kind: string; model: string; effective_kind: string; effective_model: string | null };
+
+export type FlowStep = {
+  role: Role;
+  step: "analyze" | "solve" | "review" | "distill";
+  status: "pending" | "active" | "done" | "failed" | "blocked" | "skipped";
+  model: string | null;
+  backend?: string | null;
+  rounds?: number;
+  reviews?: number;
+};
+export type Flow = { run_id: number | null; run_status?: string; steps: FlowStep[] };
+
+export type Course = {
+  id: number;
+  name: string;
+  code: string;
+  term: string;
+  files: number;
+  points: number;
+  questions: number;
+  reviews_due: number;
+  learning: string | null;
+};
+
+export type LibraryFile = {
+  id: number;
+  kind: string;
+  title: string;
+  category: string;
+  location: string;
+  size: number | null;
+  content_type: string;
+  skipped_reason: string | null;
+  version: number;
+  updated_at: string;
+  has_text: boolean;
+};
+export type Library = {
+  course: { id: number; name: string; code: string };
+  root: string;
+  categories: { id: string; name: string }[];
+  files: LibraryFile[];
+};
+
+export type KnowledgePoint = {
+  id: number;
+  title: string;
+  body: string;
+  importance: number;
+  source_hint: string;
+  questions: number;
+};
+export type Knowledge = {
+  chapters: { name: string; points: KnowledgePoint[] }[];
+  batches: { id: number; reason: string; status: string; points_added: number; questions_added: number; error: string | null }[];
+};
+
+export type Question = {
+  id: number;
+  course_id: number;
+  kind: "choice" | "true_false" | "fill" | "calculation" | "short_answer";
+  stem: string;
+  options: string[];
+  difficulty: number;
+  point: string;
+  answer?: string;
+  explanation?: string;
+  review_due?: string;
+  attempt?: { answer: string; graded_by: string; score: number | null; correct: boolean | null; feedback: string };
+};
+export type Practice = {
+  id: number;
+  kind: "daily" | "chapter" | "mock";
+  course_id: number | null;
+  title: string;
+  time_limit_min: number;
+  started_at: string;
+  finished_at: string | null;
+  score: number | null;
+  questions: Question[];
 };
 
 export type FileEntry = {
@@ -173,7 +266,23 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   today: () => call<Today>("GET", "/api/today"),
-  assignments: () => call<AssignmentSummary[]>("GET", "/api/assignments"),
+  assignments: (all = false) => call<AssignmentSummary[]>("GET", `/api/assignments${all ? "?all=true" : ""}`),
+  flow: (id: number) => call<Flow>("GET", `/api/assignments/${id}/flow`),
+  courses: () => call<Course[]>("GET", "/api/courses"),
+  library: (courseId: number) => call<Library>("GET", `/api/courses/${courseId}/library`),
+  libraryPreview: (fileId: number) =>
+    call<{ id: number; title: string; path: string | null; text: string; truncated: boolean }>("GET", `/api/library/${fileId}`),
+  knowledge: (courseId: number) => call<Knowledge>("GET", `/api/courses/${courseId}/knowledge`),
+  learn: (courseId: number) => call<{ batch_id: number }>("POST", `/api/courses/${courseId}/learn`),
+  practiceSummary: () => call<{ today: number; reviews: number }>("GET", "/api/practice/summary"),
+  mistakes: (courseId?: number) =>
+    call<Question[]>("GET", `/api/practice/mistakes${courseId ? `?course_id=${courseId}` : ""}`),
+  startPractice: (body: { kind: Practice["kind"]; course_id?: number; chapter?: string; count?: number; time_limit_min?: number }) =>
+    call<Practice>("POST", "/api/practice", body),
+  practice: (id: number) => call<Practice>("GET", `/api/practice/${id}`),
+  answer: (id: number, questionId: number, answer: string) =>
+    call<Question>("POST", `/api/practice/${id}/answer`, { question_id: questionId, answer }),
+  finishPractice: (id: number) => call<Practice>("POST", `/api/practice/${id}/finish`),
   assignment: (id: number) => call<AssignmentDetail>("GET", `/api/assignments/${id}`),
   documents: (id: number) => call<Documents>("GET", `/api/assignments/${id}/documents`),
   start: (id: number, fresh = false) => call<{ queued: number }>("POST", `/api/assignments/${id}/start`, { fresh }),
@@ -217,6 +326,9 @@ export function subscribe(onChange: () => void): () => void {
   source.addEventListener("teacher_reviewed", handler);
   source.addEventListener("mine_changed", handler);
   source.addEventListener("mine_snapshot", handler);
+  for (const name of ["run_started", "library_changed", "learning_started", "learning_finished", "learning_requested"]) {
+    source.addEventListener(name, handler);
+  }
   return () => {
     window.clearTimeout(timer);
     source.close();

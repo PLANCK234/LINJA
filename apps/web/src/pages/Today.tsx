@@ -38,6 +38,8 @@ export function TodayPage() {
         )}
       </section>
 
+      <PracticeHero />
+
       <section className="section" aria-labelledby="due-soon">
         <h2 id="due-soon">{t("today.dueSoon")}</h2>
         {data.due_soon.length === 0 ? (
@@ -90,4 +92,30 @@ export function dueClass(iso: string | null): string {
   if (hours <= 3) return "urgent";
   if (hours <= 24) return "attention";
   return "muted";
+}
+
+/** Today's drill (DESIGN 今日的练习区): hidden when there is nothing to practise. */
+function PracticeHero() {
+  const { data } = useData(api.practiceSummary, []);
+  if (!data || data.today === 0) return null;
+  const start = () =>
+    void api.startPractice({ kind: "daily" }).then((p) => {
+      window.location.hash = `#/practice/${p.id}`;
+    });
+  return (
+    <section className="section" aria-labelledby="practice-today">
+      <div className="hero">
+        <div className="stack stack-tight">
+          <span id="practice-today" className="hero-muted">
+            {t("today.practice")}
+          </span>
+          <span className="hero-number">{t("today.practiceCount", { n: data.today })}</span>
+          {data.reviews > 0 && <span className="hero-muted">{t("today.practiceReviews", { n: data.reviews })}</span>}
+        </div>
+        <button className="button button-large" type="button" onClick={start}>
+          {t("today.practiceStart")}
+        </button>
+      </div>
+    </section>
+  );
 }

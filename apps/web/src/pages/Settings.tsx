@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Settings } from "../api";
+import { api, ROLES, type Role, type Settings } from "../api";
 import { t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
@@ -13,6 +13,7 @@ export function SettingsPage() {
     <div>
       <h1>{t("settings.title")}</h1>
       <p className="muted mono small">{t("settings.workspace", { path: data.workspace })}</p>
+      <RolesSection s={data} reload={reload} />
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
     </div>
@@ -161,6 +162,73 @@ function GeneralSection({ s, reload }: { s: Settings; reload: () => void }) {
           </button>
           {saved && <span role="status">{saved}</span>}
         </div>
+      </div>
+    </section>
+  );
+}
+
+/** "AI 分工" (REQUIREMENTS §7, DESIGN 设置): which AI each of the four roles uses.
+ * Empty fields follow the general model. Only Codex has an adapter so far. */
+function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
+  const backends = useData(api.backends, []);
+  const [models, setModels] = useState<Record<Role, string>>(
+    () => Object.fromEntries(ROLES.map((r) => [r, s.backend.roles[r]?.model ?? ""])) as Record<Role, string>,
+  );
+  const [note, setNote] = useState<string | null>(null);
+  const kinds = (backends.data ?? []).filter((b) => b.installed).map((b) => b.name);
+  const save = () =>
+    void api
+      .updateSettings(Object.fromEntries(ROLES.map((r) => [`backend.roles.${r}.model`, models[r]])))
+      .then(() => {
+        setNote(t("settings.saved"));
+        reload();
+      })
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+  return (
+    <section className="section" aria-labelledby="roles">
+      <h2 id="roles">{t("roles.title")}</h2>
+      <p className="muted">{t("roles.intro")}</p>
+      <div className="group">
+        {ROLES.map((r) => {
+          const choice = s.backend.roles[r];
+          return (
+            <div key={r} className="row">
+              <div className="role-row row-main">
+                <span className="stack stack-tight">
+                  <strong>{t(`role.${r}`)}</strong>
+                  <span className="muted small">{t(`roles.duty.${r}`)}</span>
+                  {r === "solver" && <span className="muted small">{t("roles.solverNote")}</span>}
+                </span>
+                <select
+                  className="input"
+                  aria-label={t("roles.backend", { role: t(`role.${r}`) })}
+                  value={choice?.effective_kind ?? "codex"}
+                  disabled={kinds.length <= 1}
+                  onChange={(e) => void api.updateSettings({ [`backend.roles.${r}.kind`]: e.target.value }).then(reload)}
+                >
+                  {(kinds.length ? kinds : [choice?.effective_kind ?? "codex"]).map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="input"
+                  aria-label={t("roles.model", { role: t(`role.${r}`) })}
+                  placeholder={s.backend.model || t("roles.defaultModel")}
+                  value={models[r]}
+                  onChange={(e) => setModels({ ...models, [r]: e.target.value })}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="card-row">
+        <button className="button button-primary" type="button" onClick={save}>
+          {t("settings.save")}
+        </button>
+        {note && <span role="status">{note}</span>}
       </div>
     </section>
   );

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { t } from "./i18n";
 import { AssignmentDetailPage } from "./pages/AssignmentDetail";
 import { AssignmentsPage } from "./pages/Assignments";
+import { CoursePage, CoursesPage } from "./pages/Courses";
+import { PracticePage } from "./pages/Practice";
 import { FilesPage } from "./pages/Files";
 import { PetPage } from "./pages/Pet";
 import { SettingsPage } from "./pages/Settings";
@@ -23,6 +25,7 @@ function useRoute(): string {
 const NAV = [
   { href: "#/", key: "nav.today", match: (r: string) => r === "/" },
   { href: "#/assignments", key: "nav.assignments", match: (r: string) => r.startsWith("/assignments") },
+  { href: "#/courses", key: "nav.courses", match: (r: string) => r.startsWith("/courses") || r.startsWith("/practice") },
   { href: "#/files", key: "nav.files", match: (r: string) => r === "/files" },
   { href: "#/settings", key: "nav.settings", match: (r: string) => r === "/settings" },
 ];
@@ -47,8 +50,13 @@ export function App() {
       </main>
     );
 
+  const course = route.match(/^\/courses\/(\d+)$/);
+  const drill = route.match(/^\/practice\/(\d+)$/);
   let page;
   if (detail?.[1]) page = <AssignmentDetailPage id={Number(detail[1])} />;
+  else if (course?.[1]) page = <CoursePage id={Number(course[1])} />;
+  else if (drill?.[1]) page = <PracticePage id={Number(drill[1])} />;
+  else if (route === "/courses") page = <CoursesPage />;
   else if (route === "/assignments") page = <AssignmentsPage />;
   else if (route === "/files") page = <FilesPage />;
   else if (route === "/settings") page = <SettingsPage />;

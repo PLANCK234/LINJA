@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type AssignmentDetail, type Documents, type Fallback } from "../api";
+import { FlowStrip } from "../components/FlowStrip";
 import { OriginTag, StateBadge, SubmissionBadge } from "../components/Status";
 import { TodoItem } from "../components/TodoItem";
 import { localTime, t } from "../i18n";
@@ -34,6 +35,8 @@ export function AssignmentDetailPage({ id }: { id: number }) {
         )}
       </div>
       <p className="muted">{a.course_name}</p>
+      <FlowStrip id={a.id} />
+      {!a.active && <p className="muted">{t("detail.inactive")}</p>}
       <div className="card-row">
         <span className={dueClass(a.due_at)}>{a.due_at ? t("detail.due", { due: localTime(a.due_at) }) : t("detail.noDue")}</span>
         <StateBadge state={a.state} />

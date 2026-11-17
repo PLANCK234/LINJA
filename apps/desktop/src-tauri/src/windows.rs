@@ -87,6 +87,8 @@ pub fn show_dashboard(app: &AppHandle, route: &str) {
         return;
     };
     let built = WebviewWindowBuilder::new(app, DASHBOARD, WebviewUrl::External(url))
+        // Browser data lives with LINJA's data (LINJA_HOME), not in the system profile.
+        .data_directory(webview_data_dir())
         .title(t("window.dashboard"))
         .inner_size(1180.0, 780.0)
         .min_inner_size(360.0, 480.0)
@@ -114,6 +116,12 @@ struct PetPlace {
 
 fn pet_place_file() -> PathBuf {
     data_dir().join("desktop-pet.json")
+}
+
+/// One WebView2 profile for all three windows, inside LINJA's data directory: by
+/// default it would grow in the system drive's user profile (REQUIREMENTS §4.7).
+fn webview_data_dir() -> PathBuf {
+    data_dir().join("webview")
 }
 
 pub fn save_pet_position(pos: PhysicalPosition<i32>) {
@@ -145,6 +153,8 @@ pub fn show_pet(app: &AppHandle) {
         return;
     };
     let built = WebviewWindowBuilder::new(app, PET, WebviewUrl::External(url))
+        // Browser data lives with LINJA's data (LINJA_HOME), not in the system profile.
+        .data_directory(webview_data_dir())
         .title("LINJA")
         .inner_size(300.0, 300.0)
         .transparent(true)
@@ -223,6 +233,8 @@ pub fn connect_canvas(app: &AppHandle) {
         return;
     }
     let built = WebviewWindowBuilder::new(app, CANVAS, WebviewUrl::External(base.clone()))
+        // Browser data lives with LINJA's data (LINJA_HOME), not in the system profile.
+        .data_directory(webview_data_dir())
         .title(t("window.canvas"))
         .inner_size(1000.0, 760.0)
         .on_page_load(|_, payload| {

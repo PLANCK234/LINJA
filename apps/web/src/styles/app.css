@@ -6,7 +6,9 @@
 html,
 body {
   margin: 0;
-  background: var(--color-bg);
+  background-color: var(--color-bg);
+  background-image: var(--gradient-page); /* DESIGN §2: monochrome page gradient */
+  background-attachment: fixed;
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--font-size-sm);
@@ -25,6 +27,10 @@ h3 {
 h1 {
   font-size: var(--font-size-xl); /* large title (DESIGN §3) */
   letter-spacing: var(--tracking-title);
+  background: var(--gradient-title); /* ink gradient text (DESIGN §2) */
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 h2 {
@@ -62,7 +68,12 @@ code,
 
 .nav-brand {
   font-weight: var(--font-weight-bold);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-lg);
+  letter-spacing: var(--tracking-title);
+  background: var(--gradient-title);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
   padding: 0 var(--space-3) var(--space-4);
 }
 
@@ -74,14 +85,14 @@ code,
 }
 
 .nav a[aria-current="page"] {
-  color: var(--color-text);
+  color: var(--color-on-primary);
   font-weight: var(--font-weight-bold);
-  box-shadow: inset 2px 0 0 var(--color-primary);
+  background: var(--gradient-ink);
 }
 
 .content {
   padding: var(--space-6) var(--space-6) var(--space-7);
-  max-width: calc(var(--reading-width) + var(--space-7) * 2);
+  max-width: calc(var(--wide-width) + var(--space-7) * 2);
   width: 100%;
 }
 
@@ -137,7 +148,8 @@ code,
 }
 
 .card {
-  background: var(--color-surface);
+  background: var(--gradient-card);
+  box-shadow: var(--shadow-card), var(--highlight-top);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   padding: var(--space-4);
@@ -179,9 +191,15 @@ code,
 }
 
 .button-primary {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: var(--color-surface);
+  background: var(--gradient-ink);
+  border-color: transparent;
+  color: var(--color-on-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+.button-primary:hover {
+  background: var(--gradient-ink-hover);
+  border-color: transparent;
 }
 
 .button:disabled {
@@ -271,7 +289,7 @@ code,
 }
 
 .status-done {
-  color: var(--color-primary);
+  color: var(--color-done);
 }
 
 .status-attention {
@@ -449,7 +467,7 @@ code,
 }
 
 .pet-done {
-  color: var(--color-primary);
+  color: var(--color-done);
 }
 
 .pet-urgent {
@@ -583,7 +601,8 @@ html.pet-mode body {
   list-style: none;
   margin: 0;
   padding: 0;
-  background: var(--color-surface);
+  background: var(--gradient-card);
+  box-shadow: var(--shadow-card), var(--highlight-top);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   overflow: hidden;
@@ -659,4 +678,346 @@ a.row:hover {
 
 .group.section {
   gap: 0; /* rows are divided by hairlines, not gaps */
+}
+
+/* ---- relay flow: Main -> Solver -> Teacher -> Coach (DESIGN 作业详情) ---- */
+.flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.flow-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--gradient-card);
+}
+
+.flow-step b {
+  color: var(--color-text);
+  font-weight: var(--font-weight-bold);
+}
+
+.flow-step.is-active {
+  border-color: var(--color-text);
+}
+
+.flow-step.is-failed,
+.flow-step.is-blocked {
+  color: var(--color-attention);
+}
+
+.flow-arrow {
+  color: var(--color-border);
+}
+
+/* ---- segmented control (list filters, course tabs) ---- */
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+}
+
+.segmented button {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-tag);
+  cursor: pointer;
+}
+
+.segmented button[aria-pressed="true"],
+.segmented button[aria-selected="true"] {
+  background: var(--gradient-ink);
+  color: var(--color-on-primary);
+  font-weight: var(--font-weight-bold);
+}
+
+/* ---- hero card: today's practice (DESIGN 今日的练习区) ---- */
+.hero {
+  border-radius: var(--radius-card);
+  padding: var(--space-5);
+  background: var(--gradient-hero);
+  color: var(--color-on-hero);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.hero-number {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--tracking-title);
+}
+
+.hero-muted {
+  color: var(--color-on-hero-muted);
+}
+
+.hero .button {
+  background: var(--color-on-hero);
+  color: var(--color-bg);
+  border-color: transparent;
+  font-weight: var(--font-weight-bold);
+}
+
+/* ---- course cards ---- */
+.course-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min-width), 1fr));
+  gap: var(--space-4);
+}
+
+a.course-card {
+  text-decoration: none;
+  transition: transform var(--duration-ui) var(--ease), box-shadow var(--duration-ui) var(--ease);
+}
+
+a.course-card:hover {
+  box-shadow: var(--shadow-float), var(--highlight-top);
+}
+
+.stats {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-value {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+/* ---- knowledge base: chapter list and a reading column ---- */
+.reader {
+  display: grid;
+  grid-template-columns: var(--toc-width) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.toc {
+  position: sticky;
+  top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.toc button {
+  font: inherit;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.toc button[aria-current="true"] {
+  color: var(--color-text);
+  font-weight: var(--font-weight-bold);
+  background: var(--color-surface-2);
+}
+
+.article {
+  max-width: var(--reading-width);
+  font-size: var(--font-size-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.article h2 {
+  font-size: var(--font-size-lg);
+}
+
+.prose {
+  white-space: pre-wrap;
+}
+
+.importance {
+  letter-spacing: 2px;
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 640px) {
+  .reader {
+    grid-template-columns: 1fr;
+  }
+
+  .toc {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+/* ---- practice: one question at a time, full focus (DESIGN 练习) ---- */
+.practice {
+  max-width: var(--reading-width);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.progress {
+  height: var(--progress-height);
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+  overflow: hidden;
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  background: var(--gradient-ink);
+  transition: width var(--duration-ui) var(--ease);
+}
+
+.question-stem {
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-title);
+  white-space: pre-wrap;
+}
+
+.options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.option {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-border);
+  background: var(--gradient-card);
+  color: var(--color-text);
+  cursor: pointer;
+  transition: border-color var(--duration-ui) var(--ease);
+}
+
+.option:hover:not(:disabled) {
+  border-color: var(--color-text-muted);
+}
+
+.option[aria-pressed="true"] {
+  border: 1px solid var(--color-text);
+  box-shadow: inset 0 0 0 1px var(--color-text);
+}
+
+.option.is-right {
+  border-color: var(--color-done);
+}
+
+.option.is-wrong {
+  border-color: var(--color-urgent);
+}
+
+.option-key {
+  font-family: var(--font-mono);
+  color: var(--color-text-muted);
+  min-width: var(--space-4);
+}
+
+.option:disabled {
+  cursor: default;
+}
+
+.answer-box {
+  width: 100%;
+  min-height: var(--answer-min-height);
+  font: inherit;
+  font-size: var(--font-size-md);
+  padding: var(--space-3);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  resize: vertical;
+}
+
+.feedback {
+  border-left: 2px solid var(--color-border);
+  padding: var(--space-2) var(--space-4);
+  white-space: pre-wrap;
+}
+
+.feedback.is-right {
+  border-left-color: var(--color-done);
+}
+
+.feedback.is-wrong {
+  border-left-color: var(--color-urgent);
+}
+
+.practice-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.score {
+  font-size: calc(var(--font-size-xl) * 2);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--tracking-title);
+  background: var(--gradient-title);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  line-height: 1;
+}
+
+/* ---- AI roles in settings ---- */
+.role-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, var(--field-width));
+  gap: var(--space-3);
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .role-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.search {
+  width: 100%;
+}
+
+.section > .segmented {
+  align-self: flex-start; /* a control, not a full-width band */
 }
