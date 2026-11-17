@@ -1114,13 +1114,21 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
         if art is not None:
             names = [m["path"] for m in json.loads(art["manifest_json"] or "[]")][:200]
             sections.append((f"Files in your version {art['version']}", "\n".join(names)))
+        open_items = conn.execute(
+            "SELECT id, level, body FROM todo WHERE assignment_id = ? AND status = 'open' ORDER BY id", (aid,)
+        ).fetchall()
+        if open_items:
+            sections.append(
+                ("Open to-do items (id: text)", "\n".join(f"{t['id']}: [{t['level']}] {t['body']}" for t in open_items))
+            )
         history = [(r["speaker"], r["body"]) for r in conn.execute(
             "SELECT speaker, body FROM chat_message WHERE assignment_id = ? AND status = 'done' ORDER BY id", (aid,)
         )]  # fmt: skip
         cfg = ctx.load_config()
         try:
-            text = solver_role.chat_reply(ctx.backend(cfg, "solver"), sections, cfg.profile.as_text(), history)
-            conn.execute("UPDATE chat_message SET body = ?, status = 'done' WHERE id = ?", (text, reply_id))
+            answer = solver_role.chat_reply(ctx.backend(cfg, "solver"), sections, cfg.profile.as_text(), history)
+            conn.execute("UPDATE chat_message SET body = ?, status = 'done' WHERE id = ?", (answer["reply"], reply_id))
+            _act_on_chat(ctx, conn, aid, answer, {int(t["id"]) for t in open_items})
         except Exception as err:  # noqa: BLE001 - shown in the chat; the conversation goes on
             conn.execute(
                 "UPDATE chat_message SET body = ?, status = 'failed' WHERE id = ?",
@@ -1129,6 +1137,22 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
         db.record_event(conn, "chat_message", "assignment", aid, speaker="solver")
     finally:
         conn.close()
+
+
+def _act_on_chat(ctx: Context, conn: sqlite3.Connection, aid: int, answer: dict[str, Any], open_ids: set[int]) -> None:
+    """States follow the conversation (REQUIREMENTS §4.12): settled to-dos close at once;
+    "go on" starts the continuation right away instead of waiting for a button."""
+    for tid in answer.get("resolved_todos") or []:
+        if isinstance(tid, int) and tid in open_ids:  # only this assignment's open items
+            todos.resolve(conn, tid)
+    todos.write_todo_md(conn, aid)
+    if answer.get("continue_now"):
+        try:
+            request_revision(ctx, conn, aid)
+            db.record_event(conn, "chat_continue", "assignment", aid)
+        except (Conflict, NotFound) as err:
+            # Already running, or nothing to continue from: the reply still stands.
+            db.record_event(conn, "chat_continue_skipped", "assignment", aid, reason=str(err)[:200])
 
 
 def request_revision(ctx: Context, conn: sqlite3.Connection, aid: int) -> None:

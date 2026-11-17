@@ -284,3 +284,32 @@ def test_web_effects_never_return_a_value() -> None:
         pytest.skip("web app not present")
     for f in web.rglob("*.tsx"):
         assert not re.search(r"useEffect\(\(\)\s*=>\s*[^{\s]", f.read_text("utf-8")), f.name
+
+
+def test_chat_settles_todos_and_carries_on_by_itself(client: TestClient, ctx: services.Context) -> None:
+    """REQUIREMENTS §4.12: states follow the conversation; "go on" needs no button."""
+    from linja.core import todos
+
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    conn = ctx.connect()
+    tid = todos.add(conn, todos.NewTodo(todos.Kind.NEEDS_USER, "blocking", "Name and student ID"), aid)
+    other = conn.execute("SELECT id FROM todo WHERE id != ? ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
+
+    backend = ctx.extra["backend"]
+    # The fake Solver claims to settle this to-do and one that is not open here (ignored).
+    backend.chat.chat_reply = {"reply": "Starting now.", "continue_now": True, "resolved_todos": [tid, 99999]}
+    client.post(f"/api/assignments/{aid}/chat", json={"text": "ID 12345, go on"}, headers=H)
+    assert conn.execute("SELECT status FROM todo WHERE id = ?", (tid,)).fetchone()[0] == "done"
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "QUEUED"
+    if other is not None:
+        assert conn.execute("SELECT status FROM todo WHERE id = ?", (other[0],)).fetchone()[0] in ("open", "done")
+    Executor(ctx).tick()
+    versions = [v["version"] for v in client.get(f"/api/assignments/{aid}", headers=H).json()["versions"]]
+    assert versions == [1, 2]
+
+    # Saying "go on" while it is already running is harmless.
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    client.post(f"/api/assignments/{aid}/chat", json={"text": "go on"}, headers=H)
+    assert conn.execute("SELECT COUNT(*) FROM event WHERE type = 'chat_continue_skipped'").fetchone()[0] == 1
