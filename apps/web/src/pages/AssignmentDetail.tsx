@@ -1,3 +1,4 @@
+import { Rich } from "../components/Rich";
 import { useState } from "react";
 import { api, type AssignmentDetail, type Documents, type Fallback } from "../api";
 import { AssignmentBrief } from "../components/AssignmentBrief";
@@ -221,7 +222,7 @@ function LearnTab({ docs }: { docs: Documents | null }) {
   if (!docs) return <p className="loading">{t("loading")}</p>;
   if (docs.study.length === 0) return <p className="muted">{t("detail.noStudy")}</p>;
   const latest = docs.study[docs.study.length - 1]!;
-  return <article className="doc">{latest.text}</article>;
+  return <Rich className="doc" text={latest.text} />;
 }
 
 function SubmitTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) {

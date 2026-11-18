@@ -1,3 +1,4 @@
+import { Rich } from "../components/Rich";
 import { useEffect, useState } from "react";
 import { api, type Practice, type Question } from "../api";
 import { t } from "../i18n";
@@ -68,7 +69,7 @@ export function PracticePage({ id }: { id: number }) {
       </div>
 
       <span className="muted small">{q.point}</span>
-      <div className="question-stem">{q.stem}</div>
+      <Rich className="question-stem" text={q.stem} />
       <Answer q={q} draft={draft} setDraft={setDraft} />
 
       {q.attempt && <Outcome q={q} />}
@@ -145,9 +146,9 @@ function Outcome({ q }: { q: Question }) {
         {a.correct === null ? t("practice.ungraded") : a.correct ? t("practice.right") : t("practice.wrong")}
         {a.graded_by === "coach" && a.score !== null ? ` · ${Math.round(a.score * 100)}` : ""}
       </strong>
-      {a.feedback && <p>{a.feedback}</p>}
+      {a.feedback && <Rich text={a.feedback} />}
       {q.answer !== undefined && <p>{t("practice.modelAnswer", { answer: q.answer })}</p>}
-      {q.explanation && <p className="muted">{q.explanation}</p>}
+      {q.explanation && <Rich className="muted" text={q.explanation} />}
     </div>
   );
 }
@@ -184,7 +185,7 @@ function Result({ p }: { p: Practice }) {
         {p.questions.map((q) => (
           <li key={q.id} className="card">
             <span className="muted small">{q.point}</span>
-            <span className="prose">{q.stem}</span>
+            <Rich text={q.stem} />
             <Outcome q={q} />
             {!q.attempt && <span className="muted">{t("practice.skipped")}</span>}
           </li>

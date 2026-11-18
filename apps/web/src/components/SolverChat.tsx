@@ -1,3 +1,4 @@
+import { Rich } from "./Rich";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { localTime, t } from "../i18n";
@@ -49,7 +50,7 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
               <AgentFace role="main" mood="idle" size={28} />
               <div>
                 <span className="msg-who">{t("chat.main")}</span>
-                <p>{m.body}</p>
+                <Rich text={m.body} />
                 <span className="msg-time">{localTime(m.created_at)}</span>
               </div>
             </div>
@@ -68,8 +69,10 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
                     <i />
                     <i />
                   </span>
+                ) : m.status === "failed" ? (
+                  <p>{t("chat.failed", { detail: m.body })}</p>
                 ) : (
-                  <p>{m.status === "failed" ? t("chat.failed", { detail: m.body }) : m.body}</p>
+                  <Rich text={m.body} />
                 )}
               </div>
             </div>

@@ -21,6 +21,7 @@ Cover, with a heading for each:
 5. What you learn from it, plus 2-3 self-test questions (answers at the end).
 
 Be honest about anything the solution did not complete; do not present unfinished parts as done.
+Write all mathematics in LaTeX between $...$ (inline) or $$...$$ (display); the student's app renders it.
 {pack_guidance}"""
 
 
@@ -45,6 +46,7 @@ From the material below, extract the knowledge points a student must master for 
 - title: a short unique name for the point. If a point with the same meaning is listed under
   "Existing knowledge points", reuse that exact title so it is updated instead of duplicated.
 - body: Markdown: key ideas, definitions or formulas, one small example, common mistakes. 80-250 words.
+  Write mathematics in LaTeX between $...$ or $$...$$.
 - importance: 3 = central or heavily weighted (e.g. graded, repeated in syllabus), 2 = normal, 1 = minor.
 - source: the section title of the material the point comes from, plus a page or heading if visible.
 Skip administrative content (office hours, deadlines, room changes) unless it is a course rule.
@@ -60,6 +62,7 @@ For each knowledge point below, write EXACTLY the number of questions given as "
 - calculation: a worked problem; "answer" is the final result plus key steps.
 - short_answer: "answer" is a model answer of a few sentences.
 Every question needs an "explanation" that teaches why, a "difficulty" 1-3, and "point" = the exact title.
+Write mathematics in LaTeX between $...$ or $$...$$ in stems, options, answers and explanations.
 Do not repeat questions listed under "Existing questions". Questions must be answerable from the point.
 Return JSON {{"questions": [...]}}.
 """

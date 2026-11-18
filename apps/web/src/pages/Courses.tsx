@@ -1,3 +1,4 @@
+import { Rich } from "../components/Rich";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Course, type Knowledge, type Library, type Question } from "../api";
 import { OpenFolder } from "../components/OpenFolder";
@@ -318,7 +319,7 @@ function Reader({ data, chapter, onChapter }: { data: Knowledge; chapter: number
                 {"●".repeat(p.importance)}
                 {"○".repeat(3 - p.importance)}
               </span>
-              <div className="prose">{p.body}</div>
+              <Rich text={p.body} />
               <span className="muted small">{t("knowledge.source", { source: p.source_hint || "-", n: p.questions })}</span>
             </section>
           ))}
@@ -384,7 +385,7 @@ function MistakesTab({ id }: { id: number }) {
             {qs.map((q) => (
               <li key={q.id} className="row">
                 <div className="row-main">
-                  <span className="prose">{q.stem}</span>
+                  <Rich text={q.stem} />
                   <span className="row-meta">
                     {t("mistakes.answer", { answer: q.answer ?? "" })} · {t("mistakes.due", { due: localTime(q.review_due) })}
                   </span>

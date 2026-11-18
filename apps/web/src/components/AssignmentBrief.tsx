@@ -1,5 +1,6 @@
-import { type ReactElement, useEffect, useState } from "react";
-import { api, type Brief, type Spans } from "../api";
+import { Rich } from "./Rich";
+import { useEffect, useState } from "react";
+import { api, type Brief } from "../api";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { AgentFace } from "./AgentFace";
@@ -49,7 +50,7 @@ export function AssignmentBrief({ id }: { id: number }) {
             <span>{problem ?? t("brief.translating")}</span>
           </div>
         ) : (
-          shown && <Highlighted text={shown.text} spans={shown.highlights} />
+          shown && <Rich className="brief-text" text={shown.text} spans={shown.highlights} />
         )}
       </article>
 
@@ -144,23 +145,6 @@ function Countdown({ iso }: { iso: string }) {
       {days > 0 ? t("brief.leftDays", { d: days, h: hours }) : t("brief.leftHours", { h: hours, m: minutes })}
     </span>
   );
-}
-
-/** Text with highlighter marks; spans are character offsets from the backend. */
-export function Highlighted({ text, spans }: { text: string; spans: Spans }) {
-  const parts: ReactElement[] = [];
-  let at = 0;
-  spans.forEach(([s, e], i) => {
-    if (s > at) parts.push(<span key={`t${i}`}>{text.slice(at, s)}</span>);
-    parts.push(
-      <mark key={`m${i}`} className="hl" style={{ animationDelay: `${Math.min(i, 12) * 80}ms` }}>
-        {text.slice(s, e)}
-      </mark>,
-    );
-    at = e;
-  });
-  if (at < text.length) parts.push(<span key="end">{text.slice(at)}</span>);
-  return <div className="brief-text">{parts}</div>;
 }
 
 function size(bytes: number): string {
