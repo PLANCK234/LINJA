@@ -511,3 +511,27 @@ def test_a_broken_download_is_a_network_error(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(canvas_api.CanvasError) as err:
         canvas_api.urllib_transport("https://canvas.example.edu/x", {})
     assert err.value.kind is canvas_api.ErrorKind.NETWORK
+
+
+def test_brief_includes_attached_instructions(client: TestClient, ctx: services.Context) -> None:
+    aid = _local(client, "See the PDF.")
+    adir = Path(ctx.connect().execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()[0])
+    att = adir / "source" / "attachments"
+    att.mkdir(parents=True, exist_ok=True)
+    (att / "Instructions.md").write_text(r"Task 1: prove that $e^{i\pi} = -1$. Worth 40 marks.", encoding="utf-8")
+    (att / "data.zip").write_bytes(b"PK")
+    text = client.get(f"/api/assignments/{aid}/brief", headers=H).json()["en"]
+    assert "## Instructions.md" in text["text"] and r"$e^{i\pi} = -1$" in text["text"]
+    assert "40 marks" in _marked(text["text"], text["highlights"])
+    assert "data.zip" not in text["text"]  # archives are listed as attachments, not read
+    assert any(p.name.startswith("Instructions.md.") for p in (adir / ".linja" / "attachment-text").iterdir())
+
+
+def test_notebooks_reach_reviewers_as_text(tmp_path: Path) -> None:
+    from linja.roles.orchestrator import deliverable_sections
+
+    nb = {"cells": [{"cell_type": "code", "source": ["print(1+1)"], "outputs": [{"text": ["2\n"]}]},
+                    {"cell_type": "markdown", "source": ["# Results"]}]}  # fmt: skip
+    (tmp_path / "run.ipynb").write_text(json.dumps(nb), encoding="utf-8")
+    ((title, text),) = deliverable_sections(tmp_path)
+    assert title.endswith("run.ipynb") and "print(1+1)" in text and "[output]\n2" in text and "# Results" in text

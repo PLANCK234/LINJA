@@ -145,12 +145,53 @@ def build(conn: sqlite3.Connection, aid: int, origin: str | None) -> dict[str, A
     }
 
 
+DOC_SUFFIXES = {".pdf", ".docx", ".md", ".txt"}
+DOC_CHARS = 15_000  # per instruction document
+DOCS_TOTAL = 30_000  # all instruction documents together (translation is one call)
+
+
 def english_text(a: sqlite3.Row, adir: Path, origin: str | None) -> str:
-    """The assignment body as plain text: from Canvas HTML, else the local source."""
+    """The assignment as the student needs to read it: the Canvas description, then
+    the instruction documents attached to it (owner, 2026-11-17: often the real task
+    is in a PDF, and the Canvas text only says "see the PDF")."""
     if a["description_html"]:
-        return html_text.read_html(a["description_html"], origin).text.strip()
-    md = adir / "source" / "assignment.md"
-    return md.read_text(encoding="utf-8").strip() if md.is_file() else ""
+        body = html_text.read_html(a["description_html"], origin).text.strip()
+    else:
+        md = adir / "source" / "assignment.md"
+        body = md.read_text(encoding="utf-8").strip() if md.is_file() else ""
+    parts, used = [body] if body else [], 0
+    for name, text in attachment_documents(adir):
+        piece = text[: max(0, min(DOC_CHARS, DOCS_TOTAL - used))]
+        if not piece:
+            break
+        used += len(piece)
+        parts.append(f"## {name}\n\n{piece}" + ("\n\n[...]" if len(piece) < len(text) else ""))
+    return "\n\n".join(parts)
+
+
+def attachment_documents(adir: Path) -> list[tuple[str, str]]:
+    """Text of the readable attachments, cached under .linja (PDF parsing is slow)."""
+    from linja.workspace.extract import extract_text
+
+    att = adir / "source" / "attachments"
+    if not att.is_dir():
+        return []
+    cache = adir / ".linja" / "attachment-text"
+    out = []
+    for p in sorted(att.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in DOC_SUFFIXES:
+            continue
+        stamp = f"{p.stat().st_size}-{int(p.stat().st_mtime)}"
+        cached = cache / f"{p.name}.{stamp}.txt"
+        if cached.is_file():
+            text = cached.read_text(encoding="utf-8")
+        else:
+            text = extract_text(p).text.strip()
+            cache.mkdir(parents=True, exist_ok=True)
+            cached.write_text(text, encoding="utf-8")
+        if text:
+            out.append((p.name, text))
+    return out
 
 
 def translate(conn: sqlite3.Connection, aid: int, chat: ChatBackend, origin: str | None) -> dict[str, Any]:

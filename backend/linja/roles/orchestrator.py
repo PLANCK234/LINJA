@@ -33,6 +33,7 @@ from linja.roles import teacher as teacher_role
 from linja.roles.solver import StatusReview, review_status
 from linja.roles.teacher import TeacherReview
 from linja.workspace import paths
+from linja.workspace.extract import extract_text
 
 MATERIAL_BUDGET_CHARS = 60_000
 # Package-manager and interpreter caches an agent may leave in out/. They are not
@@ -184,12 +185,36 @@ def manifest_of(vdir: Path) -> list[dict[str, object]]:
     return out
 
 
-def deliverable_sections(vdir: Path) -> list[tuple[str, str]]:
+def deliverable_sections(vdir: Path, budget: int = DELIVERABLE_BUDGET_CHARS) -> list[tuple[str, str]]:
     sections = []
     for p in sorted(vdir.rglob("*")):
-        if p.is_file() and p.suffix.lower() in TEXT_DELIVERABLE_SUFFIXES:
-            sections.append((f"Deliverable: {p.relative_to(vdir).as_posix()}", p.read_text("utf-8", errors="replace")))
-    return _bounded(sections, DELIVERABLE_BUDGET_CHARS)
+        if not p.is_file():
+            continue
+        name = f"Deliverable: {p.relative_to(vdir).as_posix()}"
+        if p.suffix.lower() == ".ipynb":
+            sections.append((name, notebook_text(p)))
+        elif p.suffix.lower() in TEXT_DELIVERABLE_SUFFIXES:
+            sections.append((name, p.read_text("utf-8", errors="replace")))
+        elif p.suffix.lower() in (".pdf", ".docx"):
+            sections.append((name, extract_text(p).text))
+    return _bounded(sections, budget)
+
+
+def notebook_text(path: Path) -> str:
+    """Cells and text outputs of a notebook, without the JSON and image noise."""
+    try:
+        nb = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    out = []
+    for cell in nb.get("cells", []):
+        src = "".join(cell.get("source", []))
+        out.append(f"[{cell.get('cell_type', 'cell')}]\n{src}")
+        for o in cell.get("outputs", []) or []:
+            text = "".join(o.get("text", []) or o.get("data", {}).get("text/plain", []) or [])
+            if text.strip():
+                out.append(f"[output]\n{text[:2000]}")
+    return "\n\n".join(out)
 
 
 # (file reference: id or API URL, destination dir) -> saved path. Raises on failure.
@@ -799,7 +824,8 @@ class Orchestrator:
 
         version, vdir = None, None
         existing = self.conn.execute(
-            "SELECT id, version, path FROM artifact WHERE assignment_id = ? AND origin = 'ai' ORDER BY version DESC LIMIT 1",
+            "SELECT id, version, path FROM artifact WHERE assignment_id = ? AND origin = 'ai' "
+            "ORDER BY version DESC LIMIT 1",
             (aid,),
         ).fetchone()
         accepted = review.reported is not None and review.final != "BLOCKED"
