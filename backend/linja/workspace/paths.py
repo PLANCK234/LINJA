@@ -125,3 +125,19 @@ def safe_rmtree_within(path: Path, root: Path) -> None:
     if path.exists():
         # onerror, not onexc: the project supports Python 3.11.
         shutil.rmtree(path, onerror=_clear_readonly_and_retry)
+
+
+def replace_contents(target: Path, source: Path, backup: Path, ignore: Any = None) -> None:
+    """Make ``target`` hold exactly what ``source`` holds, after copying the current
+    contents to ``backup`` (REQUIREMENTS §4.7: the single AI version is revised in
+    place, and nothing is lost)."""
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        shutil.copytree(target, unique_path(backup))
+        make_writable(target)
+        for child in list(target.iterdir()):
+            if child.is_dir():
+                shutil.rmtree(child, onerror=_clear_readonly_and_retry)
+            else:
+                child.unlink()
+    shutil.copytree(source, target, dirs_exist_ok=True, ignore=ignore)

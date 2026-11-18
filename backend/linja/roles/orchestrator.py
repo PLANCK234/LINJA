@@ -16,6 +16,7 @@ import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
 
@@ -797,10 +798,32 @@ class Orchestrator:
         (rdir / f"review{suffix}.json").write_text(json.dumps(asdict(review), ensure_ascii=False, indent=2), "utf-8")
 
         version, vdir = None, None
-        if any((work / "out").iterdir()):
+        existing = self.conn.execute(
+            "SELECT id, version, path FROM artifact WHERE assignment_id = ? AND origin = 'ai' ORDER BY version DESC LIMIT 1",
+            (aid,),
+        ).fetchone()
+        accepted = review.reported is not None and review.final != "BLOCKED"
+        if existing is not None and (not accepted or not any((work / "out").iterdir())):
+            # A round that is not accepted never touches the one AI version (REQUIREMENTS §4.7).
+            version, vdir = int(existing["version"]), Path(existing["path"])
+        elif existing is not None:
+            version, vdir = int(existing["version"]), Path(existing["path"])
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            paths.replace_contents(
+                vdir,
+                work / "out",
+                adir / ".linja" / "history" / f"{stamp}-run{run_id}-r{round_no}",
+                shutil.ignore_patterns(*TOOL_CACHE_DIRS),
+            )
+            paths.make_read_only(vdir)
+            self.conn.execute(
+                "UPDATE artifact SET run_id = ?, manifest_json = ?, created_at = ? WHERE id = ?",
+                (run_id, json.dumps(manifest_of(vdir)), utcnow(), existing["id"]),
+            )
+        elif any((work / "out").iterdir()):
             version, vdir = paths.next_version_dir(adir, "ai")
             shutil.copytree(work / "out", vdir, ignore=shutil.ignore_patterns(*TOOL_CACHE_DIRS))
-            paths.make_read_only(vdir)  # REQUIREMENTS §4.9.1: an AI version is never edited
+            paths.make_read_only(vdir)  # REQUIREMENTS §4.9.1: edited only by LINJA's next round
             self.conn.execute(
                 "INSERT INTO artifact (assignment_id, run_id, origin, version, path, manifest_json, created_at) "
                 "VALUES (?, ?, 'ai', ?, ?, ?, ?)",

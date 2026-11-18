@@ -195,8 +195,12 @@ def test_rerun_adds_version_and_supersedes_old_run_todos(conn, tmp_path, packs_d
     orch(conn, tmp_path, FakeChat(), FakeSolver(partial, {"out/essay.md": "first"}), packs_dir).run(aid)
     assert open_kinds(conn, aid) == ["solver_unfinished"]
     out = orch(conn, tmp_path, FakeChat(), FakeSolver(DONE, {"out/essay.md": "second"}), packs_dir).run(aid)
-    assert out.version == 2
-    assert (adir / "ai" / "v1" / "essay.md").read_text("utf-8") == "first"  # never overwritten
+    # One AI version, revised in place; the earlier content is kept in the history.
+    assert out.version == 1
+    assert (adir / "ai" / "v1" / "essay.md").read_text("utf-8") == "second"
+    (backup,) = (adir / ".linja" / "history").iterdir()
+    assert (backup / "essay.md").read_text("utf-8") == "first"
+    assert not (adir / "ai" / "v2").exists()
     assert open_kinds(conn, aid) == []
     statuses = [r["status"] for r in conn.execute("SELECT status FROM todo ORDER BY id")]
     assert statuses == ["superseded"]
@@ -360,7 +364,7 @@ def test_fresh_or_non_distill_failures_do_not_resume(conn, tmp_path, packs_dir) 
     orch(conn, tmp_path, FakeChat(distill_text=""), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
     solver = FakeSolver(DONE, {"out/essay.md": "y"})
     out = orch(conn, tmp_path, FakeChat(), solver, packs_dir).run(aid, fresh=True)
-    assert out.version == 2 and len(solver.prompts) == 1
+    assert out.version == 1 and len(solver.prompts) == 1
     aid2 = make_assignment(conn, conn.execute("SELECT * FROM course").fetchone(), ext="777")
     orch(conn, tmp_path, FakeChat(fail=2), FakeSolver(DONE), packs_dir).run(aid2)  # failed in analysis
     assert orch(conn, tmp_path, FakeChat(), FakeSolver(DONE), packs_dir).resumable(aid2) is None
@@ -397,10 +401,12 @@ def test_teacher_feedback_drives_one_revision(conn, tmp_path, packs_dir) -> None
     chat = FakeChat(teacher=[MAJOR, GOOD])
     solver = RevisingSolver([DONE])
     out = orch(conn, tmp_path, chat, solver, packs_dir).run(aid)
-    assert out.state is State.READY and out.version == 2
+    assert out.state is State.READY and out.version == 1
     assert solver.started_with == [[], ["essay.md"]]  # round 2 starts from v1
     assert "no complexity" in solver.prompts[1] and "Teacher feedback" in solver.prompts[1]
-    assert (adir / "ai" / "v1" / "essay.md").read_text("utf-8") == "v1"  # earlier version kept
+    # Revised in place; round 1's content is in the history.
+    (backup,) = (adir / ".linja" / "history").iterdir()
+    assert (backup / "essay.md").read_text("utf-8") == "v1"
     reviews = conn.execute("SELECT round, needs_revision, estimated_score FROM review ORDER BY id").fetchall()
     assert [tuple(r) for r in reviews] == [(1, 1, "6/10"), (2, 0, "9/10")]
     assert conn.execute("SELECT rounds FROM run").fetchone()[0] == 2
@@ -414,7 +420,7 @@ def test_revisions_stop_at_pack_max_rounds(conn, tmp_path, packs_dir) -> None:
     solver = RevisingSolver([DONE])
     out = orch(conn, tmp_path, FakeChat(teacher=[MAJOR]), solver, packs_dir).run(aid)
     assert solver.calls == 1 + 2  # fixture pack: max_rounds = 2
-    assert out.version == 3
+    assert out.version == 1  # still the one AI version
 
 
 def test_minor_issues_or_no_flag_do_not_trigger_revision(conn, tmp_path, packs_dir) -> None:

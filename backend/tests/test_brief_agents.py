@@ -265,7 +265,7 @@ def test_profile_chat_and_revise_from_chat(client: TestClient, ctx: services.Con
     # The student's words sit outside the course-data block.
     assert prompt.index("I used LINJA for drafting.") < prompt.index("course-data-")
     versions = [v["version"] for v in client.get(f"/api/assignments/{aid}", headers=H).json()["versions"]]
-    assert versions == [1, 2]
+    assert versions == [1]  # one AI version, revised in place (owner, 2026-11-17)
     assert len(backend.solver.prompts) == 2  # one revision round, not a full re-run of Main
 
 
@@ -309,7 +309,7 @@ def test_chat_settles_todos_and_carries_on_by_itself(client: TestClient, ctx: se
         assert conn.execute("SELECT status FROM todo WHERE id = ?", (other[0],)).fetchone()[0] in ("open", "done")
     Executor(ctx).tick()
     versions = [v["version"] for v in client.get(f"/api/assignments/{aid}", headers=H).json()["versions"]]
-    assert versions == [1, 2]
+    assert versions == [1]  # one AI version, revised in place (owner, 2026-11-17)
 
     # Saying "go on" while it is already running is harmless.
     client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
