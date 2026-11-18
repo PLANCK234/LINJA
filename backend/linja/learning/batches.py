@@ -175,8 +175,15 @@ def run_batch(
     max_tokens: int = 0,
     language: str | None = None,
     assignment_terms: Callable[[int], str] | None = None,
+    should_yield: Callable[[], bool] | None = None,
 ) -> sqlite3.Row:
-    """Run one queued batch with the Coach's backend. Returns the finished batch row."""
+    """Run one queued batch with the Coach's backend, a chunk of material at a time.
+
+    Each chunk is finished completely (knowledge points, their questions, files marked
+    learned) before the next. Between chunks the batch gives way when ``should_yield``
+    says the student is waiting for something (owner, 2026-11-17: the student's
+    requests come first); it goes back to 'pending' and later resumes where it left
+    off, without redoing finished chunks."""
     language = language or t("ai.output_language")
     batch = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
     course = conn.execute("SELECT * FROM course WHERE id = ?", (batch["course_id"],)).fetchone()
@@ -199,94 +206,74 @@ def run_batch(
         )
         items = [int(r["id"]) for r in rows]
 
-    touched: dict[int, None] = {}  # knowledge point ids, ordered
-    learned: set[int] = set()
     status, error = "done", None
-    added = 0
+    chunks = _chunks(_material(conn, course, items))
+    # A long file spans several chunks; it counts as learned only after its last piece.
+    pieces_left: dict[int, int] = {}
+    for chunk in chunks:
+        for _, _, fid in chunk:
+            if fid is not None:
+                pieces_left[fid] = pieces_left.get(fid, 0) + 1
     try:
-        for chunk in _chunks(_material(conn, course, items)):
+        for n, chunk in enumerate(chunks):
             if budget.spent:
                 status = "partial"
                 break
+            if n > 0 and should_yield is not None and should_yield():
+                # Give way; the files learned so far are already recorded.
+                done = {
+                    int(r[0])
+                    for r in conn.execute(
+                        "SELECT id FROM course_file WHERE course_id = ? AND learned_hash = content_hash", (course_id,)
+                    )
+                }
+                left = [i for i in items if not (isinstance(i, int) or str(i).isdigit()) or int(i) not in done]
+                conn.execute(
+                    "UPDATE learning_batch SET status = 'pending', files_json = ? WHERE id = ?",
+                    (json.dumps(left), batch_id),
+                )
+                record_event(conn, "learning_paused", "course", course_id, batch=batch_id, left=len(left))
+                row: sqlite3.Row = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
+                return row
             titles = [
                 r["title"] for r in conn.execute("SELECT title FROM knowledge_point WHERE course_id = ?", (course_id,))
             ]
             points, usage = coach.extract_points(chat, [(a, b) for a, b, _ in chunk], titles, language)
             budget.add(usage)
             fid_of = {a: c for a, _, c in chunk}
+            touched: dict[int, None] = {}
             for p in points:
                 fid = next((v for k, v in fid_of.items() if k and k in p["source"]), None)
                 touched[_upsert_point(conn, course_id, batch_id, p, fid)] = None
-            learned |= {c for _, _, c in chunk if c is not None}
-
-        # Questions for new or changed points, most important first.
-        order = sorted(
-            touched,
-            key=lambda pid: -conn.execute("SELECT importance FROM knowledge_point WHERE id = ?", (pid,)).fetchone()[0],
-        )
-        for start in range(0, len(order), POINTS_PER_QUESTION_CALL):
-            if budget.spent:
+            added = 0
+            if not budget.spent:
+                added = _questions_for(
+                    conn, course_id, batch_id, chat, list(touched), language, budget, assignment_terms
+                )
+            else:
                 status = "partial"
-                break
-            group = []
-            for pid in order[start : start + POINTS_PER_QUESTION_CALL]:
-                kp = conn.execute("SELECT * FROM knowledge_point WHERE id = ?", (pid,)).fetchone()
-                in_assign = bool(assignment_terms and kp["title"].lower() in assignment_terms(course_id).lower())
-                group.append(
-                    {
-                        "id": pid,
-                        "title": kp["title"],
-                        "body": kp["body"],
-                        "count": question_target(kp["importance"], _wrong_rate(conn, pid), in_assign),
-                    }
-                )
-            existing = [
-                r["stem"][:160]
-                for r in conn.execute(
-                    f"SELECT stem FROM question WHERE knowledge_point_id IN ({','.join('?' for _ in group)})",
-                    tuple(g["id"] for g in group),
-                )
-            ]
-            questions, usage = coach.make_questions(chat, group, existing, language)
-            budget.add(usage)
-            by_title = {g["title"]: g for g in group}
-            per_point: dict[int, int] = {}
-            for q in questions:
-                g = by_title.get(q["point"])
-                if g is None or not _valid_question(q) or per_point.get(g["id"], 0) >= g["count"]:
+            for _, _, fid in chunk:
+                if fid is None:
                     continue
-                per_point[g["id"]] = per_point.get(g["id"], 0) + 1
-                conn.execute(
-                    "INSERT INTO question (course_id, knowledge_point_id, kind, stem, options_json, answer, "
-                    "explanation, "
-                    "difficulty, source_hint, batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        course_id,
-                        g["id"],
-                        q["kind"],
-                        q["stem"],
-                        json.dumps(q["options"], ensure_ascii=False),
-                        q["answer"].strip(),
-                        q["explanation"],
-                        q["difficulty"],
-                        g["title"],
-                        batch_id,
-                        utcnow(),
-                    ),
-                )
-                added += 1
+                pieces_left[fid] -= 1
+                if pieces_left[fid] == 0:
+                    conn.execute("UPDATE course_file SET learned_hash = content_hash WHERE id = ?", (fid,))
+            conn.execute(
+                "UPDATE learning_batch SET points_added = points_added + ?, questions_added = questions_added + ? "
+                "WHERE id = ?",
+                (len(touched), added, batch_id),
+            )
+            if status == "partial":
+                break
     except Exception as err:  # noqa: BLE001 - recorded on the batch; the executor keeps running
         status, error = "failed", f"{type(err).__name__}: {err}"[:400]
 
-    if status != "failed":
-        for fid in learned:
-            conn.execute("UPDATE course_file SET learned_hash = content_hash WHERE id = ?", (fid,))
     conn.execute(
-        "UPDATE learning_batch SET status = ?, error = ?, points_added = ?, questions_added = ?, usage_json = ?, "
-        "finished_at = ? WHERE id = ?",
-        (status, error, len(touched), added, json.dumps(asdict(budget.usage)), utcnow(), batch_id),
+        "UPDATE learning_batch SET status = ?, error = ?, usage_json = ?, finished_at = ? WHERE id = ?",
+        (status, error, json.dumps(asdict(budget.usage)), utcnow(), batch_id),
     )
     write_knowledge_files(conn, course)
+    final: sqlite3.Row = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
     record_event(
         conn,
         "learning_finished",
@@ -294,11 +281,78 @@ def run_batch(
         course_id,
         batch=batch_id,
         status=status,
-        points=len(touched),
-        questions=added,
+        points=final["points_added"],
+        questions=final["questions_added"],
     )
-    row: sqlite3.Row = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
-    return row
+    return final
+
+
+def _questions_for(
+    conn: sqlite3.Connection,
+    course_id: int,
+    batch_id: int,
+    chat: ChatBackend,
+    point_ids: list[int],
+    language: str,
+    budget: _Budget,
+    assignment_terms: Callable[[int], str] | None,
+) -> int:
+    """Questions for new or changed points, most important first. Returns how many."""
+    order = sorted(
+        point_ids,
+        key=lambda pid: -conn.execute("SELECT importance FROM knowledge_point WHERE id = ?", (pid,)).fetchone()[0],
+    )
+    added = 0
+    for start in range(0, len(order), POINTS_PER_QUESTION_CALL):
+        if budget.spent:
+            break
+        group = []
+        for pid in order[start : start + POINTS_PER_QUESTION_CALL]:
+            kp = conn.execute("SELECT * FROM knowledge_point WHERE id = ?", (pid,)).fetchone()
+            in_assign = bool(assignment_terms and kp["title"].lower() in assignment_terms(course_id).lower())
+            group.append(
+                {
+                    "id": pid,
+                    "title": kp["title"],
+                    "body": kp["body"],
+                    "count": question_target(kp["importance"], _wrong_rate(conn, pid), in_assign),
+                }
+            )
+        existing = [
+            r["stem"][:160]
+            for r in conn.execute(
+                f"SELECT stem FROM question WHERE knowledge_point_id IN ({','.join('?' for _ in group)})",
+                tuple(g["id"] for g in group),
+            )
+        ]
+        questions, usage = coach.make_questions(chat, group, existing, language)
+        budget.add(usage)
+        by_title = {g["title"]: g for g in group}
+        per_point: dict[int, int] = {}
+        for q in questions:
+            g = by_title.get(q["point"])
+            if g is None or not _valid_question(q) or per_point.get(g["id"], 0) >= g["count"]:
+                continue
+            per_point[g["id"]] = per_point.get(g["id"], 0) + 1
+            conn.execute(
+                "INSERT INTO question (course_id, knowledge_point_id, kind, stem, options_json, answer, explanation, "
+                "difficulty, source_hint, batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    course_id,
+                    g["id"],
+                    q["kind"],
+                    q["stem"],
+                    json.dumps(q["options"], ensure_ascii=False),
+                    q["answer"].strip(),
+                    q["explanation"],
+                    q["difficulty"],
+                    g["title"],
+                    batch_id,
+                    utcnow(),
+                ),
+            )
+            added += 1
+    return added
 
 
 def write_knowledge_files(conn: sqlite3.Connection, course: sqlite3.Row) -> None:

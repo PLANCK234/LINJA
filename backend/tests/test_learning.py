@@ -285,3 +285,28 @@ def test_a_finished_run_feeds_the_knowledge_base(client: TestClient, ctx: servic
     assert Executor(ctx).tick() == aid
     batch = ctx.connect().execute("SELECT * FROM learning_batch").fetchone()
     assert batch["reason"] == "assignment_distilled" and json.loads(batch["files_json"])[0].endswith(".md")
+
+
+def test_a_batch_gives_way_to_the_student_and_resumes(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    client = FakeClient()
+    client.pages_list = [
+        {"url": f"p{i}", "title": f"Week {i} notes", "body": f"<p>{'Topic text. ' * 1200}</p>"} for i in range(1, 4)
+    ]
+    rep = sync_all(conn, client, tmp_path / "ws", "ask", library=LibraryOptions())  # type: ignore[arg-type]
+    (course_id, changed), *_ = rep.library_changed.items()
+    bid = batches.request(conn, course_id, "materials_changed", changed)
+    course = conn.execute("SELECT * FROM course WHERE id = ?", (course_id,)).fetchone()
+    total = len(batches._chunks(batches._material(conn, course, changed)))
+    assert total > 2
+    chat = FakeCoach()
+    waiting = iter([True])  # the student queues something after the first chunk
+    row = batches.run_batch(conn, bid, chat, should_yield=lambda: next(waiting, False))
+    assert row["status"] == "pending"
+    # A file counts as learned only once all its pieces are done (none yet after one chunk).
+    assert conn.execute("SELECT COUNT(*) FROM course_file WHERE learned_hash IS NOT NULL").fetchone()[0] == 0
+    assert chat.calls.count("points") == 1  # paused after the first chunk
+    row = batches.run_batch(conn, bid, chat)
+    assert row["status"] == "done"
+    # Finished files are never redone; at most the one interrupted file starts over.
+    assert total <= chat.calls.count("points") <= total + 1
+    assert row["points_added"] >= 2

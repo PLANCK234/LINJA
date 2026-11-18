@@ -318,6 +318,7 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
         on_distilled=_on_distilled(conn) if cfg.learning.auto else None,
         student_context=lambda aid: student_context(ctx, conn, aid),
         fetch_library=_library_fetcher(canvas, conn),
+        on_finished=lambda run_id, aid, status, error: main_after_run(ctx, conn, run_id, aid, status, error),
     )
 
 
@@ -738,8 +739,19 @@ def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) ->
         rows = conn.execute("SELECT title, description_html FROM assignment WHERE course_id = ?", (course_id,))
         return " ".join(f"{r['title']} {r['description_html']}" for r in rows)
 
+    def student_waiting() -> bool:
+        # The student's own work comes first (owner, 2026-11-17).
+        queued = conn.execute("SELECT 1 FROM assignment WHERE state = 'QUEUED' LIMIT 1").fetchone()
+        reviews = conn.execute("SELECT 1 FROM review_request WHERE status = 'pending' LIMIT 1").fetchone()
+        return queued is not None or reviews is not None
+
     return batches.run_batch(
-        conn, batch_id, ctx.backend(cfg, "coach"), cfg.learning.max_batch_tokens, assignment_terms=assignment_terms
+        conn,
+        batch_id,
+        ctx.backend(cfg, "coach"),
+        cfg.learning.max_batch_tokens,
+        assignment_terms=assignment_terms,
+        should_yield=student_waiting,
     )
 
 
@@ -1150,6 +1162,7 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
             sections.append(
                 ("Open to-do items (id: text)", "\n".join(f"{t['id']}: [{t['level']}] {t['body']}" for t in open_items))
             )
+        sections.append(("What happened recently (runs, reviews, problems)", activity_digest(conn, aid)))
         history = [(r["speaker"], r["body"]) for r in conn.execute(
             "SELECT speaker, body FROM chat_message WHERE assignment_id = ? AND status = 'done' ORDER BY id", (aid,)
         )]  # fmt: skip
@@ -1287,3 +1300,132 @@ def library_download_many(
     else:
         threading.Thread(target=work, name=f"linja-download-{course_id}", daemon=True).start()
     return {"queued": len(ids)}
+
+
+# --------------------------------------------- Main: reports and self-repair
+
+
+# Errors worth an automatic retry: temporary, or already fixed in LINJA's code.
+RETRYABLE = ("PermissionError", "WinError 32", "WinError 5", "timed out", "timeout", "Timeout", "IncompleteRead",
+             "Connection", "connection", "network", "stream", "disconnected", "prompt too large", "input_too_large",
+             "produced no status", "exited with")  # fmt: skip
+# Errors the student (or their AI account) has to fix; retrying would only burn time.
+NEEDS_STUDENT = ("usage limit", "quota", "rate limit", "model_not_found", "not supported", "not logged in", "login",
+                 "PackError", "run limit reached", "not found on PATH")  # fmt: skip
+MAX_AUTO_RETRIES = 2  # per assignment per day
+
+
+def classify_failure(error: str) -> str:
+    if any(k in error for k in NEEDS_STUDENT):
+        return "needs_student"
+    if any(k in error for k in RETRYABLE):
+        return "retry"
+    return "unknown"
+
+
+def _main_says(conn: sqlite3.Connection, aid: int, run_id: int | None, text: str) -> None:
+    conn.execute(
+        "INSERT INTO chat_message (assignment_id, speaker, body, run_id, created_at) VALUES (?, 'main', ?, ?, ?)",
+        (aid, text, run_id, db.utcnow()),
+    )
+    db.record_event(conn, "chat_message", "assignment", aid, speaker="main")
+
+
+def main_after_run(
+    ctx: Context, conn: sqlite3.Connection, run_id: int, aid: int, status: str, error: str | None
+) -> None:
+    """Main reports every run in the assignment's chat and repairs what it can
+    (REQUIREMENTS §4.12, owner 2026-11-17): temporary failures are retried on its
+    own, from the latest version when there is one; the rest is explained plainly."""
+    from linja.i18n import t as tr
+
+    if status != "failed":
+        _main_says(conn, aid, run_id, _run_summary(conn, aid, run_id, status))
+        return
+    err = (error or "").strip()
+    kind = classify_failure(err)
+    since = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    tries = conn.execute(
+        "SELECT COUNT(*) FROM event WHERE type = 'auto_retry' AND entity_id = ? AND at >= ?", (aid, since)
+    ).fetchone()[0]
+    short = err.splitlines()[0][:300] if err else tr("main.unknownError")
+    if kind == "needs_student":
+        _main_says(conn, aid, run_id, tr("main.failed.needsYou", error=short))
+        return
+    if tries >= MAX_AUTO_RETRIES:
+        _main_says(conn, aid, run_id, tr("main.failed.gaveUp", error=short, n=tries))
+        return
+    orch = make_orchestrator(ctx, conn)
+    try:
+        if orch.revisable(aid) is not None:
+            orch.enqueue_revision(aid)
+            how = tr("main.retry.fromVersion")
+        else:
+            orch.enqueue(aid)
+            how = tr("main.retry.again")
+    except Exception as exc:  # noqa: BLE001 - explain instead of failing silently
+        _main_says(conn, aid, run_id, tr("main.failed.gaveUp", error=f"{short}; {exc}"[:300], n=tries))
+        return
+    db.record_event(conn, "auto_retry", "assignment", aid, run_id=run_id, kind=kind)
+    _main_says(conn, aid, run_id, tr("main.failed.retrying", error=short, how=how, n=tries + 1, max=MAX_AUTO_RETRIES))
+
+
+def _run_summary(conn: sqlite3.Connection, aid: int, run_id: int, status: str) -> str:
+    from linja.i18n import t as tr
+
+    a = conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()
+    rdir = Path(a["dir"]) / ".linja" / "runs" / str(run_id)
+    parts = [tr(f"main.done.{status}") if status in ("done", "partial", "blocked") else status]
+    for name in ("status-r2.json", "status-r3.json", "status.json"):
+        f = rdir / name
+        if f.is_file():
+            try:
+                rep = json.loads(f.read_text(encoding="utf-8-sig"))
+            except json.JSONDecodeError:
+                break
+            if rep.get("summary"):
+                parts.append(str(rep["summary"]))
+            left = [
+                str(u.get("item"))
+                for u in (rep.get("unfinished") or []) + (rep.get("needs_user") or [])
+                if isinstance(u, dict)
+            ]
+            if left:
+                parts.append(tr("main.done.left", items="; ".join(left[:6])))
+            break
+    review = conn.execute(
+        "SELECT estimated_score, summary FROM review WHERE run_id = ? ORDER BY round DESC LIMIT 1", (run_id,)
+    ).fetchone()
+    if review is not None:
+        parts.append(tr("main.done.review", score=review["estimated_score"] or "-", summary=review["summary"][:300]))
+    return "\n".join(parts)
+
+
+def activity_digest(conn: sqlite3.Connection, aid: int) -> str:
+    """What the Solver needs to answer "what went wrong?" (REQUIREMENTS §4.12)."""
+    lines = []
+    for r in conn.execute(
+        "SELECT id, status, step, error, started_at, finished_at FROM run WHERE assignment_id = ? "
+        "ORDER BY id DESC LIMIT 4",
+        (aid,),
+    ):
+        lines.append(
+            f"run {r['id']}: {r['status']} at step {r['step']}" + (f"; error: {r['error'][:400]}" if r["error"] else "")
+        )
+    for r in conn.execute(
+        "SELECT r.round, r.estimated_score, r.summary FROM review r JOIN artifact a ON a.id = r.artifact_id "
+        "WHERE a.assignment_id = ? ORDER BY r.id DESC LIMIT 2",
+        (aid,),
+    ):
+        lines.append(f"Teacher review round {r['round']}: score {r['estimated_score'] or '-'}; {r['summary'][:300]}")
+    run_ids = [r[0] for r in conn.execute("SELECT id FROM run WHERE assignment_id = ?", (aid,))]
+    if run_ids:
+        marks = ",".join("?" for _ in run_ids)
+        for e in conn.execute(
+            f"SELECT type, payload, at FROM event WHERE entity = 'run' AND entity_id IN ({marks}) AND type IN "
+            "('teacher_failed', 'revision_failed', 'revision_skipped_limit', 'library_download_failed', "
+            "'referenced_file_failed', 'quotes_rejected') ORDER BY id DESC LIMIT 8",
+            run_ids,
+        ):
+            lines.append(f"{e['at']} {e['type']}: {e['payload'][:300]}")
+    return "\n".join(lines) or "(no runs yet)"

@@ -289,7 +289,24 @@ CREATE TABLE chat_message (
 CREATE INDEX idx_chat_assignment ON chat_message(assignment_id)
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6]
+# v7: Main reports runs, errors and its recoveries in the chat (REQUIREMENTS §4.12).
+SCHEMA_V7 = """
+CREATE TABLE chat_message_new (
+    id INTEGER PRIMARY KEY,
+    assignment_id INTEGER NOT NULL REFERENCES assignment(id),
+    speaker TEXT NOT NULL CHECK (speaker IN ('user', 'solver', 'main')),
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('pending', 'done', 'failed')),
+    run_id INTEGER REFERENCES run(id),
+    created_at TEXT NOT NULL
+);
+INSERT INTO chat_message_new SELECT id, assignment_id, speaker, body, status, run_id, created_at FROM chat_message;
+DROP TABLE chat_message;
+ALTER TABLE chat_message_new RENAME TO chat_message;
+CREATE INDEX idx_chat_assignment ON chat_message(assignment_id)
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7]
 
 
 def utcnow() -> str:

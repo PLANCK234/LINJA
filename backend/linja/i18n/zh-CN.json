@@ -144,5 +144,16 @@
   "agents.task.learning": "正在整理 {course} 的知识库",
   "agents.task.sync": "正在同步并整理课程资料",
   "agents.queued_reviews": "有 {n} 份批改在排队",
-  "library.skipped.on_demand": "未下载，需要时一键下载到文件夹"
+  "library.skipped.on_demand": "未下载，需要时一键下载到文件夹",
+  "main.unknownError": "原因不明",
+  "main.done.done": "这次完成了。",
+  "main.done.partial": "这次做完了一部分。",
+  "main.done.blocked": "这次没法继续做下去。",
+  "main.done.left": "还剩：{items}",
+  "main.done.review": "Teacher 预估 {score}：{summary}",
+  "main.failed.retrying": "这次运行出错了：{error}\n这看起来是临时问题，我已经自动{how}（今天第 {n}/{max} 次）。",
+  "main.failed.needsYou": "这次运行出错了：{error}\n这需要你处理（比如 AI 额度、登录或模型设置），我先不自动重试。处理好后点“在原来的基础上继续”。",
+  "main.failed.gaveUp": "这次运行又出错了：{error}\n今天已经自动重试 {n} 次，我先停下。你可以在这里问 Solver 原因，或稍后点“在原来的基础上继续”。",
+  "main.retry.fromVersion": "在原来的版本上继续",
+  "main.retry.again": "重新开始这次运行"
 }

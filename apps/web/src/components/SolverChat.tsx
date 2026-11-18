@@ -43,7 +43,17 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
           </div>
         )}
         {(data ?? []).map((m) =>
-          m.speaker === "user" ? (
+          m.speaker === "main" ? (
+            // Main reports runs, errors and its own repairs (REQUIREMENTS §4.12).
+            <div key={m.id} className="msg msg-main">
+              <AgentFace role="main" mood="idle" size={28} />
+              <div>
+                <span className="msg-who">{t("chat.main")}</span>
+                <p>{m.body}</p>
+                <span className="msg-time">{localTime(m.created_at)}</span>
+              </div>
+            </div>
+          ) : m.speaker === "user" ? (
             <div key={m.id} className="msg msg-user">
               <p>{m.body}</p>
               <span className="msg-time">{localTime(m.created_at)}</span>

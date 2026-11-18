@@ -13,6 +13,7 @@ credentials.
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import urllib.error
@@ -80,6 +81,9 @@ def urllib_transport(url: str, headers: dict[str, str]) -> Response:
     except (urllib.error.URLError, TimeoutError) as err:
         reason = getattr(err, "reason", err)
         raise CanvasError(ErrorKind.NETWORK, f"cannot reach {safe_url(url)}: {reason}") from err
+    except (http.client.HTTPException, OSError) as err:
+        # e.g. IncompleteRead when a large download is cut off (seen on a real sync)
+        raise CanvasError(ErrorKind.NETWORK, f"transfer from {safe_url(url)} broke off: {type(err).__name__}") from err
 
 
 def _lower(items: Any) -> dict[str, str]:

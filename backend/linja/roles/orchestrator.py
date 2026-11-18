@@ -37,6 +37,8 @@ MATERIAL_BUDGET_CHARS = 60_000
 # Package-manager and interpreter caches an agent may leave in out/. They are not
 # deliverables and can be hundreds of MB (M1: a 459 MB uv cache), so versions skip them.
 TOOL_CACHE_DIRS = (
+    "_miktex",
+    ".texlive*",
     ".uv-cache",
     ".venv",
     "venv",
@@ -47,6 +49,7 @@ TOOL_CACHE_DIRS = (
     ".ruff_cache",
 )
 DELIVERABLE_BUDGET_CHARS = 30_000
+MAX_LISTED_FILES = 300  # a TeX or Python tool cache can hold thousands of files
 TEXT_DELIVERABLE_SUFFIXES = {".md", ".txt", ".py", ".tex", ".java", ".c", ".cpp", ".js", ".ts", ".ipynb", ".csv"}
 
 
@@ -251,6 +254,7 @@ class Orchestrator:
         on_distilled: Callable[[int, Path], None] | None = None,
         student_context: Callable[[int], str] | None = None,
         fetch_library: Callable[[int], object] | None = None,
+        on_finished: Callable[[int, int, str, str | None], None] | None = None,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -267,6 +271,8 @@ class Orchestrator:
         self.student_context = student_context
         # course_file id -> downloads a listed library file on demand (REQUIREMENTS §4.9)
         self.fetch_library = fetch_library
+        # (run id, assignment id, status, error) -> Main reports in the chat, retries if it can
+        self.on_finished = on_finished
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -285,6 +291,12 @@ class Orchestrator:
             (status, error, json.dumps(asdict(self.usage)), utcnow(), run_id),
         )
         record_event(self.conn, "run_finished", "run", run_id, status=status, usage=asdict(self.usage))
+        if self.on_finished is not None:
+            aid = self.conn.execute("SELECT assignment_id FROM run WHERE id = ?", (run_id,)).fetchone()[0]
+            try:
+                self.on_finished(run_id, int(aid), status, error)
+            except Exception as err:  # noqa: BLE001 - reporting must never break the run's own bookkeeping
+                record_event(self.conn, "main_report_failed", "run", run_id, error=str(err)[:200])
 
     @staticmethod
     def _analysis_sections(a: sqlite3.Row, adir: Path, assignment_text: str) -> list[tuple[str, str]]:
@@ -829,7 +841,11 @@ class Orchestrator:
         }
         sections.append(("Solver report", json.dumps(report, ensure_ascii=False)))
         if vdir is not None:
-            sections.append(("Files in the submission draft", "\n".join(str(m["path"]) for m in manifest_of(vdir))))
+            names = [str(m["path"]) for m in manifest_of(vdir)]
+            listing = "\n".join(names[:MAX_LISTED_FILES])
+            if len(names) > MAX_LISTED_FILES:
+                listing += f"\n[... and {len(names) - MAX_LISTED_FILES} more files]"
+            sections.append(("Files in the submission draft", listing))
             sections += deliverable_sections(vdir)
         try:
             teacher = teacher_role.review(self.teacher, sections, pack.review)

@@ -21,7 +21,10 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +33,25 @@ from linja.backends.schema_check import validate
 from linja.workspace.paths import safe_rmtree_within
 
 NETWORK_OFF = "sandbox_workspace_write.network_access=false"
+MAX_PROMPT_CHARS = 900_000  # Codex rejects inputs over 1,048,576 characters (seen on a real run)
+
+# Chat calls run concurrently (the Solver answering the student while the Coach
+# translates). Each needs its own folder; a small fixed pool keeps the set of
+# folders Codex records as trusted projects small (see the module docstring).
+_SLOTS = [threading.Lock() for _ in range(4)]
+
+
+@contextmanager
+def _chat_slot() -> Iterator[str]:
+    while True:
+        for i, lock in enumerate(_SLOTS):
+            if lock.acquire(blocking=False):
+                try:
+                    yield "chat" if i == 0 else f"chat-{i}"
+                finally:
+                    lock.release()
+                return
+        time.sleep(0.2)  # all busy: wait for one
 
 
 def parse_usage(jsonl: str) -> Usage:
@@ -142,7 +164,13 @@ class CodexBackend:
         return proc, time.monotonic() - started
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
-        workdir = self.scratch_root / "chat"
+        if len(prompt) > MAX_PROMPT_CHARS:
+            # Fail clearly instead of letting the CLI reject it (seen: 4.9M characters).
+            raise BackendError(f"prompt too large ({len(prompt)} characters, limit {MAX_PROMPT_CHARS})")
+        with _chat_slot() as slot:
+            return self._complete_in(self.scratch_root / slot, prompt, schema)
+
+    def _complete_in(self, workdir: Path, prompt: str, schema: dict[str, Any] | None) -> ChatResult:
         safe_rmtree_within(workdir, self.scratch_root)
         workdir.mkdir(parents=True)
         out_file = workdir / "last_message.txt"

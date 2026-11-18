@@ -198,7 +198,7 @@ export type Brief = {
 
 export type ChatMessage = {
   id: number;
-  speaker: "user" | "solver";
+  speaker: "user" | "solver" | "main";
   body: string;
   status: "pending" | "done" | "failed";
   created_at: string;
@@ -384,6 +384,9 @@ export function subscribe(onChange: () => void): () => void {
 // Every event type the backend records (a backend test keeps this complete): any of
 // them can change what a page shows, so all of them refresh the data.
 const EVENT_TYPES = [
+  "learning_paused",
+  "main_report_failed",
+  "auto_retry",
   "assignment_added_locally",
   "assignment_changed",
   "assignment_discovered",

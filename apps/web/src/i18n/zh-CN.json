@@ -322,5 +322,6 @@
   "library.downloadAll": "全部下载（{n}）",
   "library.downloadFolder": "下载整个文件夹（{n}）",
   "library.downloadingAll": "正在下载，完成后自动显示",
-  "library.notDownloaded": "{n} 个未下载"
+  "library.notDownloaded": "{n} 个未下载",
+  "chat.main": "Main"
 }

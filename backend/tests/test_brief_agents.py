@@ -7,7 +7,7 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -249,7 +249,9 @@ def test_profile_chat_and_revise_from_chat(client: TestClient, ctx: services.Con
     )
     assert r.status_code == 202
     msgs = client.get(f"/api/assignments/{aid}/chat", headers=H).json()
-    assert [(m["speaker"], m["status"]) for m in msgs] == [("user", "done"), ("solver", "done")]  # reply ran
+    msgs = [m for m in msgs if m["speaker"] != "main"]
+    talk = [(m["speaker"], m["status"]) for m in msgs if m["speaker"] != "main"]  # Main reports runs too
+    assert talk == [("user", "done"), ("solver", "done")]  # reply ran
     assert msgs[1]["body"]
     assert client.post(f"/api/assignments/{aid}/chat", json={"text": "  "}, headers=H).status_code == 422
 
@@ -374,3 +376,138 @@ def test_a_run_fetches_the_syllabus_files_it_needs(client: TestClient, ctx: serv
     client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
     Executor(ctx).tick()
     assert conn.execute("SELECT path FROM course_file WHERE title = 'Course Syllabus.pdf'").fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        ("PermissionError: [WinError 32] used by another process", "retry"),
+        ("BackendError: codex timed out after 600s", "retry"),
+        ("CanvasError: transfer broke off: IncompleteRead", "retry"),
+        ("BackendError: You've hit your usage limit", "needs_student"),
+        ("BackendError: model_not_found", "needs_student"),
+        ("ValueError: something odd", "unknown"),
+    ],
+)
+def test_failures_are_classified(error: str, kind: str) -> None:
+    assert services.classify_failure(error) == kind
+
+
+class _FlakySolver:
+    """Dies without a status the first ``fail`` times, then works."""
+
+    name, model = "fake", None
+
+    def __init__(self, fail: int) -> None:
+        self.fail, self.calls = fail, 0
+
+    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> Any:
+        from linja.backends import SolverResult
+
+        self.calls += 1
+        if self.calls <= self.fail:
+            return SolverResult(1, False, 1.0, Usage(), "stream disconnected")
+        (workdir / "out" / "a.md").write_text("answer", encoding="utf-8")
+        status = {"status": "DONE", "summary": "all good", "deliverables": [{"path": "out/a.md"}],
+                  "verification": [], "unfinished": [], "needs_user": []}  # fmt: skip
+        (workdir / "status.json").write_text(json.dumps(status), encoding="utf-8")
+        return SolverResult(0, False, 1.0, Usage())
+
+
+def test_main_retries_a_temporary_failure_and_reports_in_the_chat(client: TestClient, ctx: services.Context) -> None:
+    backend = ctx.extra["backend"]
+    backend.solver = _FlakySolver(fail=1)
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()  # fails; Main queues a retry by itself
+    conn = ctx.connect()
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "QUEUED"
+    Executor(ctx).tick()  # the retry works
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
+    said = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json() if m["speaker"] == "main"]
+    assert "stream disconnected" in said[0] and "自动" in said[0]
+    assert "完成" in said[1] and "all good" in said[1]
+
+
+def test_main_stops_after_two_retries_and_leaves_quota_problems_to_the_student(
+    client: TestClient, ctx: services.Context
+) -> None:
+    backend = ctx.extra["backend"]
+    backend.solver = _FlakySolver(fail=10)
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    for _ in range(4):
+        Executor(ctx).tick()
+    conn = ctx.connect()
+    assert conn.execute("SELECT COUNT(*) FROM run WHERE assignment_id = ?", (aid,)).fetchone()[0] == 3
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "FAILED"
+    last = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json()][-1]
+    assert "我先停下" in last
+
+    services.main_after_run(ctx, conn, 1, aid, "failed", "BackendError: You've hit your usage limit")
+    last = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json()][-1]
+    assert "需要你处理" in last
+
+
+def test_the_solver_sees_what_went_wrong(client: TestClient, ctx: services.Context) -> None:
+    backend = ctx.extra["backend"]
+    backend.solver = _FlakySolver(fail=10)
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    client.post(f"/api/assignments/{aid}/chat", json={"text": "what went wrong?"}, headers=H)
+    prompt = backend.chat.prompts[-1]
+    assert "What happened recently" in prompt and "stream disconnected" in prompt
+
+
+def test_chat_calls_never_share_a_folder(tmp_path: Path) -> None:
+    import threading
+
+    from linja.backends import cli_codex
+
+    seen: list[str] = []
+    gate = threading.Barrier(3)
+
+    def use() -> None:
+        with cli_codex._chat_slot() as slot:
+            seen.append(slot)
+            gate.wait(timeout=5)
+
+    threads = [threading.Thread(target=use) for _ in range(3)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert len(set(seen)) == 3
+
+
+def test_oversized_prompts_fail_clearly(tmp_path: Path) -> None:
+    from linja.backends import BackendError
+    from linja.backends.cli_codex import MAX_PROMPT_CHARS, CodexBackend
+
+    with pytest.raises(BackendError, match="prompt too large"):
+        CodexBackend(tmp_path).complete("x" * (MAX_PROMPT_CHARS + 1))
+
+
+def test_a_broken_download_is_a_network_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import http.client
+
+    from linja.sources import canvas_api
+
+    class Resp:
+        status = 200
+        headers: ClassVar[dict[str, str]] = {}
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            raise http.client.IncompleteRead(b"x", 10)
+
+    monkeypatch.setattr(canvas_api._opener, "open", lambda req, timeout: Resp())
+    with pytest.raises(canvas_api.CanvasError) as err:
+        canvas_api.urllib_transport("https://canvas.example.edu/x", {})
+    assert err.value.kind is canvas_api.ErrorKind.NETWORK
