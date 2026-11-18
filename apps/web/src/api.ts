@@ -131,6 +131,8 @@ export type LibraryFile = {
   updated_at: string;
   has_text: boolean;
   viewable: boolean;
+  downloaded: boolean;
+  canvas_url: string | null;
 };
 export type Library = {
   course: { id: number; name: string; code: string };
@@ -308,6 +310,9 @@ export const api = {
   brief: (id: number) => call<Brief>("GET", `/api/assignments/${id}/brief`),
   translate: (id: number) => call<Brief>("POST", `/api/assignments/${id}/translate`),
   agents: () => call<Agents>("GET", "/api/agents"),
+  libraryDownload: (fileId: number) => call<{ path: string }>("POST", `/api/library/${fileId}/download`),
+  libraryDownloadMany: (courseId: number, category: string, folder?: string) =>
+    call<{ queued: number }>("POST", `/api/courses/${courseId}/library/download`, { category, folder }),
   chat: (id: number) => call<ChatMessage[]>("GET", `/api/assignments/${id}/chat`),
   sendChat: (id: number, text: string) => call<{ reply_id: number }>("POST", `/api/assignments/${id}/chat`, { text }),
   revise: (id: number) => call<{ queued: number }>("POST", `/api/assignments/${id}/revise`),
@@ -376,25 +381,61 @@ export function subscribe(onChange: () => void): () => void {
   };
 }
 
+// Every event type the backend records (a backend test keeps this complete): any of
+// them can change what a page shows, so all of them refresh the data.
 const EVENT_TYPES = [
+  "assignment_added_locally",
+  "assignment_changed",
+  "assignment_discovered",
+  "candidate_set",
+  "canvas_logged_in",
+  "chat_continue",
+  "chat_continue_skipped",
+  "chat_message",
+  "coach_grading_failed",
+  "course_context_changed",
+  "deadline_reminder",
+  "executor_error",
+  "fallback_policy_set",
+  "learning_finished",
+  "library_download_failed",
+  "learning_requested",
+  "learning_started",
+  "library_changed",
+  "mine_changed",
+  "mine_seeded",
+  "mine_snapshot",
+  "practice_finished",
+  "practice_started",
+  "quotes_rejected",
+  "referenced_file_failed",
+  "referenced_file_fetched",
+  "review_failed",
+  "review_requested",
+  "revision_failed",
+  "revision_skipped_limit",
+  "run_finished",
+  "run_interrupted",
+  "run_queued",
+  "run_reread",
+  "run_resumed",
+  "run_revising",
+  "run_started",
   "state_changed",
+  "submission_refused",
+  "submission_retry",
+  "submission_status",
+  "sync_auth_failed",
+  "sync_completed",
+  "sync_failed",
+  "teacher_failed",
+  "teacher_reviewed",
   "todo_added",
   "todo_resolved",
-  "run_finished",
-  "submission_status",
-  "teacher_reviewed",
-  "mine_changed",
-  "mine_snapshot",
-  "run_started",
-  "library_changed",
-  "learning_started",
-  "learning_finished",
-  "learning_requested",
-  "sync_completed",
-  "review_requested",
-  "canvas_logged_in",
-  "chat_message",
-  "run_revising",
+  "translation_failed",
+  "translation_ready",
+  "urgent_notification",
+  "wake_detected",
 ];
 const listeners = new Set<() => void>();
 let shared: EventSource | null = null;

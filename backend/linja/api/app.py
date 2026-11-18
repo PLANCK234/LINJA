@@ -72,6 +72,11 @@ class ChatBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class DownloadBody(BaseModel):
+    category: str
+    folder: str | None = None
+
+
 class OpenBody(BaseModel):
     kind: str
     id: int
@@ -305,6 +310,16 @@ def create_app(
     def course_library(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.course_library(c, course_id))  # type: ignore[no-any-return]
 
+    @app.post("/api/library/{file_id}/download", dependencies=[Auth])
+    def library_download(file_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.library_download(ctx, c, file_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/library/download", status_code=202, dependencies=[Auth])
+    def library_download_many(course_id: int, body: DownloadBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(  # type: ignore[no-any-return]
+            lambda: services.library_download_many(ctx, c, course_id, body.category, body.folder)
+        )
+
     @app.get("/api/library/{file_id}/pdf", dependencies=[Auth])
     def library_pdf(file_id: int, c: sqlite3.Connection = Conn) -> FileResponse:
         """Slides are read inside LINJA (REQUIREMENTS §4.9); everything else opens in a folder."""
@@ -455,7 +470,7 @@ def create_app(
                     return
                 if not rows:
                     yield ServerSentEvent(comment="keep-alive")
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(0.4)  # status changes should reach the page at once
         finally:
             c.close()
 

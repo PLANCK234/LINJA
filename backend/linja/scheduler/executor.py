@@ -21,19 +21,22 @@ from linja.roles.orchestrator import RunLock, RunLockError, recover_interrupted
 
 log = logging.getLogger(__name__)
 LEARNING_OFFSET = 1_000_000
+TRANSLATION_OFFSET = 2_000_000
 
 
 class Executor:
-    def __init__(self, ctx: services.Context, interval_s: float = 2.0) -> None:
+    def __init__(self, ctx: services.Context, interval_s: float = 1.0) -> None:
         self.ctx = ctx
         self.interval_s = interval_s
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._translation_failed: set[int] = set()
 
     def tick(self) -> int | None:
         """Run at most one unit of work, in priority order: a queued assignment (returns
         its id), a Teacher review request (minus its id), a learning batch for the Coach
-        (minus 1_000_000 minus its id). None when idle or locked."""
+        (minus 1_000_000 minus its id), a translation (minus 2_000_000 minus the assignment
+        id). None when idle or locked."""
         conn = self.ctx.connect()
         try:
             try:
@@ -57,6 +60,10 @@ class Executor:
                         return -done
                     batch = batches.next_pending(conn)
                     if batch is None:
+                        # Lowest priority: Chinese versions of assignment briefs, ahead of time.
+                        if cfg.translate_ahead:
+                            done = services.translate_next(self.ctx, conn, self._translation_failed)
+                            return -TRANSLATION_OFFSET - done if done else None
                         return None
                     services.run_learning_batch(self.ctx, conn, int(batch["id"]))
                     return -LEARNING_OFFSET - int(batch["id"])

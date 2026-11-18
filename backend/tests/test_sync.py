@@ -119,7 +119,8 @@ def test_first_sync_discovers_and_files_everything(conn, tmp_path) -> None:
     assert "Generative AI must be disclosed." in (course_dir / "syllabus.md").read_text("utf-8")
     # The course library takes everything (REQUIREMENTS §4.9): listed files, the module
     # file and the file linked from the assignment.
-    assert {"900", "901", "902", "77"} <= set(client.downloads)
+    # Only slides at sync (owner, 2026-11-17); the assignment's own attachment goes to source/.
+    assert {"901", "77"} <= set(client.downloads) and not {"900", "902"} & set(client.downloads)
 
 
 def test_rule_based_todos(conn, tmp_path) -> None:

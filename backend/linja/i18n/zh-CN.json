@@ -143,5 +143,6 @@
   "agents.task.coach": "正在为《{title}》写学习材料",
   "agents.task.learning": "正在整理 {course} 的知识库",
   "agents.task.sync": "正在同步并整理课程资料",
-  "agents.queued_reviews": "有 {n} 份批改在排队"
+  "agents.queued_reviews": "有 {n} 份批改在排队",
+  "library.skipped.on_demand": "未下载，需要时一键下载到文件夹"
 }

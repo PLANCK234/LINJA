@@ -116,6 +116,7 @@ class Config:
     packs_dir: str = ""  # empty: the repository's packs/
     sync_interval_hours: float = 6.0  # ARCHITECTURE §11; 0 disables automatic sync
     onboarded: bool = False  # REQUIREMENTS §8.3 first-run wizard completed
+    translate_ahead: bool = True  # REQUIREMENTS §4.9.1: Chinese briefs prepared in the background
     canvas: CanvasSettings = field(default_factory=CanvasSettings)
     backend: BackendSettings = field(default_factory=BackendSettings)
     library: LibrarySettings = field(default_factory=LibrarySettings)
@@ -143,6 +144,7 @@ def load() -> Config:
         packs_dir=raw.get("packs_dir", ""),
         sync_interval_hours=raw.get("sync_interval_hours", 6.0),
         onboarded=raw.get("onboarded", False),
+        translate_ahead=raw.get("translate_ahead", True),
         canvas=CanvasSettings(**raw.get("canvas", {})),
         backend=_backend_settings(raw.get("backend", {})),
         library=LibrarySettings(**raw.get("library", {})),

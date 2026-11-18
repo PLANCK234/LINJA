@@ -273,6 +273,63 @@ def _place(lib: Path, category: str, staged: Path, sub: PurePath | None = None) 
     return dest
 
 
+ON_DEMAND = "on_demand"  # listed with a link; downloaded when the student (or an agent) asks
+DOWNLOADABLE = (ON_DEMAND, "media", "too_large", "download_failed")
+
+
+def _known_category(row: sqlite3.Row | None, item: Item) -> tuple[str, str]:
+    if row is not None and row["classified_by"] != "pending":
+        return row["category"], row["classified_by"]
+    rule = classify_by_rule(item.kind, item.title, item.location)
+    return (rule, "rule") if rule else ("other", "pending")
+
+
+def _download_now(row: sqlite3.Row | None, item: Item, category: str) -> bool:
+    """During sync: slides, and files the student already downloaded (kept current)."""
+    if row is not None and row["path"]:
+        return True
+    return category == "slides" and not item.skipped_reason
+
+
+def download_one(conn: sqlite3.Connection, client: CanvasClient, file_id: int, write: bool = True) -> Path:
+    """Download one listed file straight into its place in the library (no zip, no
+    browser downloads folder) and index it. Returns the local path."""
+    r = conn.execute(
+        "SELECT f.*, c.dir AS course_dir FROM course_file f JOIN course c ON c.id = f.course_id WHERE f.id = ?",
+        (file_id,),
+    ).fetchone()
+    if r is None:
+        raise LookupError(f"library file {file_id}")
+    if r["path"] and Path(r["path"]).is_file():
+        return Path(r["path"])
+    if r["kind"] not in ("file", "assignment_file"):
+        raise LookupError(f"library item {file_id} is not a file")
+    ext = str(r["external_id"])
+    obj = (
+        client.get_file(ext) if ext.isdigit() or client.is_own_origin(ext) else {"url": ext, "display_name": r["title"]}
+    )
+    obj = {**obj, "display_name": r["title"]}  # the name the student saw in the list
+    cdir = Path(r["course_dir"])
+    staging = cdir / "_course" / f"incoming-{file_id}"
+    staging.mkdir(parents=True, exist_ok=True)
+    try:
+        got = client.download(obj, staging)
+        dest = _place(library_root(cdir), r["category"], got, subfolder(r["category"], r["kind"], r["location"]))
+    finally:
+        paths.safe_rmtree_within(staging, cdir)
+    text = extract_text(dest).text
+    conn.execute(
+        "UPDATE course_file SET path = ?, size = ?, content_hash = ?, skipped_reason = NULL, text_chars = ?, "
+        "updated_at = ? WHERE id = ?",
+        (str(dest), dest.stat().st_size, _hash_bytes(dest.read_bytes()), _write_text_cache(cdir, file_id, text),
+         utcnow(), file_id),
+    )  # fmt: skip
+    if write:
+        write_index(conn, cdir, int(r["course_id"]))
+        record_event(conn, "library_changed", "course", r["course_id"], files=1)
+    return dest
+
+
 def migrate_categories(conn: sqlite3.Connection, course_id: int, lib: Path) -> int:
     """Move files of the pre-2026-11-17 categories into the four current ones. A file
     is moved only if its bytes are unchanged since LINJA wrote it; otherwise it stays
@@ -337,12 +394,17 @@ def sync_library(
     col = _Collector(client, str(course["external_id"]), report, max_file_mb * 1024 * 1024)
     col.collect(course_raw, assignments, now)
 
+    cid = int(course["id"])
     fresh: list[tuple[Item, sqlite3.Row | None]] = []
     for item in col.items.values():
-        row = _row(conn, int(course["id"]), item)
-        if item.skipped_reason:
+        row = _row(conn, cid, item)
+        known = _known_category(row, item)
+        if item.skipped_reason == "locked" or (item.body is None and not _download_now(row, item, known[0])):
+            # REQUIREMENTS §4.9 (2026-11-17): only slides are downloaded during sync; every
+            # other file is listed with its Canvas link and downloaded when asked for.
             if row is None or row["path"] is None:
-                _upsert(conn, int(course["id"]), item, row, None, "other", "rule", 0)
+                item.skipped_reason = item.skipped_reason or ON_DEMAND
+                _upsert(conn, cid, item, row, None, *known, 0)
                 report.skipped += 1
             continue
         if not _needs_fetch(row, item):
@@ -377,8 +439,9 @@ def sync_library(
                 {"key": f"new:{i}", "name": item.title, "location": item.location, "text": item.text[:TEXT_HEAD_CHARS]}
             )
     leftovers = conn.execute(
-        "SELECT * FROM course_file WHERE course_id = ? AND classified_by = 'pending' AND path IS NOT NULL",
-        (course["id"],),
+        "SELECT * FROM course_file WHERE course_id = ? AND classified_by = 'pending' AND "
+        "(path IS NOT NULL OR skipped_reason = ?)",
+        (course["id"], ON_DEMAND),
     ).fetchall()
     for r in leftovers:
         pending.append(
@@ -419,6 +482,21 @@ def sync_library(
         cat = answers.get(f"old:{r['id']}")
         if not cat:
             report.pending += 1
+            continue
+        if r["path"] is None:  # listed only: record the category; slides get downloaded now
+            conn.execute(
+                "UPDATE course_file SET category = ?, classified_by = 'main', updated_at = ? WHERE id = ?",
+                (cat, utcnow(), r["id"]),
+            )
+            if cat == "slides":
+                try:
+                    download_one(conn, client, int(r["id"]), write=False)
+                    report.downloaded += 1
+                    report.changed.append(int(r["id"]))
+                except CanvasError as err:
+                    if err.kind is ErrorKind.AUTH:
+                        raise
+                    report.problems.append(f"file {r['external_id']}: {err}")
             continue
         src = Path(r["path"])
         if cat != r["category"] and src.is_file() and _hash_bytes(src.read_bytes()) == r["content_hash"]:

@@ -100,6 +100,7 @@ function LibraryTab({ lib }: { lib: Library }) {
   if (lib.files.length === 0) return <p className="muted">{t("library.empty")}</p>;
   return (
     <div className="stack">
+      <p className="muted small">{t("library.policy")}</p>
       <div className="card-row">
         <input
           className="input search"
@@ -114,28 +115,42 @@ function LibraryTab({ lib }: { lib: Library }) {
       {lib.categories.map((cat) => {
         const group = files.filter((f) => f.category === cat.id);
         if (group.length === 0) return null;
+        const missing = group.filter(canDownload).length;
         return (
           <section key={cat.id} className={`stack stack-tight shelf shelf-${cat.id}`}>
             <div className="card-row">
               <h2>
                 {cat.name} <span className="count-pill">{group.length}</span>
               </h2>
-              <OpenFolder kind="course" id={lib.course.id} area={cat.id} />
+              <span className="card-row">
+                {missing > 0 && cat.id !== "labs" && (
+                  <BulkDownload courseId={lib.course.id} category={cat.id} count={missing} />
+                )}
+                <OpenFolder kind="course" id={lib.course.id} area={cat.id} />
+              </span>
             </div>
             {cat.id === "labs" ? (
-              <LabFolders files={group} />
+              <LabFolders courseId={lib.course.id} files={group} />
             ) : (
               <div className="group">
                 {group.map((f) => (
                   <div key={f.id} className="row">
                     <div className="row-main">
-                      <span className={f.skipped_reason ? "muted" : undefined}>{f.title}</span>
+                      <span className={f.downloaded ? undefined : "muted"}>{f.title}</span>
                       <span className="row-meta">
                         {[f.kind === "announcement" ? t("library.announcement") : f.location, localTime(f.updated_at),
                           f.version > 1 ? t("library.version", { n: f.version }) : ""]
                           .filter(Boolean)
                           .join(" · ")}
-                        {f.skipped_reason && ` · ${t(`library.skipped.${f.skipped_reason}`)}`}
+                        {!f.downloaded && f.skipped_reason && ` · ${t(`library.skipped.${f.skipped_reason}`)}`}
+                        {f.canvas_url && (
+                          <>
+                            {" · "}
+                            <a href={f.canvas_url} target="_blank" rel="noreferrer">
+                              {t("library.onCanvas")}
+                            </a>
+                          </>
+                        )}
                       </span>
                       {open === f.id && <PdfViewer id={f.id} />}
                     </div>
@@ -144,9 +159,11 @@ function LibraryTab({ lib }: { lib: Library }) {
                         <button className="button button-primary" type="button" onClick={() => setOpen(open === f.id ? null : f.id)}>
                           {open === f.id ? t("library.close") : t("library.read")}
                         </button>
-                      ) : (
-                        !f.skipped_reason && <OpenFolder kind="library" id={f.id} label={t("library.reveal")} />
-                      )}
+                      ) : f.downloaded ? (
+                        <OpenFolder kind="library" id={f.id} label={t("library.reveal")} />
+                      ) : canDownload(f) ? (
+                        <DownloadOne id={f.id} />
+                      ) : null}
                     </span>
                   </div>
                 ))}
@@ -159,8 +176,50 @@ function LibraryTab({ lib }: { lib: Library }) {
   );
 }
 
-/** Labs keep their Canvas folders: one row per folder, opened as a folder. */
-function LabFolders({ files }: { files: Library["files"] }) {
+function canDownload(f: Library["files"][number]): boolean {
+  return !f.downloaded && (f.kind === "file" || f.kind === "assignment_file") && f.skipped_reason !== "locked";
+}
+
+/** One file straight into its folder, then shown in the file manager. */
+function DownloadOne({ id }: { id: number }) {
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const go = () => {
+    setState("busy");
+    api
+      .libraryDownload(id)
+      .then(() => api.openFolder("library", id).catch(() => undefined))
+      .then(() => setState("idle"))
+      .catch(() => setState("failed"));
+  };
+  return (
+    <button className={`button button-folder is-${state}`} type="button" disabled={state === "busy"} onClick={go}>
+      <span className="folder-glyph" aria-hidden="true" />
+      {state === "busy" ? t("library.downloading") : state === "failed" ? t("library.downloadFailed") : t("library.download")}
+    </button>
+  );
+}
+
+/** Every listed file of a category or lab folder, each into its place (no zip). */
+function BulkDownload({ courseId, category, folder, count }: { courseId: number; category: string; folder?: string; count: number }) {
+  const [state, setState] = useState<"idle" | "queued" | "failed">("idle");
+  const go = () =>
+    void api
+      .libraryDownloadMany(courseId, category, folder)
+      .then(() => setState("queued"))
+      .catch(() => setState("failed"));
+  return (
+    <button className="button" type="button" disabled={state === "queued"} onClick={go}>
+      {state === "queued"
+        ? t("library.downloadingAll")
+        : state === "failed"
+          ? t("library.downloadFailed")
+          : t(folder ? "library.downloadFolder" : "library.downloadAll", { n: count })}
+    </button>
+  );
+}
+
+/** Labs keep their Canvas folders: one card per folder, downloaded as a whole. */
+function LabFolders({ courseId, files }: { courseId: number; files: Library["files"] }) {
   const folders = new Map<string, Library["files"]>();
   for (const f of files) {
     const key = f.location.split("/")[0] || t("library.looseFiles");
@@ -168,15 +227,25 @@ function LabFolders({ files }: { files: Library["files"] }) {
   }
   return (
     <div className="lab-grid">
-      {[...folders.entries()].map(([name, group]) => (
-        <div key={name} className="card lab-card">
-          <span className="folder-big" aria-hidden="true" />
-          <strong>{name}</strong>
-          <span className="muted small">{t("library.filesCount", { n: group.length })}</span>
-          <span className="muted small lab-names">{group.slice(0, 4).map((f) => f.title).join(" · ")}</span>
-          {group[0] && <OpenFolder kind="library" id={group[0].id} />}
-        </div>
-      ))}
+      {[...folders.entries()].map(([name, group]) => {
+        const missing = group.filter(canDownload).length;
+        const local = group.find((f) => f.downloaded);
+        return (
+          <div key={name} className="card lab-card">
+            <span className="folder-big" aria-hidden="true" />
+            <strong>{name}</strong>
+            <span className="muted small">
+              {t("library.filesCount", { n: group.length })}
+              {missing > 0 && ` · ${t("library.notDownloaded", { n: missing })}`}
+            </span>
+            <span className="muted small lab-names">{group.slice(0, 4).map((f) => f.title).join(" · ")}</span>
+            <span className="card-row">
+              {missing > 0 && <BulkDownload courseId={courseId} category="labs" folder={name} count={missing} />}
+              {local && <OpenFolder kind="library" id={local.id} />}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

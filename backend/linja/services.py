@@ -317,7 +317,20 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
         coach=coach_backend,
         on_distilled=_on_distilled(conn) if cfg.learning.auto else None,
         student_context=lambda aid: student_context(ctx, conn, aid),
+        fetch_library=_library_fetcher(canvas, conn),
     )
+
+
+def _library_fetcher(canvas: CanvasClient | None, conn: sqlite3.Connection) -> Callable[[int], object] | None:
+    if canvas is None:
+        return None
+
+    def fetch(file_id: int) -> object:
+        from linja.library.sync import download_one
+
+        return download_one(conn, canvas, file_id)
+
+    return fetch
 
 
 def _on_distilled(conn: sqlite3.Connection) -> Callable[[int, Path], None]:
@@ -753,6 +766,14 @@ def _course(conn: sqlite3.Connection, course_id: int) -> sqlite3.Row:
     return row
 
 
+def _canvas_origin_conn(conn: sqlite3.Connection) -> str | None:
+    try:
+        cfg = cfgmod.load()
+        return origin_of(cfg.canvas.base_url) if cfg.canvas.base_url else None
+    except ValueError:
+        return None
+
+
 def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
     from linja.library.catalog import CATEGORIES, folder_name
     from linja.library.sync import library_root
@@ -760,8 +781,16 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
     course = _course(conn, course_id)
     keys = ("id", "kind", "title", "category", "location", "size", "content_type", "skipped_reason", "version")
     pdf = {"slides"}
+    origin = _canvas_origin_conn(conn)
     files = [
         {k: r[k] for k in keys}
+        | {
+            "downloaded": bool(r["path"]),
+            # The file on Canvas, for students who want the original page.
+            "canvas_url": f"{origin}/courses/{course['external_id']}/files/{r['external_id']}"
+            if origin and r["kind"] in ("file", "assignment_file") and str(r["external_id"]).isdigit()
+            else None,
+        }
         | {
             "updated_at": r["remote_updated_at"] or r["updated_at"],
             "has_text": r["text_chars"] > 0,
@@ -1166,3 +1195,95 @@ def request_revision(ctx: Context, conn: sqlite3.Connection, aid: int) -> None:
         make_orchestrator(ctx, conn).enqueue_revision(aid)
     except ValueError as err:
         raise Conflict(str(err)) from err
+
+
+def translate_next(ctx: Context, conn: sqlite3.Connection, skip: set[int]) -> int | None:
+    """Translate one active assignment that has no up-to-date Chinese yet, nearest
+    deadline first (owner, 2026-11-17: Chinese ready before the student opens it).
+    Returns its id, or None when everything is translated. ``skip``: ids that failed
+    in this process, so a broken one is not retried every second."""
+    from linja import brief
+
+    origin = _canvas_origin(ctx)
+    rows = conn.execute(
+        f"SELECT a.* FROM assignment a WHERE {activity.active_sql('a')} ORDER BY a.due_at IS NULL, a.due_at",
+        (activity.now_iso(),),
+    ).fetchall()
+    for a in rows:
+        aid = int(a["id"])
+        if aid in skip:
+            continue
+        adir = Path(a["dir"])
+        text = brief.english_text(a, adir, origin)
+        if not text or brief.cached_translation(adir, text) is not None:
+            continue
+        try:
+            brief.translate(conn, aid, ctx.backend(ctx.load_config(), "coach"), origin)
+            db.record_event(conn, "translation_ready", "assignment", aid)
+        except Exception as err:  # noqa: BLE001 - the student can still ask again on the page
+            skip.add(aid)
+            db.record_event(conn, "translation_failed", "assignment", aid, error=str(err)[:200])
+        return aid
+    return None
+
+
+# ------------------------------------------------ library downloads on request
+
+
+def _canvas_client(ctx: Context) -> CanvasClient:
+    cfg = ctx.load_config()
+    client = ctx.canvas(cfg) if cfg.canvas.base_url else None
+    if client is None:
+        raise NotConfigured("canvas login")
+    return client
+
+
+def library_download(ctx: Context, conn: sqlite3.Connection, file_id: int) -> dict[str, Any]:
+    """One listed file, straight into its library folder (REQUIREMENTS §4.9)."""
+    from linja.library.sync import download_one
+    from linja.sources.canvas_api import CanvasError
+
+    try:
+        path = download_one(conn, _canvas_client(ctx), file_id)
+    except LookupError as err:
+        raise NotFound(str(err)) from err
+    except CanvasError as err:
+        raise Conflict(f"Canvas did not give the file: {err}") from err
+    return {"path": str(path)}
+
+
+def library_download_many(
+    ctx: Context, conn: sqlite3.Connection, course_id: int, category: str, folder: str | None = None
+) -> dict[str, Any]:
+    """Every not-yet-downloaded file of a category (or of one lab folder), each into its
+    place, no zip to extract. Runs in the background; each file announces itself."""
+    from linja.library.sync import DOWNLOADABLE
+
+    _course(conn, course_id)
+    client = _canvas_client(ctx)
+    marks = ",".join("?" for _ in DOWNLOADABLE)
+    rows = conn.execute(
+        f"SELECT id, location FROM course_file WHERE course_id = ? AND category = ? AND path IS NULL "
+        f"AND kind IN ('file', 'assignment_file') AND skipped_reason IN ({marks})",
+        (course_id, category, *DOWNLOADABLE),
+    ).fetchall()
+    ids = [int(r["id"]) for r in rows if folder is None or (r["location"] or "").split("/")[0] == folder]
+
+    def work() -> None:
+        from linja.library.sync import download_one
+
+        c = ctx.connect()
+        try:
+            for fid in ids:
+                try:
+                    download_one(c, client, fid)
+                except Exception as err:  # noqa: BLE001 - one bad file must not stop the rest
+                    db.record_event(c, "library_download_failed", "course_file", fid, error=str(err)[:200])
+        finally:
+            c.close()
+
+    if ctx.run_inline:
+        work()
+    else:
+        threading.Thread(target=work, name=f"linja-download-{course_id}", daemon=True).start()
+    return {"queued": len(ids)}

@@ -250,6 +250,7 @@ class Orchestrator:
         coach: ChatBackend | None = None,
         on_distilled: Callable[[int, Path], None] | None = None,
         student_context: Callable[[int], str] | None = None,
+        fetch_library: Callable[[int], object] | None = None,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -264,6 +265,8 @@ class Orchestrator:
         self.on_distilled = on_distilled
         # assignment id -> the student's profile and chat instructions (REQUIREMENTS §4.11, §4.12)
         self.student_context = student_context
+        # course_file id -> downloads a listed library file on demand (REQUIREMENTS §4.9)
+        self.fetch_library = fetch_library
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -334,6 +337,20 @@ class Orchestrator:
                 dedupe=True,
             )
         return fetched
+
+    def _fetch_library_files(self, run_id: int, ids: list[int]) -> None:
+        """Download listed library files an agent needs. Best effort: a file that
+        cannot be fetched is recorded, and the run goes on without it."""
+        if self.fetch_library is None:
+            return
+        for fid in ids:
+            row = self.conn.execute("SELECT path FROM course_file WHERE id = ?", (fid,)).fetchone()
+            if row is None or row["path"]:
+                continue
+            try:
+                self.fetch_library(fid)
+            except Exception as err:  # noqa: BLE001 - never fail a run over an optional material
+                record_event(self.conn, "library_download_failed", "run", run_id, file_id=fid, error=str(err)[:200])
 
     def _choose_pack(self, category: str) -> loader.Pack:
         names = loader.available(self.packs_dir)
@@ -578,6 +595,18 @@ class Orchestrator:
 
         # ANALYZING ------------------------------------------------------------
         self._step(run_id, aid, State.ANALYZING)
+        # Rules and rubrics live in the syllabus files; only slides come down at sync.
+        self._fetch_library_files(
+            run_id,
+            [
+                int(r["id"])
+                for r in self.conn.execute(
+                    "SELECT id FROM course_file WHERE course_id = ? AND category = 'syllabus' AND path IS NULL "
+                    "AND kind IN ('file', 'assignment_file') AND skipped_reason = 'on_demand'",
+                    (a["course_id"],),
+                )
+            ],
+        )
         analysis = main_role.analyze(self.chat, self._analysis_sections(a, adir, assignment_text))
         self.usage.add(analysis.usage)
         # Named-but-unlinked course files are fetched before deciding whether work can
@@ -733,6 +762,7 @@ class Orchestrator:
         work = self.scratch_root / "solver"
         paths.safe_rmtree_within(work, self.scratch_root)
         shutil.copytree(adir / "source", work / "source")
+        self._fetch_library_files(run_id, [int(i) for i in analysis.relevant_materials if str(i).isdigit()])
         # The assignment folder sits inside its course folder (ARCHITECTURE §10).
         materials = copy_materials(adir.parent, analysis.relevant_materials, work / "materials")
         if materials:

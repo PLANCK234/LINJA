@@ -236,6 +236,7 @@ class FakeBackend:
 def ctx(home: Path, tmp_path: Path) -> services.Context:
     cfg = cfgmod.Config(workspace=str(tmp_path / "ws"), packs_dir=str(FIXTURES / "packs"))
     cfg.learning.auto = False  # learning tests switch it on; elsewhere it would add executor work
+    cfg.translate_ahead = False  # likewise for translating briefs ahead of time
     cfgmod.save(cfg)
     backend = FakeBackend()
     from tests.test_sync import FakeClient  # imported lazily: a test module, not a library

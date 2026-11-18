@@ -9,7 +9,7 @@ from typing import Any
 
 from linja.backends import ChatResult, Usage
 from linja.library import catalog
-from linja.library.sync import read_index, text_of
+from linja.library.sync import download_one, read_index, text_of
 from linja.roles import main as main_role
 from linja.scheduler.sync import LibraryOptions, sync_all
 from tests.test_sync import ORIGIN, FakeClient
@@ -72,7 +72,8 @@ def test_first_sync_downloads_and_sorts_everything(conn: sqlite3.Connection, tmp
     assert files["2026-09-01 Welcome"]["category"] == "syllabus"
     assert files["Week 1 overview"]["category"] == "other"
 
-    assert (lib / "课程大纲" / "Course Syllabus.pdf").is_file()
+    syllabus = files["Course Syllabus.pdf"]
+    assert syllabus["path"] is None and syllabus["skipped_reason"] == "on_demand"  # listed, not downloaded
     assert (lib / "课件" / "Lecture 1.pdf").is_file()
     welcome = lib / "课程大纲" / "公告" / "2026-09-01 Welcome.md"
     assert welcome.read_text("utf-8").startswith("# 2026-09-01 Welcome")
@@ -141,15 +142,16 @@ def test_a_students_own_file_is_never_replaced(conn: sqlite3.Connection, tmp_pat
     assert (lectures / "Lecture 9-2.pdf").is_file()
 
 
-def test_main_sorts_what_rules_cannot_and_leftovers_move_later(conn: sqlite3.Connection, tmp_path: Path) -> None:
+def test_main_sorts_what_rules_cannot_and_listed_slides_get_downloaded(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
     client = FakeClient()
     client.files_list.append(
         {"id": 960, "display_name": "misc.pdf", "folder_id": 1, "url": f"{ORIGIN}/dl/960", "updated_at": "x"}
     )
-    _sync(conn, tmp_path, client)  # no classifier: parked in "other"
+    _sync(conn, tmp_path, client)  # no classifier: listed as "other", pending
     row = _files(conn)["misc.pdf"]
-    assert (row["category"], row["classified_by"]) == ("other", "pending")
-    assert Path(row["path"]).parent.name == "其他资源"
+    assert (row["category"], row["classified_by"], row["path"]) == ("other", "pending", None)
 
     seen: list[list[dict[str, str]]] = []
 
@@ -160,9 +162,8 @@ def test_main_sorts_what_rules_cannot_and_leftovers_move_later(conn: sqlite3.Con
     _sync(conn, tmp_path, client, classify=classify)
     row = _files(conn)["misc.pdf"]
     assert (row["category"], row["classified_by"]) == ("slides", "main")
-    assert Path(row["path"]).parent.name == "课件" and Path(row["path"]).is_file()
+    assert Path(row["path"]).parent.name == "课件" and Path(row["path"]).is_file()  # slides: downloaded now
     assert [i["name"] for i in seen[0]] == ["misc.pdf"]
-    assert len(seen[0][0]["text"]) <= 400  # Main sees only the head of each file
 
 
 def test_a_failing_classifier_never_breaks_the_sync(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -210,7 +211,9 @@ def test_labs_keep_their_canvas_folders(conn: sqlite3.Connection, tmp_path: Path
         {"id": 970, "display_name": "global_bound.py", "folder_id": 3, "url": f"{ORIGIN}/dl/970", "updated_at": "x"}
     )
     _sync(conn, tmp_path, client)
-    path = Path(_files(conn)["global_bound.py"]["path"])
+    row = _files(conn)["global_bound.py"]
+    assert row["path"] is None  # code is listed, downloaded on request
+    path = download_one(conn, client, row["id"])  # type: ignore[arg-type]
     assert path.parts[-4:] == ("实验与代码", "Code Examples", "CHSH_SDP", "global_bound.py")
 
 
@@ -221,6 +224,7 @@ def test_old_categories_migrate_without_touching_edited_files(conn: sqlite3.Conn
     # Pretend these were filed under the categories used before 2026-11-17.
     old = lib / "课件旧"
     old.mkdir()
+    download_one(conn, client, _files(conn)["Course Syllabus.pdf"]["id"])  # type: ignore[arg-type]
     rows = _files(conn)
     lecture, syllabus = rows["Lecture 1.pdf"], rows["Course Syllabus.pdf"]
     for r, name in ((lecture, "lectures"), (syllabus, "readings")):
@@ -235,3 +239,20 @@ def test_old_categories_migrate_without_touching_edited_files(conn: sqlite3.Conn
     assert rows["Course Syllabus.pdf"]["category"] == "syllabus"
     assert (old / "Course Syllabus.pdf").read_bytes() == b"student annotations"
     assert old.is_dir()  # not empty, so not removed
+
+
+def test_download_on_request_lands_in_place_and_is_indexed(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    client = FakeClient()
+    _sync(conn, tmp_path, client)
+    row = _files(conn)["Course Syllabus.pdf"]
+    path = download_one(conn, client, row["id"])  # type: ignore[arg-type]
+    assert path.parent.name == "课程大纲" and path.is_file()
+    again = _files(conn)["Course Syllabus.pdf"]
+    assert again["skipped_reason"] is None and again["path"] == str(path)
+    assert any(e["id"] == row["id"] and e["path"] for e in read_index(_course_dir(conn)))
+    assert download_one(conn, client, row["id"]) == path  # type: ignore[arg-type]  # idempotent
+    # A later sync keeps a file the student downloaded up to date (it was asked for).
+    client.files_list[0]["updated_at"] = "2026-12-01T00:00:00Z"
+    client.file_bytes["900"] = b"%PDF-new"
+    _sync(conn, tmp_path, client)
+    assert _files(conn)["Course Syllabus.pdf"]["version"] == 2

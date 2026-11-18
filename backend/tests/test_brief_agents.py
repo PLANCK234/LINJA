@@ -313,3 +313,64 @@ def test_chat_settles_todos_and_carries_on_by_itself(client: TestClient, ctx: se
     client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
     client.post(f"/api/assignments/{aid}/chat", json={"text": "go on"}, headers=H)
     assert conn.execute("SELECT COUNT(*) FROM event WHERE type = 'chat_continue_skipped'").fetchone()[0] == 1
+
+
+def test_the_dashboard_listens_to_every_event_type() -> None:
+    """Timely status (owner, 2026-11-17): a page refreshes only on event types it
+    listens to, so every type the backend records must be in the web client's list."""
+    import re
+
+    root = Path(__file__).resolve().parents[1] / "linja"
+    web = Path(__file__).resolve().parents[2] / "apps" / "web" / "src" / "api.ts"
+    if not web.is_file():
+        pytest.skip("web app not present")
+    recorded: set[str] = set()
+    for f in root.rglob("*.py"):
+        recorded |= set(re.findall(r'record_event\(\s*(?:self\.)?conn,\s*"([a-z_]+)"', f.read_text("utf-8")))
+    listened = set(re.findall(r'^  "([a-z_]+)",$', web.read_text("utf-8"), re.MULTILINE))
+    assert recorded <= listened, sorted(recorded - listened)
+
+
+def test_briefs_are_translated_ahead_when_idle(client: TestClient, ctx: services.Context) -> None:
+    from linja.scheduler.executor import TRANSLATION_OFFSET
+
+    cfg = ctx.load_config()
+    cfg.translate_ahead = True
+    ctx.save_config(cfg)
+    fake = FakeTranslator()
+    ctx.backend_factory = lambda cfg, scratch: fake
+    aid = _local(client)
+    assert Executor(ctx).tick() == -TRANSLATION_OFFSET - aid
+    assert client.get(f"/api/assignments/{aid}/brief", headers=H).json()["zh"] is not None
+    assert Executor(ctx).tick() is None and fake.calls == 1  # nothing left to translate
+
+
+def test_download_endpoints(client: TestClient, ctx: services.Context) -> None:
+    client.patch("/api/settings", json={"canvas.base_url": "https://canvas.example.edu"}, headers=H)
+    client.post("/api/sources/canvas/sync", json={}, headers=H)
+    conn = ctx.connect()
+    rows = {r["title"]: r for r in conn.execute("SELECT * FROM course_file")}
+    course_id = rows["Course Syllabus.pdf"]["course_id"]
+    lib = client.get(f"/api/courses/{course_id}/library", headers=H).json()
+    syl = next(f for f in lib["files"] if f["title"] == "Course Syllabus.pdf")
+    assert syl["downloaded"] is False and syl["canvas_url"].endswith("/files/900")
+    r = client.post(f"/api/library/{syl['id']}/download", headers=H)
+    assert r.status_code == 200 and r.json()["path"].endswith("Course Syllabus.pdf")
+    r = client.post(f"/api/courses/{course_id}/library/download", json={"category": "syllabus"}, headers=H)
+    assert r.status_code == 202
+    left = conn.execute(
+        "SELECT COUNT(*) FROM course_file WHERE category = 'syllabus' AND kind = 'file' AND path IS NULL"
+    ).fetchone()[0]
+    assert left == 0
+    assert client.post("/api/library/99999/download", headers=H).status_code == 404
+
+
+def test_a_run_fetches_the_syllabus_files_it_needs(client: TestClient, ctx: services.Context) -> None:
+    client.patch("/api/settings", json={"canvas.base_url": "https://canvas.example.edu"}, headers=H)
+    client.post("/api/sources/canvas/sync", json={}, headers=H)
+    conn = ctx.connect()
+    assert conn.execute("SELECT path FROM course_file WHERE title = 'Course Syllabus.pdf'").fetchone()[0] is None
+    aid = conn.execute("SELECT id FROM assignment WHERE external_id = '501'").fetchone()[0]
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    assert conn.execute("SELECT path FROM course_file WHERE title = 'Course Syllabus.pdf'").fetchone()[0]

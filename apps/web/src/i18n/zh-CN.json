@@ -312,5 +312,15 @@
   "profile.notes": "其他（例如组号、希望 agent 知道的事）",
   "detail.carryOn": "在原来的基础上继续",
   "detail.redo": "从头重做",
-  "detail.redoConfirm": "从头重做会重新分析和解题，消耗更多 AI 额度。旧版本会保留。确定吗？"
+  "detail.redoConfirm": "从头重做会重新分析和解题，消耗更多 AI 额度。旧版本会保留。确定吗？",
+  "library.skipped.on_demand": "未下载，需要时一键下载到文件夹",
+  "library.policy": "同步时只下载课件。其他资料列在这里，点一下就下载到对应的文件夹，不用再解压。",
+  "library.onCanvas": "在 Canvas 查看",
+  "library.download": "下载到文件夹",
+  "library.downloading": "下载中",
+  "library.downloadFailed": "下载失败，再试一次",
+  "library.downloadAll": "全部下载（{n}）",
+  "library.downloadFolder": "下载整个文件夹（{n}）",
+  "library.downloadingAll": "正在下载，完成后自动显示",
+  "library.notDownloaded": "{n} 个未下载"
 }
