@@ -425,8 +425,11 @@ def test_main_retries_a_temporary_failure_and_reports_in_the_chat(client: TestCl
     Executor(ctx).tick()  # the retry works
     assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
     said = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json() if m["speaker"] == "main"]
-    assert "stream disconnected" in said[0] and "自动" in said[0]
-    assert "完成" in said[1] and "all good" in said[1]
+    assert any("stream disconnected" in m and "自动" in m for m in said)
+    assert any("这次完成了" in m and "all good" in m for m in said)
+    assert any(m.startswith("**Main 分析完成**") for m in said)  # Main narrates the relay
+    assert any("**Solver 第 1 轮结束**" in m for m in said)
+    assert all(chr(92) + "n" not in m for m in said)  # real line breaks, not escaped ones
 
 
 def test_main_stops_after_two_retries_and_leaves_quota_problems_to_the_student(

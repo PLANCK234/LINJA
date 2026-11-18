@@ -155,5 +155,16 @@
   "main.failed.needsYou": "这次运行出错了：{error}\n这需要你处理（比如 AI 额度、登录或模型设置），我先不自动重试。处理好后点“在原来的基础上继续”。",
   "main.failed.gaveUp": "这次运行又出错了：{error}\n今天已经自动重试 {n} 次，我先停下。你可以在这里问 Solver 原因，或稍后点“在原来的基础上继续”。",
   "main.retry.fromVersion": "在原来的版本上继续",
-  "main.retry.again": "重新开始这次运行"
+  "main.retry.again": "重新开始这次运行",
+  "main.none": "无",
+  "main.progress.analyzed": "**Main 分析完成**：{summary}\n类别：{category}；交付物：{deliverables}\n挑选了 {materials} 份课程资料给 Solver；找到 {policy} 条 AI 使用条款。",
+  "main.progress.humanOnly": "只能由你完成的部分：{items}",
+  "main.progress.cannotStart": "暂时无法开始：{reason}",
+  "main.progress.solved": "**Solver 第 {round} 轮结束**：{status}。{summary}",
+  "main.progress.problems": "复核发现：{items}",
+  "main.progress.failure": "运行情况：{failure}",
+  "main.progress.reviewed": "**Teacher 第 {round} 轮批改**：预估 {score}。{summary}",
+  "main.progress.revise": "Teacher 认为需要修改，交回 Solver 在原版上改。",
+  "main.progress.noRevise": "Teacher 认为不需要再改，交给 Coach 写学习材料。",
+  "main.sep": "；"
 }

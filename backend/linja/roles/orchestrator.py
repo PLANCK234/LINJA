@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 from linja.backends import BackendError, ChatBackend, SolverBackend, Usage
 from linja.core import todos
@@ -281,6 +281,7 @@ class Orchestrator:
         student_context: Callable[[int], str] | None = None,
         fetch_library: Callable[[int], object] | None = None,
         on_finished: Callable[[int, int, str, str | None], None] | None = None,
+        on_progress: Callable[[int, int, str, dict[str, Any]], None] | None = None,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -299,6 +300,8 @@ class Orchestrator:
         self.fetch_library = fetch_library
         # (run id, assignment id, status, error) -> Main reports in the chat, retries if it can
         self.on_finished = on_finished
+        # (assignment id, run id, what, details) -> Main narrates the relay in the chat
+        self.on_progress = on_progress
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -375,6 +378,14 @@ class Orchestrator:
                 dedupe=True,
             )
         return fetched
+
+    def _progress(self, aid: int, run_id: int, what: str, **details: Any) -> None:
+        if self.on_progress is None:
+            return
+        try:
+            self.on_progress(aid, run_id, what, details)
+        except Exception as err:  # noqa: BLE001 - narration must never break a run
+            record_event(self.conn, "main_report_failed", "run", run_id, error=str(err)[:200])
 
     def _fetch_library_files(self, run_id: int, ids: list[int]) -> None:
         """Download listed library files an agent needs. Best effort: a file that
@@ -657,6 +668,19 @@ class Orchestrator:
             analysis = main_role.analyze(self.chat, self._analysis_sections(a, adir, assignment_text))
             self.usage.add(analysis.usage)
         (rdir / "analysis.json").write_text(json.dumps(asdict(analysis), ensure_ascii=False, indent=2), "utf-8")
+        self._progress(
+            aid,
+            run_id,
+            "analyzed",
+            category=analysis.category,
+            summary=analysis.summary,
+            deliverables=analysis.deliverables,
+            human_only=[h.get("item", "") for h in analysis.human_only],
+            materials=len(analysis.relevant_materials),
+            policy=len(analysis.ai_policy_excerpts),
+            can_start=analysis.can_start,
+            reason=analysis.cannot_start_reason,
+        )
         if analysis.rejected_quotes:
             record_event(self.conn, "quotes_rejected", "run", run_id, count=len(analysis.rejected_quotes))
         self.conn.execute("UPDATE run SET category = ? WHERE id = ?", (analysis.category, run_id))
@@ -865,6 +889,17 @@ class Orchestrator:
             review.problems.append(f"timed out after {self.solver_timeout_s}s")
             if review.final == "DONE":
                 review.final = "PARTIAL"
+        self._progress(
+            aid,
+            run_id,
+            "solved",
+            round=round_no,
+            status=review.final,
+            summary=review.summary,
+            left=[str(u.get("item")) for u in review.unfinished + review.needs_user if isinstance(u, dict)],
+            problems=review.problems[:3],
+            failure=failure,
+        )
         return SolveRound(review, version, vdir, died and review.reported is None, failure)
 
     def _teacher_round(
@@ -923,6 +958,17 @@ class Orchestrator:
         out = adir / ".linja" / "runs" / str(run_id) / f"teacher-{revisions + 1}.json"
         out.write_text(json.dumps(asdict(teacher), ensure_ascii=False, indent=2), "utf-8")
         record_event(self.conn, "teacher_reviewed", "run", run_id, round=revisions + 1, revise=teacher.wants_revision)
+        aid_row = self.conn.execute("SELECT assignment_id FROM run WHERE id = ?", (run_id,)).fetchone()
+        self._progress(
+            int(aid_row[0]),
+            run_id,
+            "reviewed",
+            round=revisions + 1,
+            score=teacher.estimated_score,
+            summary=teacher.summary,
+            issues=[f"[{i.get('severity')}] {i.get('problem')}" for i in teacher.issues[:5]],
+            revise=teacher.wants_revision,
+        )
         return teacher
 
     def _compile_distill(

@@ -319,6 +319,7 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
         student_context=lambda aid: student_context(ctx, conn, aid),
         fetch_library=_library_fetcher(canvas, conn),
         on_finished=lambda run_id, aid, status, error: main_after_run(ctx, conn, run_id, aid, status, error),
+        on_progress=lambda aid, run_id, what, d: main_narrates(conn, aid, run_id, what, d),
     )
 
 
@@ -1429,3 +1430,42 @@ def activity_digest(conn: sqlite3.Connection, aid: int) -> str:
         ):
             lines.append(f"{e['at']} {e['type']}: {e['payload'][:300]}")
     return "\n".join(lines) or "(no runs yet)"
+
+
+def main_narrates(conn: sqlite3.Connection, aid: int, run_id: int, what: str, d: dict[str, Any]) -> None:
+    """Main tells the student, in the chat, what each agent just did (owner,
+    2026-11-17: the chat should carry more)."""
+    from linja.i18n import t as tr
+
+    def items(xs: list[str]) -> str:
+        return tr("main.sep").join(x for x in xs if x) or tr("main.none")
+
+    if what == "analyzed":
+        text = tr(
+            "main.progress.analyzed",
+            category=d["category"],
+            summary=d["summary"],
+            deliverables=items(d["deliverables"]),
+            materials=d["materials"],
+            policy=d["policy"],
+        )
+        if d["human_only"]:
+            text += "\n" + tr("main.progress.humanOnly", items=items(d["human_only"]))
+        if not d["can_start"]:
+            text += "\n" + tr("main.progress.cannotStart", reason=d["reason"])
+    elif what == "solved":
+        text = tr("main.progress.solved", round=d["round"], status=d["status"], summary=d["summary"] or "-")
+        if d["left"]:
+            text += "\n" + tr("main.done.left", items=items(d["left"]))
+        if d["problems"]:
+            text += "\n" + tr("main.progress.problems", items=items(d["problems"]))
+        if d["failure"]:
+            text += "\n" + tr("main.progress.failure", failure=d["failure"][:300])
+    elif what == "reviewed":
+        text = tr("main.progress.reviewed", round=d["round"], score=d["score"] or "-", summary=d["summary"] or "-")
+        if d["issues"]:
+            text += "\n" + "\n".join(f"- {i}" for i in d["issues"])
+        text += "\n" + tr("main.progress.revise" if d["revise"] else "main.progress.noRevise")
+    else:
+        return
+    _main_says(conn, aid, run_id, text)
