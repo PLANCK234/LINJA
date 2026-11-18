@@ -124,14 +124,14 @@ function LibraryTab({ lib }: { lib: Library }) {
                 {cat.name} <span className="count-pill">{group.length}</span>
               </h2>
               <span className="card-row">
-                {missing > 0 && cat.id !== "labs" && (
+                {missing > 0 && (
                   <BulkDownload courseId={lib.course.id} category={cat.id} count={missing} />
                 )}
                 <OpenFolder kind="course" id={lib.course.id} area={cat.id} />
               </span>
             </div>
-            {cat.id === "labs" ? (
-              <LabFolders courseId={lib.course.id} files={group} />
+            {cat.id === "labs" || (cat.id === "other" && group.some((f) => f.location && !f.location.includes("·"))) ? (
+              <LabFolders courseId={lib.course.id} category={cat.id} files={group} />
             ) : (
               <div className="group">
                 {group.map((f) => (
@@ -220,7 +220,7 @@ function BulkDownload({ courseId, category, folder, count }: { courseId: number;
 }
 
 /** Labs keep their Canvas folders: one card per folder, downloaded as a whole. */
-function LabFolders({ courseId, files }: { courseId: number; files: Library["files"] }) {
+function LabFolders({ courseId, category, files }: { courseId: number; category: string; files: Library["files"] }) {
   const folders = new Map<string, Library["files"]>();
   for (const f of files) {
     const key = f.location.split("/")[0] || t("library.looseFiles");
@@ -241,7 +241,7 @@ function LabFolders({ courseId, files }: { courseId: number; files: Library["fil
             </span>
             <span className="muted small lab-names">{group.slice(0, 4).map((f) => f.title).join(" · ")}</span>
             <span className="card-row">
-              {missing > 0 && <BulkDownload courseId={courseId} category="labs" folder={name} count={missing} />}
+              {missing > 0 && <BulkDownload courseId={courseId} category={category} folder={name} count={missing} />}
               {local && <OpenFolder kind="library" id={local.id} />}
             </span>
           </div>

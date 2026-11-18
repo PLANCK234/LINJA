@@ -811,7 +811,9 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
             "viewable": r["category"] in pdf and bool(r["path"]) and str(r["path"]).lower().endswith(".pdf"),
         }
         for r in conn.execute(
-            "SELECT * FROM course_file WHERE course_id = ? ORDER BY category, title COLLATE NOCASE", (course_id,)
+            "SELECT * FROM course_file WHERE course_id = ? "
+            "ORDER BY category, location COLLATE NOCASE, title COLLATE NOCASE",
+            (course_id,),
         )
     ]
     return {

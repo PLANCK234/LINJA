@@ -74,7 +74,9 @@ def subfolder(category: str, kind: str, location: str) -> PurePath:
     folder; labs keep the Canvas folder path so code stays runnable."""
     if kind == "announcement":
         return PurePath(t("library.announcements_dir"))
-    if category == "labs" and location and "·" not in location:
+    # Labs keep their folders so code runs; "other" keeps them because when LINJA cannot
+    # tell what a file is, the teacher's own arrangement is the best order (owner, 2026-11-17).
+    if category in ("labs", "other") and location and "·" not in location:
         parts = [safe_filename(p) for p in re.split(r"[\\/]+", location) if p.strip() and p not in (".", "..")]
         return PurePath(*parts[:6]) if parts else PurePath()
     return PurePath()
