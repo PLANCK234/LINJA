@@ -306,7 +306,12 @@ ALTER TABLE chat_message_new RENAME TO chat_message;
 CREATE INDEX idx_chat_assignment ON chat_message(assignment_id)
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7]
+# v8: Main's instructions to the Solver are chat messages of their own kind.
+SCHEMA_V8 = """
+ALTER TABLE chat_message ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8]
 
 
 def utcnow() -> str:

@@ -387,6 +387,9 @@ class Orchestrator:
         except Exception as err:  # noqa: BLE001 - narration must never break a run
             record_event(self.conn, "main_report_failed", "run", run_id, error=str(err)[:200])
 
+    def _student(self, aid: int) -> str:
+        return self.student_context(aid) if self.student_context else ""
+
     def _fetch_library_files(self, run_id: int, ids: list[int]) -> None:
         """Download listed library files an agent needs. Best effort: a file that
         cannot be fetched is recorded, and the run goes on without it."""
@@ -656,7 +659,7 @@ class Orchestrator:
                 )
             ],
         )
-        analysis = main_role.analyze(self.chat, self._analysis_sections(a, adir, assignment_text))
+        analysis = main_role.analyze(self.chat, self._analysis_sections(a, adir, assignment_text), self._student(aid))
         self.usage.add(analysis.usage)
         # Named-but-unlinked course files are fetched before deciding whether work can
         # start; if that brings in new material, Main judges again once (§6).
@@ -665,7 +668,9 @@ class Orchestrator:
             (rdir / "analysis-initial.json").write_text(
                 json.dumps(asdict(analysis), ensure_ascii=False, indent=2), "utf-8"
             )
-            analysis = main_role.analyze(self.chat, self._analysis_sections(a, adir, assignment_text))
+            analysis = main_role.analyze(
+                self.chat, self._analysis_sections(a, adir, assignment_text), self._student(aid)
+            )
             self.usage.add(analysis.usage)
         (rdir / "analysis.json").write_text(json.dumps(asdict(analysis), ensure_ascii=False, indent=2), "utf-8")
         self._progress(

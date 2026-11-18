@@ -1082,13 +1082,19 @@ def student_context(ctx: Context, conn: sqlite3.Connection, aid: int) -> str:
     said = [r["body"] for r in conn.execute(
         "SELECT body FROM chat_message WHERE assignment_id = ? AND speaker = 'user' ORDER BY id", (aid,)
     )]  # fmt: skip
+    orders = [r["body"] for r in conn.execute(
+        "SELECT body FROM chat_message WHERE assignment_id = ? AND kind = 'instruction' ORDER BY id", (aid,)
+    )]  # fmt: skip
     parts = []
     if profile:
         parts.append("Profile (use it for names, IDs and file names):\n" + profile)
-    if said:
+    if orders:
         parts.append(
-            "What the student told you in the chat, oldest first (follow it):\n" + "\n".join(f"- {s}" for s in said)
+            "Main's instructions, from the student's requests, oldest first (follow them; later ones win):\n"
+            + "\n".join(f"- {o}" for o in orders)
         )
+    if said:
+        parts.append("What the student said in the chat, oldest first:\n" + "\n".join(f"- {s}" for s in said))
     return "\n\n".join(parts)
 
 
@@ -1096,7 +1102,8 @@ def chat_messages(conn: sqlite3.Connection, aid: int) -> list[dict[str, Any]]:
     if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
         raise NotFound(f"assignment {aid}")
     return [dict(r) for r in conn.execute(
-        "SELECT id, speaker, body, status, created_at FROM chat_message WHERE assignment_id = ? ORDER BY id", (aid,)
+        "SELECT id, speaker, kind, body, status, created_at FROM chat_message WHERE assignment_id = ? ORDER BY id",
+        (aid,),
     )]  # fmt: skip
 
 
@@ -1119,7 +1126,7 @@ def chat_post(conn: sqlite3.Connection, aid: int, text: str) -> int:
     )
     cur = conn.execute(
         "INSERT INTO chat_message (assignment_id, speaker, body, status, created_at) "
-        "VALUES (?, 'solver', '', 'pending', ?)",
+        "VALUES (?, 'main', '', 'pending', ?)",
         (aid, now),
     )
     db.record_event(conn, "chat_message", "assignment", aid, speaker="user")
@@ -1136,9 +1143,9 @@ def start_chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
 
 
 def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
-    """Background: the Solver answers with the AI the user chose for it (REQUIREMENTS §7)."""
+    """Background: Main answers with the AI the user chose for Main (REQUIREMENTS §7),
+    closes settled to-dos and instructs the Solver (owner, 2026-11-17)."""
     from linja import brief
-    from linja.roles import solver as solver_role
 
     conn = ctx.connect()
     try:
@@ -1149,7 +1156,9 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
         if run is not None:
             status = adir / ".linja" / "runs" / str(run["id"]) / "status.json"
             if status.is_file():
-                sections.append(("Your last report (status.json)", status.read_text(encoding="utf-8-sig")[:8000]))
+                sections.append(
+                    ("The Solver's last report (status.json)", status.read_text(encoding="utf-8-sig")[:8000])
+                )
         art = conn.execute(
             "SELECT version, manifest_json FROM artifact WHERE assignment_id = ? AND origin = 'ai' "
             "ORDER BY version DESC LIMIT 1",
@@ -1157,7 +1166,7 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
         ).fetchone()
         if art is not None:
             names = [m["path"] for m in json.loads(art["manifest_json"] or "[]")][:200]
-            sections.append((f"Files in your version {art['version']}", "\n".join(names)))
+            sections.append((f"Files in the AI version {art['version']}", "\n".join(names)))
         open_items = conn.execute(
             "SELECT id, level, body FROM todo WHERE assignment_id = ? AND status = 'open' ORDER BY id", (aid,)
         ).fetchall()
@@ -1171,15 +1180,22 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
         )]  # fmt: skip
         cfg = ctx.load_config()
         try:
-            answer = solver_role.chat_reply(ctx.backend(cfg, "solver"), sections, cfg.profile.as_text(), history)
+            answer = main_role.chat_reply(ctx.backend(cfg, "main"), sections, cfg.profile.as_text(), history)
             conn.execute("UPDATE chat_message SET body = ?, status = 'done' WHERE id = ?", (answer["reply"], reply_id))
+            orders = str(answer.get("solver_instructions") or "").strip()
+            if orders:
+                conn.execute(
+                    "INSERT INTO chat_message (assignment_id, speaker, kind, body, created_at) "
+                    "VALUES (?, 'main', 'instruction', ?, ?)",
+                    (aid, orders[:MAX_CHAT_CHARS], db.utcnow()),
+                )
             _act_on_chat(ctx, conn, aid, answer, {int(t["id"]) for t in open_items})
         except Exception as err:  # noqa: BLE001 - shown in the chat; the conversation goes on
             conn.execute(
                 "UPDATE chat_message SET body = ?, status = 'failed' WHERE id = ?",
                 (f"{type(err).__name__}: {err}"[:300], reply_id),
             )
-        db.record_event(conn, "chat_message", "assignment", aid, speaker="solver")
+        db.record_event(conn, "chat_message", "assignment", aid, speaker="main")
     finally:
         conn.close()
 

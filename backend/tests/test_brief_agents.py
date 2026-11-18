@@ -249,10 +249,9 @@ def test_profile_chat_and_revise_from_chat(client: TestClient, ctx: services.Con
     )
     assert r.status_code == 202
     msgs = client.get(f"/api/assignments/{aid}/chat", headers=H).json()
-    msgs = [m for m in msgs if m["speaker"] != "main"]
-    talk = [(m["speaker"], m["status"]) for m in msgs if m["speaker"] != "main"]  # Main reports runs too
-    assert talk == [("user", "done"), ("solver", "done")]  # reply ran
-    assert msgs[1]["body"]
+    user_at = next(i for i, m in enumerate(msgs) if m["speaker"] == "user")
+    reply = msgs[user_at + 1]
+    assert (reply["speaker"], reply["status"]) == ("main", "done") and reply["body"]  # Main answers
     assert client.post(f"/api/assignments/{aid}/chat", json={"text": "  "}, headers=H).status_code == 422
 
     backend = ctx.extra["backend"]
@@ -565,3 +564,41 @@ def test_distillation_gets_the_whole_picture(client: TestClient, ctx: services.C
     for part in ("Worked solution walkthrough", "Assignment instructions: Brief.md", "Use Euler's formula.",
                  "Solver report", "Deliverable: a.md", "LaTeX"):  # fmt: skip
         assert part in prompt, part
+
+
+def test_main_closes_todos_and_instructs_the_solver(client: TestClient, ctx: services.Context) -> None:
+    """Owner, 2026-11-17: the chat is the student prompting Main; Main prompts the Solver
+    and removes the to-dos the conversation settled."""
+    from linja.core import todos
+
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    conn = ctx.connect()
+    tid = todos.add(conn, todos.NewTodo(todos.Kind.HUMAN_ONLY, "blocking", "Provide the student ID"), aid)
+    backend = ctx.extra["backend"]
+    backend.chat.chat_reply = {
+        "reply": "Got it, the Solver is adding your ID now.",
+        "resolved_todos": [tid],
+        "solver_instructions": "Put student ID 12345 on the title page and name the zip HW_12345.zip.",
+        "continue_now": True,
+    }
+    client.post(f"/api/assignments/{aid}/chat", json={"text": "my ID is 12345"}, headers=H)
+    assert conn.execute("SELECT status FROM todo WHERE id = ?", (tid,)).fetchone()[0] == "done"
+    kinds = [(m["speaker"], m["kind"]) for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json()]
+    assert ("main", "instruction") in kinds
+    Executor(ctx).tick()  # the continuation Main started
+    prompt = backend.solver.prompts[-1]
+    assert "Main's instructions" in prompt and "HW_12345.zip" in prompt
+    assert prompt.index("HW_12345.zip") < prompt.index("course-data-")  # trusted, outside the course data
+
+
+def test_main_analysis_hears_the_student(client: TestClient, ctx: services.Context) -> None:
+    client.patch("/api/settings", json={"profile.student_id": "777"}, headers=H)
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/chat", json={"text": "I will upload it myself."}, headers=H)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    analysis_prompt = next(p for p in ctx.extra["backend"].chat.prompts if "Analyse ONE assignment" in p)
+    assert "From the student (trusted)" in analysis_prompt
+    assert "777" in analysis_prompt and "I will upload it myself." in analysis_prompt

@@ -145,7 +145,12 @@ class FakeChat:
         self.teacher_calls = 0
         self.prompts: list[str] = []
         # Solver chat replies (REQUIREMENTS §4.12): what the fake Solver answers next.
-        self.chat_reply: dict[str, Any] = {"reply": "Noted.", "continue_now": False, "resolved_todos": []}
+        self.chat_reply: dict[str, Any] = {
+            "reply": "Noted.",
+            "continue_now": False,
+            "resolved_todos": [],
+            "solver_instructions": "",
+        }
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
         from linja.backends import BackendError
