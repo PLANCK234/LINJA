@@ -4,6 +4,7 @@ import { api, type Brief } from "../api";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { AgentFace } from "./AgentFace";
+import { openFile } from "../viewer";
 import { OpenFolder } from "./OpenFolder";
 
 /** The assignment as a formatted brief (REQUIREMENTS §4.9.1, DESIGN "作业说明卡片"):
@@ -66,7 +67,9 @@ export function AssignmentBrief({ id }: { id: number }) {
             <ul className="file-list">
               {data.attachments.map((f) => (
                 <li key={f.name}>
-                  <span className="file-name">{f.name}</span>
+                  <button type="button" className="file-link" onClick={() => openFile(f.name, { kind: "assignment", id, area: "attachments", path: f.name })}>
+                    {f.name}
+                  </button>
                   <span className="muted small">{size(f.size)}</span>
                 </li>
               ))}
@@ -79,18 +82,7 @@ export function AssignmentBrief({ id }: { id: number }) {
             <h2>{t("brief.aiVersions")}</h2>
             <OpenFolder kind="assignment" id={id} area="ai" />
           </div>
-          {data.ai_versions.length === 0 ? (
-            <p className="muted">{t("brief.noAiVersions")}</p>
-          ) : (
-            <ul className="file-list">
-              {data.ai_versions.map((v) => (
-                <li key={v.id}>
-                  <span className="file-name">{t("detail.version", { n: v.version })}</span>
-                  <span className="muted small">{t("brief.files", { n: v.files })} · {localTime(v.created_at)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {data.ai_versions.length === 0 ? <p className="muted">{t("brief.noAiVersions")}</p> : <AiFiles id={id} />}
           <div className="card-row">
             <span className="muted small">{t("brief.mineHint")}</span>
             <OpenFolder kind="assignment" id={id} area="mine" label={t("brief.openMine")} />
@@ -151,4 +143,24 @@ function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** The AI's work as a file list; any file opens in the viewer. */
+function AiFiles({ id }: { id: number }) {
+  const { data } = useData(() => api.areaFiles(id, "ai"), [id]);
+  if (!data) return <p className="loading">{t("loading")}</p>;
+  const shown = data.slice(0, 60);
+  return (
+    <ul className="file-list">
+      {shown.map((f) => (
+        <li key={f.path}>
+          <button type="button" className="file-link" onClick={() => openFile(f.path.split("/").pop() ?? f.path, { kind: "assignment", id, area: "ai", path: f.path })}>
+            {f.path.replace(/^v\d+\//, "")}
+          </button>
+          <span className="muted small">{size(f.size)}</span>
+        </li>
+      ))}
+      {data.length > shown.length && <li className="muted small">{t("brief.moreFiles", { n: data.length - shown.length })}</li>}
+    </ul>
+  );
 }

@@ -2,6 +2,7 @@ import { Rich } from "../components/Rich";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Course, type Knowledge, type Library, type Question } from "../api";
 import { OpenFolder } from "../components/OpenFolder";
+import { openFile } from "../viewer";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
@@ -137,7 +138,13 @@ function LibraryTab({ lib }: { lib: Library }) {
                 {group.map((f) => (
                   <div key={f.id} className="row">
                     <div className="row-main">
-                      <span className={f.downloaded ? undefined : "muted"}>{f.title}</span>
+                      {f.downloaded ? (
+                        <button type="button" className="file-link" onClick={() => openFile(f.title, { kind: "library", id: f.id })}>
+                          {f.title}
+                        </button>
+                      ) : (
+                        <span className="muted">{f.title}</span>
+                      )}
                       <span className="row-meta">
                         {[f.kind === "announcement" ? t("library.announcement") : f.location, localTime(f.updated_at),
                           f.version > 1 ? t("library.version", { n: f.version }) : ""]

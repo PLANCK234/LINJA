@@ -1487,3 +1487,92 @@ def main_narrates(conn: sqlite3.Connection, aid: int, run_id: int, what: str, d:
     else:
         return
     _main_says(conn, aid, run_id, text)
+
+
+# ----------------------------------------------- reading files inside LINJA
+
+VIEW_AREAS = {"attachments": ("source", "attachments"), "ai": ("ai",), "mine": ("mine",), "learn": ("learn",)}
+
+
+def _area_root(conn: sqlite3.Connection, aid: int, area: str) -> Path:
+    row = conn.execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()
+    if row is None:
+        raise NotFound(f"assignment {aid}")
+    if area not in VIEW_AREAS:
+        raise ValueError(f"unknown area {area!r}")
+    return Path(row["dir"]).joinpath(*VIEW_AREAS[area])
+
+
+def area_files(conn: sqlite3.Connection, aid: int, area: str) -> list[dict[str, Any]]:
+    """Files of one area of an assignment folder, for the viewer's file lists."""
+    root = _area_root(conn, aid, area)
+    if not root.is_dir():
+        return []
+    skip = {".linja-scratch", "__pycache__", ".ipynb_checkpoints", "_miktex"}
+    out = []
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and not any(part in skip for part in p.relative_to(root).parts):
+            out.append({"path": p.relative_to(root).as_posix(), "size": p.stat().st_size})
+        if len(out) >= 500:
+            break
+    return out
+
+
+def view_path(conn: sqlite3.Connection, kind: str, item_id: int, area: str = "", rel: str = "") -> Path:
+    """A file the viewer may show: a downloaded library file, or a file inside one
+    area of an assignment folder. Paths are resolved and must stay inside."""
+    if kind == "library":
+        row = conn.execute("SELECT path FROM course_file WHERE id = ?", (item_id,)).fetchone()
+        if row is None or not row["path"]:
+            raise NotFound(f"library file {item_id}")
+        path = Path(row["path"])
+    elif kind == "assignment":
+        root = _area_root(conn, item_id, area).resolve()
+        path = (root / rel).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("path outside the assignment folder")
+    else:
+        raise ValueError(f"unknown kind {kind!r}")
+    if not path.is_file():
+        raise NotFound("file not found")
+    return path
+
+
+MAX_VIEW_TEXT = 400_000
+
+
+def view_text(path: Path) -> dict[str, Any]:
+    """Text of a document for the viewer (Word, PDF fallback, notebooks)."""
+    from linja.workspace.extract import extract_text
+
+    suffix = path.suffix.lower()
+    if suffix == ".ipynb":
+        return {"text": _notebook_markdown(path), "format": "markdown"}
+    if suffix in (".md", ".markdown"):
+        return {"text": path.read_text("utf-8", errors="replace")[:MAX_VIEW_TEXT], "format": "markdown"}
+    if suffix in (".pdf", ".docx"):
+        return {"text": extract_text(path).text[:MAX_VIEW_TEXT], "format": "plain"}
+    text = path.read_text("utf-8", errors="replace")[:MAX_VIEW_TEXT]
+    return {"text": text, "format": "code"}
+
+
+def _notebook_markdown(path: Path) -> str:
+    """A notebook as Markdown: markdown cells as they are, code in fenced blocks,
+    text outputs as plain blocks (images are left out)."""
+    try:
+        nb = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    lang = (nb.get("metadata", {}).get("kernelspec", {}) or {}).get("language", "python")
+    out = []
+    for cell in nb.get("cells", []):
+        src = "".join(cell.get("source", []))
+        if cell.get("cell_type") == "markdown":
+            out.append(src)
+            continue
+        out.append(f"```{lang}\n{src}\n```")
+        for o in cell.get("outputs", []) or []:
+            text = "".join(o.get("text", []) or o.get("data", {}).get("text/plain", []) or [])
+            if text.strip():
+                out.append(f"```text\n{text[:4000]}\n```")
+    return "\n\n".join(out)[:MAX_VIEW_TEXT]

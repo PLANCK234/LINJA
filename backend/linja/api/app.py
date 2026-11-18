@@ -320,6 +320,20 @@ def create_app(
             lambda: services.library_download_many(ctx, c, course_id, body.category, body.folder)
         )
 
+    @app.get("/api/assignments/{aid}/area/{area}", dependencies=[Auth])
+    def area_files(aid: int, area: str, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.area_files(c, aid, area))  # type: ignore[no-any-return]
+
+    @app.get("/api/view", dependencies=[Auth])
+    def view(
+        kind: str, id: int, area: str = "", path: str = "", text: bool = False, c: sqlite3.Connection = Conn
+    ) -> Any:
+        """A file for the in-app viewer (raw bytes, or extracted text with text=true)."""
+        target = _call(lambda: services.view_path(c, kind, id, area, path))
+        if text:
+            return services.view_text(target)
+        return FileResponse(target, content_disposition_type="inline")
+
     @app.get("/api/library/{file_id}/pdf", dependencies=[Auth])
     def library_pdf(file_id: int, c: sqlite3.Connection = Conn) -> FileResponse:
         """Slides are read inside LINJA (REQUIREMENTS §4.9); everything else opens in a folder."""

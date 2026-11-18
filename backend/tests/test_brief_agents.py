@@ -602,3 +602,23 @@ def test_main_analysis_hears_the_student(client: TestClient, ctx: services.Conte
     analysis_prompt = next(p for p in ctx.extra["backend"].chat.prompts if "Analyse ONE assignment" in p)
     assert "From the student (trusted)" in analysis_prompt
     assert "777" in analysis_prompt and "I will upload it myself." in analysis_prompt
+
+
+def test_viewer_reads_inside_the_assignment_only(client: TestClient, ctx: services.Context) -> None:
+    aid = _local(client)
+    adir = Path(ctx.connect().execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()[0])
+    att = adir / "source" / "attachments"
+    att.mkdir(parents=True, exist_ok=True)
+    (att / "notes.md").write_text("# Hi $x^2$", encoding="utf-8")
+    nb = {"cells": [{"cell_type": "markdown", "source": ["## Title"]},
+                    {"cell_type": "code", "source": ["1+1"], "outputs": [{"text": ["2"]}]}]}  # fmt: skip
+    (att / "run.ipynb").write_text(json.dumps(nb), encoding="utf-8")
+    files = client.get(f"/api/assignments/{aid}/area/attachments", headers=H).json()
+    assert {f["path"] for f in files} == {"notes.md", "run.ipynb"}
+    raw = client.get(f"/api/view?kind=assignment&id={aid}&area=attachments&path=notes.md", headers=H)
+    assert raw.status_code == 200 and raw.text == "# Hi $x^2$"
+    md = client.get(f"/api/view?kind=assignment&id={aid}&area=attachments&path=run.ipynb&text=true", headers=H).json()
+    assert md["format"] == "markdown" and "## Title" in md["text"] and "```python\n1+1\n```" in md["text"]
+    escape = client.get(f"/api/view?kind=assignment&id={aid}&area=attachments&path=../../../x", headers=H)
+    assert escape.status_code in (404, 422)
+    assert client.get(f"/api/view?kind=assignment&id={aid}&area=etc&path=x", headers=H).status_code == 422

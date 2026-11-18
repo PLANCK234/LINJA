@@ -39,18 +39,33 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
       <div className="chat-log" aria-live="polite">
         {(data ?? []).length === 0 && (
           <div className="chat-empty">
-            <AgentFace role="solver" mood="idle" size={48} />
+            <AgentFace role="main" mood="idle" size={48} />
             <p className="muted">{t("chat.empty")}</p>
           </div>
         )}
         {(data ?? []).map((m) =>
-          m.speaker === "main" ? (
-            // Main reports runs, errors and its own repairs (REQUIREMENTS §4.12).
-            <div key={m.id} className="msg msg-main">
-              <AgentFace role="main" mood="idle" size={28} />
+          m.speaker === "main" && m.kind === "instruction" ? (
+            // What Main told the Solver to do (REQUIREMENTS §4.12).
+            <div key={m.id} className="msg msg-order">
+              <span className="msg-who">{t("chat.toSolver")}</span>
+              <Rich text={m.body} />
+            </div>
+          ) : m.speaker === "main" ? (
+            <div key={m.id} className={`msg msg-main is-${m.status}`}>
+              <AgentFace role="main" mood={m.status === "pending" ? "working" : "idle"} size={32} />
               <div>
                 <span className="msg-who">{t("chat.main")}</span>
-                <Rich text={m.body} />
+                {m.status === "pending" ? (
+                  <span className="bubble bubble-main bubble-inline" aria-label={t("chat.thinking")}>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                ) : m.status === "failed" ? (
+                  <p>{t("chat.failed", { detail: m.body })}</p>
+                ) : (
+                  <Rich text={m.body} />
+                )}
                 <span className="msg-time">{localTime(m.created_at)}</span>
               </div>
             </div>

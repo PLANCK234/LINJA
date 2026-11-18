@@ -21,10 +21,11 @@ export function OpenFolder({
       .then(() => setState("done"))
       .catch(() => setState("failed"))
       .finally(() => window.setTimeout(() => setState("idle"), 1800));
+  // An icon, not a sentence on every row (owner, 2026-11-17); the words are the tooltip.
+  const words = state === "failed" ? t("folder.failed") : state === "done" ? t("folder.opened") : (label ?? t("folder.open"));
   return (
-    <button className={`button button-folder is-${state}`} type="button" onClick={open}>
+    <button className={`icon-button button-folder is-${state}`} type="button" onClick={open} title={words} aria-label={words}>
       <span className="folder-glyph" aria-hidden="true" />
-      {state === "failed" ? t("folder.failed") : state === "done" ? t("folder.opened") : (label ?? t("folder.open"))}
     </button>
   );
 }

@@ -1767,3 +1767,187 @@ a.stage-agent:hover .face {
 .brief-text.rich {
   white-space: normal;
 }
+
+/* ---- icon buttons ---- */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--space-6) + 2px);
+  height: calc(var(--space-6) + 2px);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background var(--duration-ui) var(--ease), color var(--duration-ui) var(--ease);
+}
+
+.icon-button:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.file-link {
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  text-align: left;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--color-text);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--color-border);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.file-link:hover {
+  text-decoration-color: var(--color-text);
+}
+
+/* ---- viewer: files as browser tabs ---- */
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: calc(var(--pdf-height) + var(--space-7));
+}
+
+.viewer-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.viewer-tab {
+  display: flex;
+  align-items: center;
+  max-width: var(--card-min-width);
+  border: 1px solid var(--color-border);
+  border-bottom: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+}
+
+.viewer-tab.is-active {
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: inset 0 2px 0 var(--color-primary);
+}
+
+.viewer-tab-title {
+  font: inherit;
+  font-size: var(--font-size-xs);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: var(--space-2) var(--space-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.viewer-tab-close {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-md);
+}
+
+.viewer-tab-close:hover {
+  color: var(--color-urgent);
+}
+
+.file-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 2px;
+  background: var(--color-text-muted);
+  flex: none;
+}
+
+.file-pdf {
+  background: var(--color-urgent);
+}
+
+.file-markdown,
+.file-code {
+  background: var(--agent-main);
+}
+
+.file-image {
+  background: var(--agent-teacher);
+}
+
+.viewer-pane {
+  border: 1px solid var(--color-border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  background: var(--color-surface);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  animation: rise var(--duration-ui) var(--ease) both;
+}
+
+.viewer-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+
+.viewer-frame {
+  width: 100%;
+  height: var(--pdf-height);
+  border: 0;
+  border-radius: var(--radius-control);
+}
+
+.viewer-image {
+  max-width: 100%;
+  border-radius: var(--radius-control);
+}
+
+.viewer-doc {
+  max-width: var(--reading-width);
+  font-size: var(--font-size-md);
+}
+
+.viewer-plain {
+  white-space: pre-wrap;
+}
+
+.viewer-code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-control);
+  padding: var(--space-3);
+  overflow: auto;
+  max-height: var(--pdf-height);
+}
+
+/* ---- chat: Main's orders to the Solver ---- */
+.msg-order {
+  align-self: center;
+  max-width: 90%;
+  font-size: var(--font-size-xs);
+  border: 1px dashed var(--agent-solver);
+  border-radius: var(--radius-card);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-2);
+}
+
+.msg-order .msg-who {
+  color: var(--agent-solver);
+}

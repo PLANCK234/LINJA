@@ -1,3 +1,5 @@
+import { viewQuery, type ViewSource } from "./viewer";
+
 /** Thin client for the LINJA backend. No business logic lives here (ARCHITECTURE §1). */
 
 export type Todo = {
@@ -199,6 +201,7 @@ export type Brief = {
 export type ChatMessage = {
   id: number;
   speaker: "user" | "solver" | "main";
+  kind?: "message" | "instruction";
   body: string;
   status: "pending" | "done" | "failed";
   created_at: string;
@@ -310,6 +313,14 @@ export const api = {
   brief: (id: number) => call<Brief>("GET", `/api/assignments/${id}/brief`),
   translate: (id: number) => call<Brief>("POST", `/api/assignments/${id}/translate`),
   agents: () => call<Agents>("GET", "/api/agents"),
+  areaFiles: (id: number, area: string) => call<{ path: string; size: number }[]>("GET", `/api/assignments/${id}/area/${area}`),
+  viewText: (src: ViewSource) => call<{ text: string; format: string }>("GET", `/api/view?${viewQuery(src)}&text=true`),
+  viewBlob: async (src: ViewSource): Promise<string> => {
+    const res = await fetch(`/api/view?${viewQuery(src)}`, { headers: { Authorization: `Bearer ${token()}` } });
+    if (res.status === 401) throw new AuthError();
+    if (!res.ok) throw new Error(res.statusText);
+    return URL.createObjectURL(await res.blob());
+  },
   libraryDownload: (fileId: number) => call<{ path: string }>("POST", `/api/library/${fileId}/download`),
   libraryDownloadMany: (courseId: number, category: string, folder?: string) =>
     call<{ queued: number }>("POST", `/api/courses/${courseId}/library/download`, { category, folder }),
