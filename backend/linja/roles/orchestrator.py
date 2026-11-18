@@ -925,6 +925,62 @@ class Orchestrator:
         record_event(self.conn, "teacher_reviewed", "run", run_id, round=revisions + 1, revise=teacher.wants_revision)
         return teacher
 
+    def _compile_distill(
+        self,
+        run_id: int,
+        aid: int,
+        adir: Path,
+        assignment_text: str,
+        pack: loader.Pack,
+        review: StatusReview,
+        vdir: Path | None,
+        teacher: TeacherReview | None,
+    ) -> str:
+        """Everything the Coach needs to teach this assignment well, in budgeted sections
+        (owner, 2026-11-17: distillation needs substance). Archived with the run."""
+        from linja.brief import attachment_documents
+        from linja.packs.compiler import PromptCompiler
+
+        rdir = adir / ".linja" / "runs" / str(run_id)
+        pc = PromptCompiler(coach_role.distill_task(t("ai.output_language"), pack.distill))
+        pc.add_data("Assignment", assignment_text, 20_000)
+        for name, text in attachment_documents(adir):
+            pc.add_data(f"Assignment instructions: {name}", text, 30_000)
+        analysis_file = rdir / "analysis.json"
+        if analysis_file.is_file():
+            analysis = json.loads(analysis_file.read_text(encoding="utf-8"))
+            rubric = "\n\n".join(q.get("quote", "") for q in analysis.get("rubric_excerpts", []))
+            pc.add_data("Grading criteria quoted from the course", rubric, 10_000)
+            relevant = [str(i) for i in analysis.get("relevant_materials", [])]
+            course_dir = adir.parent
+            by_id = {str(e["id"]): e for e in read_index(course_dir)}
+            for fid in relevant:
+                e = by_id.get(fid)
+                if e is not None:
+                    pc.add_data(f"Course material: {e['title']}", text_of(course_dir, int(fid)), 25_000)
+        status_text = json.dumps(
+            {"status": review.final, "summary": review.summary, "unfinished": review.unfinished}, ensure_ascii=False
+        )
+        pc.add_data("Solver report", status_text, 5_000)
+        if teacher is not None:
+            # REQUIREMENTS §4.6: "where marks are easily lost" draws on the Teacher's view.
+            pc.add_data("Teacher review", teacher.feedback_text(), 10_000)
+        if vdir is not None:
+            for title, text in deliverable_sections(vdir, budget=120_000):
+                pc.add_data(title, text, 60_000)
+        course_id = self.conn.execute("SELECT course_id FROM assignment WHERE id = ?", (aid,)).fetchone()[0]
+        points = self.conn.execute(
+            "SELECT chapter, title, body FROM knowledge_point WHERE course_id = ? ORDER BY importance DESC LIMIT 40",
+            (course_id,),
+        ).fetchall()
+        if points:
+            pc.add_data(
+                "Course knowledge points (from the course knowledge base)",
+                "\n\n".join(f"### {p['chapter']} / {p['title']}\n{p['body']}" for p in points),
+                30_000,
+            )
+        return pc.archive(rdir / "distill_prompt.md")
+
     def _distill_and_finish(
         self,
         run_id: int,
@@ -937,16 +993,8 @@ class Orchestrator:
         vdir: Path | None,
         teacher: TeacherReview | None = None,
     ) -> RunOutcome:
-        status_text = json.dumps(
-            {"status": review.final, "summary": review.summary, "unfinished": review.unfinished}, ensure_ascii=False
-        )
-        distill_sections = [("Assignment", assignment_text), ("Solver report", status_text)]
-        if teacher is not None:
-            # REQUIREMENTS §4.6: "where marks are easily lost" draws on the Teacher's view.
-            distill_sections.append(("Teacher review", teacher.feedback_text()))
-        if vdir is not None:
-            distill_sections += deliverable_sections(vdir)
-        text, usage = coach_role.distill(self.coach, distill_sections, pack.distill, t("ai.output_language"))
+        prompt = self._compile_distill(run_id, aid, adir, assignment_text, pack, review, vdir, teacher)
+        text, usage = coach_role.distill(self.coach, prompt)
         self.usage.add(usage)
         learn = adir / "learn"
         learn.mkdir(exist_ok=True)

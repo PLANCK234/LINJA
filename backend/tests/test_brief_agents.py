@@ -535,3 +535,30 @@ def test_notebooks_reach_reviewers_as_text(tmp_path: Path) -> None:
     (tmp_path / "run.ipynb").write_text(json.dumps(nb), encoding="utf-8")
     ((title, text),) = deliverable_sections(tmp_path)
     assert title.endswith("run.ipynb") and "print(1+1)" in text and "[output]\n2" in text and "# Results" in text
+
+
+def test_prompt_compiler_budgets_and_keeps_trust_apart() -> None:
+    from linja.packs.compiler import PromptCompiler
+
+    pc = PromptCompiler("TASK", total_budget=150)
+    pc.add_trusted("From the student", "use my ID 1")
+    pc.add_data("A", "a" * 100, budget=80).add_data("B", "b" * 100, budget=100).add_data("C", "c" * 10, budget=10)
+    sections = pc.sections()
+    assert [t for t, _ in sections] == ["A", "B"]  # C no longer fits the total
+    assert sections[0][1].startswith("a" * 80) and "[...truncated]" in sections[0][1]
+    assert len(sections[1][1].split("\n")[0]) == 70  # what is left of the total
+    prompt = pc.compile()
+    assert prompt.index("use my ID 1") < prompt.index("course-data-")
+
+
+def test_distillation_gets_the_whole_picture(client: TestClient, ctx: services.Context) -> None:
+    aid = _local(client, "Prove the identity.")
+    adir = Path(ctx.connect().execute("SELECT dir FROM assignment WHERE id = ?", (aid,)).fetchone()[0])
+    (adir / "source" / "attachments").mkdir(parents=True, exist_ok=True)
+    (adir / "source" / "attachments" / "Brief.md").write_text("Use Euler's formula.", encoding="utf-8")
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    prompt = (adir / ".linja" / "runs" / "1" / "distill_prompt.md").read_text(encoding="utf-8")
+    for part in ("Worked solution walkthrough", "Assignment instructions: Brief.md", "Use Euler's formula.",
+                 "Solver report", "Deliverable: a.md", "LaTeX"):  # fmt: skip
+        assert part in prompt, part

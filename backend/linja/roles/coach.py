@@ -10,29 +10,38 @@ from typing import Any
 from linja.backends import BackendError, ChatBackend, Usage
 from linja.packs.loader import data_block
 
-DISTILL_TASK = """You are the Coach role of LINJA. Write study material for the student from a completed assignment.
-Do not run any commands. Write in {language}, in Markdown. Keep it concise and useful for review.
+DISTILL_TASK = """You are the Coach role of LINJA. Write the study material for this assignment so the
+student truly learns what it teaches, not a summary. Do not run any commands. Write in {language}, in
+Markdown; write all mathematics in LaTeX between $...$ (inline) or $$...$$ (display); quote code in fenced
+blocks. Use the course material provided (slides, knowledge points) and cite it by name where it helps.
 
-Cover, with a heading for each:
-1. What this assignment tests.
-2. Prerequisite knowledge.
-3. Approach and key decisions in the solution.
-4. Where marks are easily lost.
-5. What you learn from it, plus 2-3 self-test questions (answers at the end).
+Write these sections, each with a heading, in this order:
+1. What this assignment tests: the concepts and skills, and where they sit in the course.
+2. Prerequisites: the definitions, theorems and formulas needed, each stated precisely with a one-line
+   intuition.
+3. Worked solution walkthrough: go through the actual solution step by step - what is computed or built,
+   why each key decision was made, the important formulas or code, and how the results were checked.
+4. Where marks are lost: concrete pitfalls, including every issue the Teacher raised and what fixes it.
+5. Connections: which lectures or slides cover each part, and how this links to other course topics.
+6. Self-test: 4-6 questions from recall to transfer, with full answers and explanations at the end.
+7. What to review next.
 
-Be honest about anything the solution did not complete; do not present unfinished parts as done.
-Write all mathematics in LaTeX between $...$ (inline) or $$...$$ (display); the student's app renders it.
+Aim for 1200-2500 words. Be honest about anything the solution did not complete; do not present unfinished
+parts as done.
 {pack_guidance}"""
 
 
-def distill(chat: ChatBackend, sections: list[tuple[str, str]], pack_guidance: str, language: str) -> tuple[str, Usage]:
-    _, block = data_block(sections)
-    guidance = f"\nPack guidance:\n{pack_guidance.strip()}\n" if pack_guidance.strip() else ""
-    prompt = DISTILL_TASK.format(language=language, pack_guidance=guidance) + f"\n{block}\n"
+def distill(chat: ChatBackend, prompt: str) -> tuple[str, Usage]:
+    """The prompt comes from the prompt compiler (packs/compiler.py)."""
     result = chat.complete(prompt)
     if not result.text.strip():
         raise BackendError("distillation returned empty text")
     return result.text, result.usage
+
+
+def distill_task(language: str, pack_guidance: str) -> str:
+    guidance = f"\nPack guidance:\n{pack_guidance.strip()}\n" if pack_guidance.strip() else ""
+    return DISTILL_TASK.format(language=language, pack_guidance=guidance)
 
 
 # ---------------------------------------------------------------- knowledge base
