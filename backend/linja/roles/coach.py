@@ -227,3 +227,44 @@ def translate(chat: ChatBackend, title: str, text: str) -> tuple[dict[str, Any],
     if not str(data.get("text_zh", "")).strip():
         raise BackendError("translation returned empty text")
     return data, usage
+
+
+# ---------------------------------------------------------------- course chat
+# REQUIREMENTS §4.10.0: the course window. The student's messages are their own
+# requests (trusted); course text sits in the data block.
+
+COURSE_CHAT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["reply", "open_slides", "learn"],
+    "properties": {
+        "reply": _TEXT,
+        "open_slides": {"type": "array", "items": {"type": "integer"}},
+        "learn": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["wanted", "focus"],
+            "properties": {"wanted": {"type": "boolean"}, "focus": _TEXT},
+        },
+    },
+}
+
+
+def course_chat(
+    chat: ChatBackend,
+    course: str,
+    sections: list[tuple[str, str]],
+    history: list[tuple[str, str]],
+    language: str,
+) -> tuple[dict[str, Any], Usage]:
+    _, block = data_block(sections)
+    names = {"user": "Student", "coach": "Coach", "main": "Main"}
+    talk = "\n\n".join(f"{names.get(who, who)}: {text}" for who, text in history[-20:])
+    task = prompts.coach("chat", language=language, course=course)
+    result = chat.complete(f"{task}\n\n{block}\n\n## Conversation\n\n{talk}\n", COURSE_CHAT_SCHEMA)
+    data = result.data if isinstance(result.data, dict) else None
+    if data is None:  # a backend without structured output: keep the text, do nothing else
+        data = {"reply": str(result.text), "open_slides": [], "learn": {"wanted": False, "focus": ""}}
+    if not str(data.get("reply", "")).strip():
+        raise BackendError("empty reply")
+    return data, result.usage

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CourseStudyPage } from "./pages/CourseStudy";
 import { t } from "./i18n";
 import { AssignmentDetailPage } from "./pages/AssignmentDetail";
 import { AssignmentsPage } from "./pages/Assignments";
@@ -45,6 +46,9 @@ export function App() {
     document.documentElement.classList.add("pet-mode");
     return <PetPage />;
   }
+  // The course window (DESIGN 课程窗口) has no navigation either: chat and slides fill it.
+  const study = route.match(/^\/study\/(\d+)$/);
+  if (study?.[1]) return <CourseStudyPage id={Number(study[1])} />;
   if (onboarded === false)
     return (
       <main className="content">

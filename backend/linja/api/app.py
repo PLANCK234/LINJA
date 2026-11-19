@@ -366,6 +366,21 @@ def create_app(
     def learn(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return {"batch_id": _call(lambda: services.request_learning(c, course_id))}
 
+    # ---- the course window (REQUIREMENTS §4.10.0)
+    @app.get("/api/courses/{course_id}/chat", dependencies=[Auth])
+    def course_chat(course_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.course_chat_messages(c, course_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/chat", status_code=202, dependencies=[Auth])
+    def course_chat_post(course_id: int, body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        reply_id = _call(lambda: services.course_chat_post(c, course_id, body.text))
+        services.start_course_chat_reply(ctx, course_id, reply_id)
+        return {"reply_id": reply_id}
+
+    @app.get("/api/courses/{course_id}/slides", dependencies=[Auth])
+    def course_slides(course_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.course_slides(c, course_id)
+
     # ---- weekly packs and exam dates (REQUIREMENTS §4.10, 2026-11-19)
     @app.get("/api/courses/{course_id}/weekly", dependencies=[Auth])
     def weekly_packs(course_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:

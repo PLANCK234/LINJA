@@ -79,6 +79,7 @@
   --stage-row-compact: 104px;
   --highlighter: rgb(255 214 64 / 0.55); /* DESIGN 作业说明卡片 */
   --pdf-height: 78vh;
+  --study-chat-width: 420px;
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1); /* small overshoot for presses and wins (DESIGN §7) */
   --duration-loop: 2.4s;
   --progress-height: 3px;

@@ -2203,3 +2203,140 @@ a.stage-agent:hover .face {
   border-radius: var(--radius-control);
   background: var(--color-surface-2);
 }
+
+/* ---- the course window: Coach on the left, slides as tabs on the right (DESIGN 课程窗口) ---- */
+.study {
+  display: grid;
+  grid-template-columns: minmax(var(--card-min-width), var(--study-chat-width)) 1fr;
+  gap: var(--space-4);
+  height: 100vh;
+  padding: var(--space-4);
+  background: var(--gradient-page);
+  color: var(--color-text);
+}
+
+.study-chat,
+.study-slides {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-2);
+}
+
+.study-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.study-log {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.study-log .chat-log {
+  flex: 1;
+  max-height: none;
+}
+
+.study-slides .pdf-frame {
+  flex: 1;
+  height: auto;
+  margin-top: 0;
+}
+
+.study-pick {
+  margin-left: auto;
+  flex: none;
+}
+
+.study-picker {
+  overflow-y: auto;
+  padding-top: var(--space-2);
+}
+
+.quick-asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ask-chip {
+  font: inherit;
+  font-size: var(--font-size-xs);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+  transition: border-color var(--duration-ui) var(--ease);
+}
+
+.ask-chip:hover:not(:disabled) {
+  border-color: var(--color-text);
+}
+
+.msg-note {
+  color: var(--color-text-muted);
+  text-align: center;
+  margin: 0;
+}
+
+.msg-note .link-button {
+  margin: 0 var(--space-1);
+}
+
+@media (max-width: 900px) {
+  .study {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .study-slides {
+    order: -1;
+    min-height: var(--pdf-height);
+  }
+}
+
+.link-button {
+  font: inherit;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.link-button:hover {
+  color: var(--color-text-muted);
+}
+
+/* The Coach in the course window: like the Solver's bubble, in the Coach's colour. */
+.msg-coach {
+  align-self: flex-start;
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.msg-coach > div {
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--agent-coach);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-card) var(--radius-card) var(--radius-card) var(--radius-tag);
+}
+
+.msg-coach.is-failed > div {
+  border-left-color: var(--color-attention);
+  color: var(--color-text-muted);
+}

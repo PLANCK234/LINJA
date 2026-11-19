@@ -255,6 +255,16 @@ export type ChatMessage = {
   status: "pending" | "done" | "failed";
   created_at: string;
 };
+export type Slide = { id: number; title: string };
+export type CourseChatMessage = {
+  id: number;
+  speaker: "user" | "coach" | "main";
+  kind: "message" | "plan" | "open_slides" | "learning";
+  body: string;
+  status: "pending" | "done" | "failed";
+  created_at: string;
+  slides?: Slide[];
+};
 export type Profile = { name: string; student_id: string; email: string; notes: string };
 
 export type AgentState = {
@@ -386,6 +396,10 @@ export const api = {
     return URL.createObjectURL(await res.blob());
   },
   courses: () => call<Course[]>("GET", "/api/courses"),
+  courseSlides: (courseId: number) => call<Slide[]>("GET", `/api/courses/${courseId}/slides`),
+  courseChat: (courseId: number) => call<CourseChatMessage[]>("GET", `/api/courses/${courseId}/chat`),
+  sendCourseChat: (courseId: number, text: string) =>
+    call<{ reply_id: number }>("POST", `/api/courses/${courseId}/chat`, { text }),
   library: (courseId: number) => call<Library>("GET", `/api/courses/${courseId}/library`),
   libraryPreview: (fileId: number) =>
     call<{ id: number; title: string; path: string | null; text: string; truncated: boolean }>("GET", `/api/library/${fileId}`),

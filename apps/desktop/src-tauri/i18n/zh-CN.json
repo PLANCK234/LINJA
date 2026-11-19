@@ -11,6 +11,7 @@
   "tray.quit": "退出 LINJA",
   "window.dashboard": "LINJA",
   "window.canvas": "登录 Canvas",
+  "window.course": "LINJA · 课程",
   "notify.backend_starting": "正在启动 LINJA 后端。",
   "notify.backend_failed": "LINJA 后端启动失败。请确认已安装 uv，然后在托盘菜单里重新打开 LINJA。",
   "notify.backend_restarted": "LINJA 后端意外退出，已经重新启动。",

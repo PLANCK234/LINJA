@@ -48,6 +48,11 @@ class FakeCoach:
         self.wrong_cause = "misconception"
         self.plan_reply: dict[str, Any] | None = None  # Main's learning plan; None: Main unavailable
         self.questions_extra: list[dict[str, Any]] = []  # added to every questions reply
+        self.course_reply: dict[str, Any] = {  # the Coach in the course window
+            "reply": "Merge sort splits, sorts and merges (Week 1 overview).",
+            "open_slides": [],
+            "learn": {"wanted": False, "focus": ""},
+        }
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
         usage = Usage(input_tokens=self.tokens, output_tokens=self.tokens)
@@ -67,6 +72,9 @@ class FakeCoach:
         elif schema is coach.CHECK_SCHEMA:
             self.calls.append("check")
             data = {"items": [self._checked(sec) for sec in prompt.split("### Item ")[1:]]}
+        elif schema is coach.COURSE_CHAT_SCHEMA:
+            self.calls.append("course_chat")
+            data = self.course_reply
         elif schema is main_role.PLAN_SCHEMA:
             self.calls.append("plan")
             if self.plan_reply is None:

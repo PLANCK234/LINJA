@@ -474,3 +474,69 @@ def test_learning_settings_can_be_switched(client: TestClient) -> None:
     assert r.status_code == 200, r.text
     learning = r.json()["learning"]
     assert learning["run_code"] is False and learning["external"] is False and "python" in learning["runtimes"]
+
+
+# ------------------------------------------------------------------ course window
+
+
+def test_course_chat_answers_opens_slides_and_queues_practice(
+    client: TestClient, ctx: services.Context, tmp_path: Path
+) -> None:
+    conn = ctx.connect()
+    course_id, changed = _course_with_library(conn, tmp_path)
+    batches.run_batch(conn, batches.request(conn, course_id, "materials_changed", changed), FakeCoach())
+    slide = conn.execute("SELECT id FROM course_file WHERE title = 'Lecture 1.pdf'").fetchone()[0]
+    # Without Main every PDF is filed as slides for now (REQUIREMENTS §4.9).
+    assert slide in [s["id"] for s in client.get(f"/api/courses/{course_id}/slides", headers=H).json()]
+    fake = FakeCoach()
+    fake.course_reply = {
+        "reply": "See the merge step.",
+        "open_slides": [slide, 99999],  # an id that is not a slide of this course is ignored
+        "learn": {"wanted": True, "focus": "fill-in questions on merge sort"},
+    }
+    seen: list[str] = []
+    real = fake.complete
+
+    def spy(prompt: str, schema: dict[str, Any] | None = None) -> Any:
+        seen.append(prompt)
+        return real(prompt, schema)
+
+    fake.complete = spy  # type: ignore[method-assign]
+    ctx.backend_factory = lambda cfg, scratch: fake
+    r = client.post(f"/api/courses/{course_id}/chat", json={"text": "What does merge sort do?"}, headers=H)
+    assert r.status_code == 202
+    msgs = client.get(f"/api/courses/{course_id}/chat", headers=H).json()
+    assert [(m["speaker"], m["kind"], m["status"]) for m in msgs] == [
+        ("user", "message", "done"),
+        ("coach", "message", "done"),
+        ("coach", "open_slides", "done"),
+        ("coach", "learning", "done"),
+    ]
+    assert msgs[1]["body"] == "See the merge step." and msgs[2]["slides"] == [{"id": slide, "title": "Lecture 1.pdf"}]
+    batch = conn.execute("SELECT * FROM learning_batch WHERE status = 'pending'").fetchone()
+    assert batch["reason"] == "user" and batch["focus"] == "fill-in questions on merge sort"
+    prompt = seen[-1]
+    assert "Merge sort" in prompt and f"{slide}: Lecture 1.pdf" in prompt  # related points and the slide list
+    assert "Student: What does merge sort do?" in prompt
+
+
+def test_course_chat_failure_is_shown(client: TestClient, ctx: services.Context, tmp_path: Path) -> None:
+    conn = ctx.connect()
+    course_id, _ = _course_with_library(conn, tmp_path)
+
+    class Broken(FakeCoach):
+        def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> Any:
+            raise RuntimeError("offline")
+
+    ctx.backend_factory = lambda cfg, scratch: Broken()
+    client.post(f"/api/courses/{course_id}/chat", json={"text": "hi"}, headers=H)
+    last = client.get(f"/api/courses/{course_id}/chat", headers=H).json()[-1]
+    assert last["status"] == "failed" and "offline" in last["body"]
+    assert client.post("/api/courses/999/chat", json={"text": "hi"}, headers=H).status_code == 404
+
+
+def test_retrieval_matches_english_and_chinese() -> None:
+    from linja.learning import retrieve
+
+    assert {"merge", "sort"} <= retrieve.terms("How does Merge Sort work?")
+    assert "归并" in retrieve.terms("归并排序怎么做") and "the" not in retrieve.terms("the")

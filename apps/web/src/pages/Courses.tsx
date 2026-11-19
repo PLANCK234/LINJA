@@ -1,6 +1,6 @@
 import { Rich } from "../components/Rich";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Course, type Exam, type Knowledge, type Library, type Question, type WeeklyPack } from "../api";
+import { api, inShell, type Course, type Exam, type Knowledge, type Library, type Question, type WeeklyPack } from "../api";
 import { OpenFolder } from "../components/OpenFolder";
 import { openFile } from "../viewer";
 import { localDate, localTime, t } from "../i18n";
@@ -71,7 +71,18 @@ export function CoursePage({ id }: { id: number }) {
       <p className="small">
         <a href="#/courses">{t("course.back")}</a>
       </p>
-      <h1>{lib.data.course.code}</h1>
+      <div className="card-row">
+        <h1>{lib.data.course.code}</h1>
+        {/* The shell opens linja://window/... as a window of its own; a browser opens a tab. */}
+        <a
+          className="button button-primary"
+          href={inShell() ? `linja://window/courses/${id}` : `#/study/${id}`}
+          target={inShell() ? undefined : "_blank"}
+          rel="noreferrer"
+        >
+          {t("course.openWindow")}
+        </a>
+      </div>
       <p className="muted">{lib.data.course.name}</p>
       <div className="section">
         <div className="segmented" role="tablist">
@@ -258,7 +269,7 @@ function LabFolders({ courseId, category, files }: { courseId: number; category:
   );
 }
 
-function PdfViewer({ id }: { id: number }) {
+export function PdfViewer({ id }: { id: number }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {

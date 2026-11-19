@@ -1,6 +1,6 @@
-//! The three windows (ARCHITECTURE §14): Dashboard, desktop pet, Canvas login.
-//! Windows hold no business logic (rule 7): they load the Dashboard web app from the
-//! local backend, and the pet only renders what /api/pet decides.
+//! The windows (ARCHITECTURE §14): Dashboard, desktop pet, Canvas login, and one window
+//! per course (REQUIREMENTS §4.10.0). Windows hold no business logic (rule 7): they load the
+//! Dashboard web app from the local backend, and the pet only renders what /api/pet decides.
 //!
 //! Tauri notes (docs.rs, tauri 2.12.6): creating windows from synchronous event
 //! handlers deadlocks on Windows, so callers spawn a thread; `cookies_for_url` returns
@@ -66,6 +66,14 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             thread::spawn(move || connect_canvas(&app));
             return false;
         }
+        // linja://window/courses/<id>: the course window (REQUIREMENTS §4.10.0).
+        if url.scheme() == "linja" && url.host_str() == Some("window") {
+            if let Some(id) = course_window_id(url) {
+                let app = app.clone();
+                thread::spawn(move || show_course(&app, id));
+            }
+            return false;
+        }
         if url.scheme() == "linja" {
             let route = url.path().to_string();
             let app = app.clone();
@@ -106,6 +114,45 @@ pub fn show_dashboard(app: &AppHandle, route: &str) {
                 .effects([Effect::Mica, Effect::Acrylic])
                 .build(),
         )
+        .on_navigation(intercept_open(app.clone()))
+        .build();
+    if let Err(err) = built {
+        notify::send(app, &format!("{err}"));
+    }
+}
+
+// ---------------------------------------------------------------- course
+
+/// The course id in linja://window/courses/<id>.
+fn course_window_id(url: &Url) -> Option<u64> {
+    url.path()
+        .strip_prefix("/courses/")?
+        .trim_end_matches('/')
+        .parse()
+        .ok()
+}
+
+/// One window per course: the Coach on the left, the course's slides as tabs on the
+/// right (DESIGN 课程窗口). Opening it again brings the existing window forward.
+pub fn show_course(app: &AppHandle, course_id: u64) {
+    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+        return;
+    };
+    let label = format!("course-{course_id}");
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let Ok(url) = page_url(&ep, &format!("/study/{course_id}"), "") else {
+        return;
+    };
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+        .data_directory(webview_data_dir())
+        .title(t("window.course"))
+        .inner_size(1320.0, 860.0)
+        .min_inner_size(420.0, 520.0)
         .on_navigation(intercept_open(app.clone()))
         .build();
     if let Err(err) = built {
@@ -324,5 +371,19 @@ fn watch_login(app: AppHandle, window: WebviewWindow, base: Url, ep: Endpoint) {
             Err(err) => notify::send(&app, &t_with("notify.canvas_failed", &[("detail", &err)])),
         }
         return;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn course_window_links_name_a_course() {
+        let id = |u: &str| course_window_id(&u.parse::<Url>().unwrap());
+        assert_eq!(id("linja://window/courses/12"), Some(12));
+        assert_eq!(id("linja://window/courses/12/"), Some(12));
+        assert_eq!(id("linja://window/courses/x"), None);
+        assert_eq!(id("linja://window/settings"), None);
     }
 }

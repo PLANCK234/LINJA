@@ -1300,6 +1300,157 @@ def delete_course_exam(conn: sqlite3.Connection, course_id: int, exam_id: int) -
     return course_exams(conn, course_id)
 
 
+# ------------------------------------------------- course window: Coach chat
+
+
+def course_slides(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
+    """Slides that open inside LINJA (PDF in the slides category), for the course window."""
+    return [
+        {"id": r["id"], "title": r["title"]}
+        for r in conn.execute(
+            "SELECT id, title FROM course_file WHERE course_id = ? AND category = 'slides' AND path IS NOT NULL "
+            "AND lower(path) LIKE '%.pdf' ORDER BY location COLLATE NOCASE, title COLLATE NOCASE",
+            (course_id,),
+        )
+    ]
+
+
+def course_chat_messages(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
+    _course(conn, course_id)
+    titles = {s["id"]: s["title"] for s in course_slides(conn, course_id)}
+    out = []
+    for r in conn.execute(
+        "SELECT id, speaker, kind, body, status, created_at FROM course_chat WHERE course_id = ? ORDER BY id",
+        (course_id,),
+    ):
+        m = dict(r)
+        if m["kind"] == "open_slides":
+            ids = [int(i) for i in json.loads(m["body"] or "[]")]
+            m["slides"] = [{"id": i, "title": titles.get(i, "")} for i in ids if i in titles]
+        out.append(m)
+    return out
+
+
+def course_chat_post(conn: sqlite3.Connection, course_id: int, text: str) -> int:
+    text = text.strip()
+    if not text:
+        raise ValueError("empty message")
+    if len(text) > MAX_CHAT_CHARS:
+        raise ValueError(f"message longer than {MAX_CHAT_CHARS} characters")
+    _course(conn, course_id)
+    now = db.utcnow()
+    conn.execute(
+        "INSERT INTO course_chat (course_id, speaker, body, created_at) VALUES (?, 'user', ?, ?)",
+        (course_id, text, now),
+    )
+    cur = conn.execute(
+        "INSERT INTO course_chat (course_id, speaker, body, status, created_at) VALUES (?, 'coach', '', 'pending', ?)",
+        (course_id, now),
+    )
+    db.record_event(conn, "course_chat", "course", course_id, speaker="user")
+    return int(cur.lastrowid or 0)
+
+
+def start_course_chat_reply(ctx: Context, course_id: int, reply_id: int) -> None:
+    """On a thread of its own, like the assignment chat: the window stays responsive."""
+    if ctx.run_inline:
+        course_chat_reply(ctx, course_id, reply_id)
+        return
+    threading.Thread(
+        target=course_chat_reply, args=(ctx, course_id, reply_id), name=f"linja-course-chat-{course_id}", daemon=True
+    ).start()
+
+
+def course_chat_reply(ctx: Context, course_id: int, reply_id: int) -> None:
+    """The Coach answers from the knowledge base and the course text (REQUIREMENTS
+    §4.10.0), may open slides next to the chat, and may queue a learning batch."""
+    from linja.i18n import t
+    from linja.learning import batches, practice, retrieve
+    from linja.roles import coach
+
+    conn = ctx.connect()
+    try:
+        course = _course(conn, course_id)
+        history = [
+            (r["speaker"], r["body"])
+            for r in conn.execute(
+                "SELECT speaker, body FROM course_chat WHERE course_id = ? AND status = 'done' AND kind IN "
+                "('message', 'plan') ORDER BY id",
+                (course_id,),
+            )
+        ]
+        question = next((body for who, body in reversed(history) if who == "user"), "")
+        # The last few turns help find what "this" refers to.
+        recent = " ".join(body for who, body in history[-4:] if who == "user")
+        sections: list[tuple[str, str]] = []
+        points = retrieve.related_points(conn, course_id, f"{question} {recent}")
+        if points:
+            listed = "\n\n".join(
+                f"#### {p['title']} ({p['chapter']}; source: {p['source_hint']})\n{p['body'][:1200]}" for p in points
+            )
+            sections.append(("Related knowledge points", listed))
+        for p in retrieve.passages(conn, course, f"{question} {recent}"):
+            sections.append((f"Passage from file {p['id']}: {p['title']} (part {p['part']})", p["text"]))
+        slides = course_slides(conn, course_id)
+        sections.append(
+            (
+                "Slides that can be opened (id: title)",
+                "\n".join(f"{s['id']}: {s['title']}" for s in slides[:200]) or "(none)",
+            )
+        )
+        mistakes = conn.execute(
+            "SELECT q.stem, q.source_hint, ri.analysis FROM review_item ri JOIN question q ON q.id = ri.question_id "
+            "WHERE q.course_id = ? AND ri.graduated = 0 AND ri.cause = 'misconception' ORDER BY ri.updated_at DESC "
+            "LIMIT 6",
+            (course_id,),
+        ).fetchall()
+        if mistakes:
+            listed = "\n".join(
+                f"- {m['source_hint']}: {m['stem'][:200]} | analysis: {m['analysis'][:300] or '-'}" for m in mistakes
+            )
+            sections.append(("The student's open mistakes", listed))
+        exams = practice.upcoming_exams(conn, datetime.now(UTC), course_id, days=60)
+        if exams:
+            sections.append(("Upcoming exams", "\n".join(f"- {e['title']}: {e['at'][:10]}" for e in exams)))
+        cfg = ctx.load_config()
+        try:
+            answer, _ = coach.course_chat(
+                ctx.backend(cfg, "coach"), course["name"], sections, history, t("ai.output_language")
+            )
+        except Exception as err:  # noqa: BLE001 - shown in the chat; the conversation goes on
+            conn.execute(
+                "UPDATE course_chat SET body = ?, status = 'failed' WHERE id = ?",
+                (f"{type(err).__name__}: {err}"[:500], reply_id),
+            )
+            db.record_event(conn, "course_chat", "course", course_id, speaker="coach", failed=True)
+            return
+        conn.execute(
+            "UPDATE course_chat SET body = ?, status = 'done' WHERE id = ?",
+            (str(answer["reply"])[:20_000], reply_id),
+        )
+        known = {s["id"] for s in slides}
+        wanted = [int(i) for i in answer.get("open_slides") or [] if isinstance(i, int) and i in known][:3]
+        now = db.utcnow()
+        if wanted:
+            conn.execute(
+                "INSERT INTO course_chat (course_id, speaker, kind, body, created_at) "
+                "VALUES (?, 'coach', 'open_slides', ?, ?)",
+                (course_id, json.dumps(wanted), now),
+            )
+        learn = answer.get("learn") or {}
+        if isinstance(learn, dict) and learn.get("wanted"):
+            focus = str(learn.get("focus") or "").strip()[:600]
+            batches.request(conn, course_id, "user", [], focus)
+            conn.execute(
+                "INSERT INTO course_chat (course_id, speaker, kind, body, created_at) "
+                "VALUES (?, 'coach', 'learning', ?, ?)",
+                (course_id, focus, now),
+            )
+        db.record_event(conn, "course_chat", "course", course_id, speaker="coach")
+    finally:
+        conn.close()
+
+
 # ------------------------------------------------- brief, folders, workbench
 
 
