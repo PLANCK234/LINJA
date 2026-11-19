@@ -168,6 +168,15 @@ class FakeChat:
             reply = self.teacher[min(self.teacher_calls, len(self.teacher) - 1)]
             self.teacher_calls += 1
             return ChatResult(json.dumps(reply), reply, Usage(7, 0, 3, 0))
+        if schema is not None and "items" in schema.get("properties", {}) and "Sort a course" in prompt:
+            import re
+
+            items = re.findall(r"### Item (\S+)\n\nname: ([^\n]*)\nlocation: ([^\n]*)", prompt)
+            from tests.test_library import fake_main_classify
+
+            got = fake_main_classify([{"key": k, "name": n, "location": loc} for k, n, loc in items])
+            reply = {"items": [{"key": k, "category": c} for k, c in got.items()]}
+            return ChatResult(json.dumps(reply), reply, Usage(1, 0, 1, 0))
         if schema is not None and "action" in schema.get("properties", {}):
             import re
 

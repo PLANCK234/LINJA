@@ -24,7 +24,7 @@ from typing import Any
 
 from linja.core.db import record_event, utcnow
 from linja.i18n import t
-from linja.library.catalog import CATEGORIES, classify_by_rule, folder_name, subfolder
+from linja.library.catalog import CATEGORIES, classify_by_rule, fallback_category, folder_name, subfolder
 from linja.sources import html_text
 from linja.sources.canvas_api import CanvasClient, CanvasError, ErrorKind
 from linja.workspace import paths
@@ -277,11 +277,45 @@ ON_DEMAND = "on_demand"  # listed with a link; downloaded when the student (or a
 DOWNLOADABLE = (ON_DEMAND, "media", "too_large", "download_failed")
 
 
+def _pre_classify(
+    items: dict[tuple[str, str], Item],
+    rows: dict[tuple[str, str], sqlite3.Row | None],
+    classify: Classifier | None,
+    report: LibraryReport,
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """One Main call for every file that has no settled category yet."""
+    todo = [
+        (key, item)
+        for key, item in items.items()
+        if item.body is None
+        and classify_by_rule(item.kind, item.title, item.location) is None
+        and (rows[key] is None or rows[key]["classified_by"] == "pending")
+    ]
+    if not todo or classify is None:
+        return {}
+    asks = [
+        {"key": f"pre:{n}", "name": item.title, "location": item.location,
+         "text": f"(type: {item.content_type or '?'}, size: {item.size or '?'} bytes; not downloaded)"}
+        for n, (_, item) in enumerate(todo)
+    ]  # fmt: skip
+    try:
+        answers = classify(asks)
+    except Exception as err:  # noqa: BLE001 - best effort; the fallback places files until next sync
+        report.problems.append(f"classify: {type(err).__name__}: {err}"[:300])
+        return {}
+    out = {}
+    for n, (key, _) in enumerate(todo):
+        cat = answers.get(f"pre:{n}")
+        if cat in CATEGORIES:
+            out[key] = (cat, "main")
+    return out
+
+
 def _known_category(row: sqlite3.Row | None, item: Item) -> tuple[str, str]:
     if row is not None and row["classified_by"] != "pending":
         return row["category"], row["classified_by"]
     rule = classify_by_rule(item.kind, item.title, item.location)
-    return (rule, "rule") if rule else ("other", "pending")
+    return (rule, "rule") if rule else (fallback_category(item.title), "pending")
 
 
 def _download_now(row: sqlite3.Row | None, item: Item, category: str) -> bool:
@@ -350,8 +384,9 @@ def migrate_categories(conn: sqlite3.Connection, course_id: int, lib: Path) -> i
             old_dirs.add(src.parent)
             path = str(_place(lib, cat, src, subfolder(cat, r["kind"], r["location"])))
             moved += 1
-        conn.execute("UPDATE course_file SET category = ?, path = ?, updated_at = ? WHERE id = ?",
-                     (cat, path, utcnow(), r["id"]))  # fmt: skip
+        # Placed provisionally; Main re-judges it in this same sync (classified_by = pending).
+        conn.execute("UPDATE course_file SET category = ?, path = ?, classified_by = 'pending', updated_at = ? "
+                     "WHERE id = ?", (cat, path, utcnow(), r["id"]))  # fmt: skip
     for d in sorted(old_dirs, key=lambda p: len(p.parts), reverse=True):
         try:
             d.rmdir()  # only if empty: never removes anything a student put there
@@ -395,10 +430,15 @@ def sync_library(
     col.collect(course_raw, assignments, now)
 
     cid = int(course["id"])
+    # Main judges new files before LINJA decides what to download (owner, 2026-11-19):
+    # only what Main calls slides comes down now. Names and places are what it sees.
+    rows = {key: _row(conn, cid, item) for key, item in col.items.items()}
+    judged = _pre_classify(col.items, rows, classify, report)
+
     fresh: list[tuple[Item, sqlite3.Row | None]] = []
-    for item in col.items.values():
-        row = _row(conn, cid, item)
-        known = _known_category(row, item)
+    for key, item in col.items.items():
+        row = rows[key]
+        known = judged.get(key) or _known_category(row, item)
         if item.skipped_reason == "locked" or (item.body is None and not _download_now(row, item, known[0])):
             # REQUIREMENTS §4.9 (2026-11-17): only slides are downloaded during sync; every
             # other file is listed with its Canvas link and downloaded when asked for.
@@ -431,6 +471,10 @@ def sync_library(
         if row is not None and row["classified_by"] != "pending":
             decided[i] = (row["category"], row["classified_by"])  # keep the category of earlier versions
             continue
+        early = judged.get((item.kind, item.external_id))
+        if early is not None and early[1] == "main":
+            decided[i] = early
+            continue
         cat = classify_by_rule(item.kind, item.title, item.location)
         if cat:
             decided[i] = (cat, "rule")
@@ -461,7 +505,7 @@ def sync_library(
     for i in range(len(fresh)):
         if i not in decided:
             cat = answers.get(f"new:{i}")
-            decided[i] = (cat, "main") if cat else ("other", "pending")
+            decided[i] = (cat, "main") if cat else (fallback_category(item.title), "pending")
 
     for i, (item, row) in enumerate(fresh):
         category, how = decided[i]

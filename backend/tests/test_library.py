@@ -15,7 +15,23 @@ from linja.scheduler.sync import LibraryOptions, sync_all
 from tests.test_sync import ORIGIN, FakeClient
 
 
+def fake_main_classify(items: list[dict[str, str]]) -> dict[str, str]:
+    """Stands in for Main (REQUIREMENTS §4.9, 2026-11-19): course rules by name or place,
+    PDF/PPTX as slides, the rest as other."""
+    out = {}
+    for i in items:
+        hay = f"{i['name']} {i['location']}".lower()
+        if any(w in hay for w in ("syllabus", "rubric", "grading", "course info")):
+            out[i["key"]] = "syllabus"
+        elif i["name"].lower().endswith((".pdf", ".pptx")):
+            out[i["key"]] = "slides"
+        else:
+            out[i["key"]] = "other"
+    return out
+
+
 def _sync(conn: sqlite3.Connection, tmp_path: Path, client: FakeClient, **kw: Any) -> Any:
+    kw.setdefault("classify", fake_main_classify)
     return sync_all(conn, client, tmp_path / "ws", "ask", library=LibraryOptions(**kw))  # type: ignore[arg-type]
 
 
@@ -27,20 +43,16 @@ def _files(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     return {r["title"]: r for r in conn.execute("SELECT * FROM course_file")}
 
 
-def test_rules_cover_the_obvious_cases() -> None:
+def test_rules_cover_only_what_is_certain() -> None:
+    """Owner, 2026-11-19: files are Main's call; code only places LINJA's own texts."""
     assert catalog.classify_by_rule("announcement", "Week 3 room change") == "syllabus"
     assert catalog.classify_by_rule("syllabus", "x") == "syllabus"
-    assert catalog.classify_by_rule("file", "Grading Rubric.pdf") == "syllabus"
-    assert catalog.classify_by_rule("file", "Lec03-sorting.pdf") == "slides"
-    assert catalog.classify_by_rule("file", "x.pptx", "Week 5") == "slides"  # the folder decides
-    assert catalog.classify_by_rule("file", "global_bound.py", "Code Examples/CHSH_SDP") == "labs"
-    assert catalog.classify_by_rule("file", "README.md", "Code Examples/CHSH_SDP") == "labs"
-    assert catalog.classify_by_rule("file", "walkthrough.ipynb") == "labs"
-    assert catalog.classify_by_rule("file", "Lab 2 handout.pdf") == "labs"
-    assert catalog.classify_by_rule("assignment_file", "brief.pdf") == "other"
-    assert catalog.classify_by_rule("file", "misc.pdf") is None  # only Main can tell
-    assert catalog.subfolder("labs", "file", "Code Examples/CHSH_SDP").parts == ("Code Examples", "CHSH_SDP")
-    assert catalog.subfolder("labs", "file", "../../etc").parts == ("etc",)  # never climbs out
+    assert catalog.classify_by_rule("file", "Grading Rubric.pdf") is None
+    assert catalog.classify_by_rule("file", "Lec03.pptx") is None
+    assert catalog.fallback_category("Lec03.pptx") == "slides" and catalog.fallback_category("a.pdf") == "slides"
+    assert catalog.fallback_category("global_bound.py") == "other"
+    assert catalog.subfolder("other", "file", "Code Examples/CHSH_SDP").parts == ("Code Examples", "CHSH_SDP")
+    assert catalog.subfolder("other", "file", "../../etc").parts == ("etc",)  # never climbs out
     assert catalog.subfolder("syllabus", "announcement", "").parts == ("公告",)
 
 
@@ -65,7 +77,7 @@ def test_first_sync_downloads_and_sorts_everything(conn: sqlite3.Connection, tmp
     assert files["Course Syllabus.pdf"]["category"] == "syllabus"
     assert files["Lecture 1.pdf"]["category"] == "slides"
     assert files["Lecture 1.pdf"]["location"] == "Week 1"
-    assert files["file-77.pdf"]["kind"] == "assignment_file" and files["file-77.pdf"]["category"] == "other"
+    assert files["file-77.pdf"]["kind"] == "assignment_file" and files["file-77.pdf"]["classified_by"] == "main"
     assert files["file-902.pdf"]["category"] == "syllabus"  # module "Course Info"
     assert files["file-905.pdf"]["location"] == "2026-09-01 Welcome · reading list"  # link text kept for Main
     assert files["课程大纲"]["category"] == "syllabus"
@@ -116,13 +128,16 @@ def test_updates_keep_every_version_and_never_overwrite(conn: sqlite3.Connection
     _sync(conn, tmp_path, client)
     client.files_list[1]["updated_at"] = "2026-10-01T00:00:00Z"
     _sync(conn, tmp_path, client)
-    assert sorted(p.name for p in lectures.iterdir()) == ["Lecture 1.pdf"]
+    assert sorted(p.name for p in lectures.iterdir() if p.name.startswith("Lecture 1")) == ["Lecture 1.pdf"]
 
     # Real change: a second file, the first left exactly as it was.
     client.files_list[1]["updated_at"] = "2026-10-02T00:00:00Z"
     client.file_bytes["901"] = b"%PDF-v2"
     rep = _sync(conn, tmp_path, client)
-    assert sorted(p.name for p in lectures.iterdir()) == ["Lecture 1-2.pdf", "Lecture 1.pdf"]
+    assert sorted(p.name for p in lectures.iterdir() if p.name.startswith("Lecture 1")) == [
+        "Lecture 1-2.pdf",
+        "Lecture 1.pdf",
+    ]
     assert (lectures / "Lecture 1.pdf").read_bytes() == first
     row = _files(conn)["Lecture 1.pdf"]
     assert row["version"] == 2 and row["path"].endswith("Lecture 1-2.pdf")
@@ -142,28 +157,27 @@ def test_a_students_own_file_is_never_replaced(conn: sqlite3.Connection, tmp_pat
     assert (lectures / "Lecture 9-2.pdf").is_file()
 
 
-def test_main_sorts_what_rules_cannot_and_listed_slides_get_downloaded(
-    conn: sqlite3.Connection, tmp_path: Path
-) -> None:
+def test_main_rejudges_what_was_placed_without_it(conn: sqlite3.Connection, tmp_path: Path) -> None:
     client = FakeClient()
     client.files_list.append(
         {"id": 960, "display_name": "misc.pdf", "folder_id": 1, "url": f"{ORIGIN}/dl/960", "updated_at": "x"}
     )
-    _sync(conn, tmp_path, client)  # no classifier: listed as "other", pending
+    _sync(conn, tmp_path, client, classify=None)  # Main unavailable: PDF placed as slides, pending
     row = _files(conn)["misc.pdf"]
-    assert (row["category"], row["classified_by"], row["path"]) == ("other", "pending", None)
+    assert (row["category"], row["classified_by"]) == ("slides", "pending")
+    assert Path(row["path"]).parent.name == "课件"
 
     seen: list[list[dict[str, str]]] = []
 
     def classify(items: list[dict[str, str]]) -> dict[str, str]:
         seen.append(items)
-        return {i["key"]: "slides" for i in items if i["name"] == "misc.pdf"}
+        return {i["key"]: "other" for i in items if i["name"] == "misc.pdf"}
 
     _sync(conn, tmp_path, client, classify=classify)
     row = _files(conn)["misc.pdf"]
-    assert (row["category"], row["classified_by"]) == ("slides", "main")
-    assert Path(row["path"]).parent.name == "课件" and Path(row["path"]).is_file()  # slides: downloaded now
-    assert [i["name"] for i in seen[0]] == ["misc.pdf"]
+    assert (row["category"], row["classified_by"]) == ("other", "main")
+    assert Path(row["path"]).parent.name == "其他资源" and Path(row["path"]).is_file()  # moved: unchanged file
+    assert "misc.pdf" in [i["name"] for i in seen[0]]
 
 
 def test_a_failing_classifier_never_breaks_the_sync(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -214,7 +228,7 @@ def test_labs_keep_their_canvas_folders(conn: sqlite3.Connection, tmp_path: Path
     row = _files(conn)["global_bound.py"]
     assert row["path"] is None  # code is listed, downloaded on request
     path = download_one(conn, client, row["id"])  # type: ignore[arg-type]
-    assert path.parts[-4:] == ("实验与代码", "Code Examples", "CHSH_SDP", "global_bound.py")
+    assert path.parts[-4:] == ("其他资源", "Code Examples", "CHSH_SDP", "global_bound.py")
 
 
 def test_old_categories_migrate_without_touching_edited_files(conn: sqlite3.Connection, tmp_path: Path) -> None:

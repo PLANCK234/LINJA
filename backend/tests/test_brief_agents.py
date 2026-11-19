@@ -185,17 +185,19 @@ def test_a_run_leaves_the_ai_version_read_only(client: TestClient, ctx: services
 
 def test_only_slide_pdfs_are_served(client: TestClient, ctx: services.Context, tmp_path: Path) -> None:
     from linja.scheduler.sync import LibraryOptions, sync_all
+    from tests.test_library import fake_main_classify
     from tests.test_sync import FakeClient
 
     conn = ctx.connect()
-    sync_all(conn, FakeClient(), tmp_path / "ws", "ask", library=LibraryOptions())  # type: ignore[arg-type]
+    sync_all(conn, FakeClient(), tmp_path / "ws", "ask", library=LibraryOptions(classify=fake_main_classify))  # type: ignore[arg-type]
     rows = {r["title"]: r for r in conn.execute("SELECT * FROM course_file")}
     slides, syllabus = rows["Lecture 1.pdf"]["id"], rows["Course Syllabus.pdf"]["id"]
     r = client.get(f"/api/library/{slides}/pdf", headers=H)
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
     assert client.get(f"/api/library/{syllabus}/pdf", headers=H).status_code == 404
     lib = client.get(f"/api/courses/{rows['Lecture 1.pdf']['course_id']}/library", headers=H).json()
-    assert {f["title"] for f in lib["files"] if f["viewable"]} == {"Lecture 1.pdf"}
+    viewable = {f["title"] for f in lib["files"] if f["viewable"]}
+    assert "Lecture 1.pdf" in viewable and "Course Syllabus.pdf" not in viewable
 
 
 def test_a_report_that_could_not_be_read_is_reread_not_resolved(client: TestClient, ctx: services.Context) -> None:
