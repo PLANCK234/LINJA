@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, inShell, ROLES, type Role, type Settings } from "../api";
+import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { useData } from "../useData";
@@ -15,6 +15,7 @@ export function SettingsPage() {
       <h1>{t("settings.title")}</h1>
       <p className="muted mono small">{t("settings.workspace", { path: data.workspace })}</p>
       <ProfileSection s={data} reload={reload} />
+      <ApiSection reload={reload} />
       <RolesSection s={data} reload={reload} />
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
@@ -184,7 +185,8 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
     () => Object.fromEntries(ROLES.map((r) => [r, s.backend.roles[r]?.model ?? ""])) as Record<Role, string>,
   );
   const [note, setNote] = useState<string | null>(null);
-  const kinds = (backends.data ?? []).filter((b) => b.installed).map((b) => b.name);
+  // A role can use the CLI agent when it is installed and any API service that has a key.
+  const kinds = (backends.data ?? []).filter((b) => (b.api ? b.logged_in : b.installed)).map((b) => b.name);
   const save = () =>
     void api
       .updateSettings(Object.fromEntries(ROLES.map((r) => [`backend.roles.${r}.model`, models[r]])))
@@ -212,12 +214,12 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
                   className="input"
                   aria-label={t("roles.backend", { role: t(`role.${r}`) })}
                   value={choice?.effective_kind ?? "codex"}
-                  disabled={kinds.length <= 1}
+                  disabled={kinds.length < 1}
                   onChange={(e) => void api.updateSettings({ [`backend.roles.${r}.kind`]: e.target.value }).then(reload)}
                 >
-                  {(kinds.length ? kinds : [choice?.effective_kind ?? "codex"]).map((k) => (
+                  {[...new Set([choice?.effective_kind ?? "codex", ...kinds])].map((k) => (
                     <option key={k} value={k}>
-                      {k}
+                      {t(`ai.kind.${k}`)}
                     </option>
                   ))}
                 </select>
@@ -279,5 +281,100 @@ function ProfileSection({ s, reload }: { s: Settings; reload: () => void }) {
         </div>
       </div>
     </section>
+  );
+}
+
+/** "AI 服务" (REQUIREMENTS §7): DeepSeek, Doubao, Qwen, Kimi, GLM, OpenAI, Gemini,
+ * Claude or any OpenAI-compatible address. Keys go to the keychain and are never shown again. */
+function ApiSection({ reload }: { reload: () => void }) {
+  const backends = useData(api.backends, []);
+  const list = (backends.data ?? []).filter((b) => b.api);
+  return (
+    <section className="section" aria-labelledby="ai-services">
+      <h2 id="ai-services">{t("ai.title")}</h2>
+      <p className="muted">{t("ai.intro")}</p>
+      <div className="group">
+        {list.map((b) => (
+          <ApiRow key={b.name} b={b} reload={() => {
+            backends.reload();
+            reload();
+          }} />
+        ))}
+      </div>
+      <p className="muted small">{t("ai.toolsNote")}</p>
+    </section>
+  );
+}
+
+function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const [url, setUrl] = useState(b.base_url ?? "");
+  const [model, setModel] = useState(b.model ?? "");
+  const [note, setNote] = useState<string | null>(null);
+  const fail = (e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+  const save = async () => {
+    try {
+      await api.updateSettings({ [`backend.api.${b.name}.base_url`]: url, [`backend.api.${b.name}.model`]: model });
+      if (key.trim()) await api.setApiKey(b.name, key.trim());
+      setKey("");
+      setNote(t("settings.saved"));
+      reload();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const test = () => {
+    setNote(t("ai.testing"));
+    api
+      .testApi(b.name)
+      .then((r) => setNote(r.ok ? t("ai.testOk", { model: r.model ?? "", reply: r.reply ?? "" }) : t("ai.testFail", { error: r.error ?? "" })))
+      .catch(fail);
+  };
+  return (
+    <div className="row api-row">
+      <div className="row-main">
+        <button type="button" className="api-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className={`api-logo api-${b.name}`} aria-hidden="true">
+            {t(`ai.kind.${b.name}`).slice(0, 1)}
+          </span>
+          <strong>{t(`ai.kind.${b.name}`)}</strong>
+          <span className={b.logged_in ? "status status-done" : "muted small"}>
+            {b.logged_in ? t("ai.ready") : t("ai.noKey")}
+          </span>
+          {b.model && <span className="muted small mono">{b.model}</span>}
+        </button>
+        {open && (
+          <div className="stack stack-tight api-form">
+            <label className="field">
+              {t("ai.key")}
+              <input className="input mono" type="password" autoComplete="off" value={key} placeholder={b.logged_in ? t("ai.keySaved") : ""} onChange={(e) => setKey(e.target.value)} />
+            </label>
+            <label className="field">
+              {t("ai.url")}
+              <input className="input mono" type="url" value={url} onChange={(e) => setUrl(e.target.value)} />
+            </label>
+            <label className="field">
+              {t("ai.model")}
+              <input className="input mono" value={model} placeholder={b.model_hint ?? ""} onChange={(e) => setModel(e.target.value)} />
+            </label>
+            <div className="card-row">
+              <button className="button button-primary" type="button" onClick={() => void save()}>
+                {t("settings.save")}
+              </button>
+              <button className="button" type="button" disabled={!b.logged_in} onClick={test}>
+                {t("ai.test")}
+              </button>
+              {b.logged_in && (
+                <button className="button" type="button" onClick={() => void api.deleteApiKey(b.name).then(reload).catch(fail)}>
+                  {t("ai.removeKey")}
+                </button>
+              )}
+            </div>
+            {note && <p role="status">{note}</p>}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

@@ -111,7 +111,7 @@ def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None) -> Any:
     p = cfg.backend.api.get(kind) or cfgmod.ApiProvider()
     if not p.base_url:
         raise ValueError(f"no address set for {kind}")
-    provider = Provider(kind, p.base_url, model or p.model, p.max_tokens)
+    provider = Provider(kind, p.base_url, model or p.model, p.max_tokens, p.json_mode, p.token_param)
     return OpenAICompatBackend(provider, lambda: secrets.get(api_key_name(kind)), model, cfg.backend.chat_timeout_s)
 
 
@@ -423,6 +423,24 @@ EDITABLE = {
     "backend.api.doubao.base_url": ("backend.api.doubao.base_url", None),
     "backend.api.doubao.model": ("backend.api.doubao.model", None),
     "backend.api.doubao.max_tokens": ("backend.api.doubao.max_tokens", int),
+    "backend.api.qwen.base_url": ("backend.api.qwen.base_url", None),
+    "backend.api.qwen.model": ("backend.api.qwen.model", None),
+    "backend.api.qwen.max_tokens": ("backend.api.qwen.max_tokens", int),
+    "backend.api.kimi.base_url": ("backend.api.kimi.base_url", None),
+    "backend.api.kimi.model": ("backend.api.kimi.model", None),
+    "backend.api.kimi.max_tokens": ("backend.api.kimi.max_tokens", int),
+    "backend.api.glm.base_url": ("backend.api.glm.base_url", None),
+    "backend.api.glm.model": ("backend.api.glm.model", None),
+    "backend.api.glm.max_tokens": ("backend.api.glm.max_tokens", int),
+    "backend.api.openai.base_url": ("backend.api.openai.base_url", None),
+    "backend.api.openai.model": ("backend.api.openai.model", None),
+    "backend.api.openai.max_tokens": ("backend.api.openai.max_tokens", int),
+    "backend.api.gemini.base_url": ("backend.api.gemini.base_url", None),
+    "backend.api.gemini.model": ("backend.api.gemini.model", None),
+    "backend.api.gemini.max_tokens": ("backend.api.gemini.max_tokens", int),
+    "backend.api.claude.base_url": ("backend.api.claude.base_url", None),
+    "backend.api.claude.model": ("backend.api.claude.model", None),
+    "backend.api.claude.max_tokens": ("backend.api.claude.max_tokens", int),
     "backend.api.openai_compat.base_url": ("backend.api.openai_compat.base_url", None),
     "backend.api.openai_compat.model": ("backend.api.openai_compat.model", None),
     "backend.api.openai_compat.max_tokens": ("backend.api.openai_compat.max_tokens", int),
@@ -734,6 +752,7 @@ def backends(ctx: Context) -> list[dict[str, Any]]:
                 "base_url": p.base_url,
                 "model": p.model,
                 "max_tokens": p.max_tokens,
+                "model_hint": cfgmod.MODEL_HINTS.get(kind, ""),
             }
         )
     return found

@@ -53,6 +53,8 @@ class Provider:
     base_url: str
     model: str
     max_tokens: int = 16_384
+    json_mode: str = "prompt"  # "json_object" only where the provider documents it
+    token_param: str = "max_tokens"
 
 
 def urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> tuple[int, bytes]:
@@ -105,7 +107,8 @@ class OpenAICompatBackend:
             raise BackendError(f"no model set for {self.name}: choose one in Settings > AI")
         url = self.provider.base_url.rstrip("/") + "/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-        body = json.dumps({"model": self.model, "max_tokens": self.provider.max_tokens, **payload}).encode()
+        limit = {self.provider.token_param: self.provider.max_tokens}
+        body = json.dumps({"model": self.model, **limit, **payload}).encode()
         status, raw = self._transport(url, headers, body, float(self.timeout_s))
         try:
             data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
@@ -134,7 +137,8 @@ class OpenAICompatBackend:
         total = Usage()
         problem = ""
         for _ in range(2):  # one retry with the reason, as ARCHITECTURE §7 allows
-            data = self._post({"messages": messages, "response_format": {"type": "json_object"}})
+            mode = {"response_format": {"type": "json_object"}} if self.provider.json_mode == "json_object" else {}
+            data = self._post({"messages": messages, **mode})
             total.add(_usage(data.get("usage")))
             text = str(data["choices"][0]["message"].get("content") or "").strip()
             try:

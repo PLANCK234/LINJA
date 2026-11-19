@@ -46,9 +46,9 @@ def call(i: int, name: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
-def backend(api: FakeAPI, key: str | None = "sk-test") -> OpenAICompatBackend:
-    return OpenAICompatBackend(Provider("deepseek", "https://api.example.test/v1", "m-1", 2048), lambda: key,
-                               transport=api)  # fmt: skip
+def backend(api: FakeAPI, key: str | None = "sk-test", json_mode: str = "json_object") -> OpenAICompatBackend:
+    provider = Provider("deepseek", "https://api.example.test/v1", "m-1", 2048, json_mode)
+    return OpenAICompatBackend(provider, lambda: key, transport=api)
 
 
 def test_plain_chat_and_usage() -> None:
@@ -141,3 +141,21 @@ def test_api_keys_go_to_the_keychain_and_roles_can_use_them(client: Any, ctx: An
     real = services.Context(data_dir=ctx.data_dir)
     coach = real.backend(ctx.load_config(), "coach")
     assert isinstance(coach, OpenAICompatBackend) and coach.model == "deepseek-v4-pro"
+
+
+def test_prompt_mode_never_sends_response_format() -> None:
+    """Claude's compatibility layer answers 400 to json_object (docs/spikes/openai-compat.md)."""
+    api = FakeAPI([answer('{"answer": "ok"}')])
+    r = backend(api, json_mode="prompt").complete("Q", SCHEMA)
+    assert r.data == {"answer": "ok"} and "response_format" not in api.requests[0]
+
+
+def test_every_preset_has_an_address_and_a_json_mode() -> None:
+    from linja.settings import config as cfgmod
+
+    providers = cfgmod.default_providers()
+    assert set(providers) == set(cfgmod.API_KINDS)
+    for kind, p in providers.items():
+        assert p.json_mode in ("json_object", "prompt"), kind
+        assert kind == "openai_compat" or p.base_url.startswith("https://"), kind
+    assert providers["claude"].json_mode == "prompt"

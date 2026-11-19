@@ -1951,3 +1951,35 @@ a.stage-agent:hover .face {
 .msg-order .msg-who {
   color: var(--agent-solver);
 }
+
+/* ---- AI services ---- */
+.api-head {
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  flex-wrap: wrap;
+}
+
+.api-logo {
+  width: calc(var(--space-6) - 4px);
+  height: calc(var(--space-6) - 4px);
+  border-radius: var(--radius-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: var(--font-weight-bold);
+  background: var(--gradient-ink);
+  color: var(--color-on-primary);
+}
+
+.api-form {
+  margin-top: var(--space-3);
+  animation: rise var(--duration-ui) var(--ease) both;
+}

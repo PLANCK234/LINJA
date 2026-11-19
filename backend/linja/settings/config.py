@@ -37,8 +37,19 @@ class CanvasSettings:
 
 
 ROLES = ("main", "solver", "teacher", "coach")  # REQUIREMENTS §4.1
-BackendKind = Literal["codex", "deepseek", "doubao", "openai_compat"]
-API_KINDS: tuple[str, ...] = ("deepseek", "doubao", "openai_compat")  # docs/spikes/openai-compat.md
+BackendKind = str  # "codex" or one of API_KINDS
+# docs/spikes/openai-compat.md: every one checked against its provider's docs (OpenAI's page refused us).
+API_KINDS: tuple[str, ...] = (
+    "deepseek",
+    "doubao",
+    "qwen",
+    "kimi",
+    "glm",
+    "openai",
+    "gemini",
+    "claude",
+    "openai_compat",
+)
 BACKEND_KINDS: tuple[str, ...] = ("codex", *API_KINDS)
 
 
@@ -49,14 +60,38 @@ class ApiProvider:
     base_url: str = ""
     model: str = ""
     max_tokens: int = 16_384  # Doubao's default is 4096, too short for study notes
+    # How to ask for JSON: "json_object" where the provider documents it; otherwise
+    # "prompt" (schema in the prompt, LINJA validates). Claude rejects json_object.
+    json_mode: str = "prompt"
+    token_param: str = "max_tokens"
 
 
 def default_providers() -> dict[str, ApiProvider]:
     return {
-        "deepseek": ApiProvider("https://api.deepseek.com", "deepseek-v4-pro"),
-        "doubao": ApiProvider("https://ark.cn-beijing.volces.com/api/v3", ""),  # model ID chosen by the user
+        "deepseek": ApiProvider("https://api.deepseek.com", "deepseek-v4-pro", json_mode="json_object"),
+        "doubao": ApiProvider("https://ark.cn-beijing.volces.com/api/v3", "", json_mode="json_object"),
+        "qwen": ApiProvider("https://dashscope.aliyuncs.com/compatible-mode/v1", ""),
+        "kimi": ApiProvider("https://api.moonshot.cn/v1", ""),
+        "glm": ApiProvider("https://open.bigmodel.cn/api/paas/v4", ""),
+        "openai": ApiProvider("https://api.openai.com/v1", "", token_param="max_completion_tokens"),
+        "gemini": ApiProvider("https://generativelanguage.googleapis.com/v1beta/openai", ""),
+        "claude": ApiProvider("https://api.anthropic.com/v1", ""),
         "openai_compat": ApiProvider("", ""),
     }
+
+
+# Shown as hints next to the model field; the provider's model list is the authority.
+MODEL_HINTS = {
+    "deepseek": "deepseek-v4-pro / deepseek-flash",
+    "doubao": "doubao-seed-2-1-pro-260915",
+    "qwen": "qwen-plus / qwen4-max",
+    "kimi": "kimi-k3.1-pro",
+    "glm": "glm-5.3",
+    "openai": "",
+    "gemini": "gemini-4-hydrogen",
+    "claude": "claude-sonnet-5-5 / claude-opus-5-5",
+    "openai_compat": "",
+}
 
 
 @dataclass

@@ -93,6 +93,18 @@ export type Settings = {
   profile: Profile;
 };
 
+export type BackendInfo = {
+  name: string;
+  installed: boolean;
+  logged_in: boolean;
+  detail: string;
+  api?: boolean;
+  base_url?: string;
+  model?: string;
+  max_tokens?: number;
+  model_hint?: string;
+};
+
 export type Role = "main" | "solver" | "teacher" | "coach";
 export const ROLES: Role[] = ["main", "solver", "teacher", "coach"];
 export type RoleChoice = { kind: string; model: string; effective_kind: string; effective_model: string | null };
@@ -362,8 +374,11 @@ export const api = {
     call<Fallback>("PUT", `/api/assignments/${id}/fallback`, { mode, minutes }),
   todoDone: (id: number) => call<{ done: number }>("POST", `/api/todos/${id}/done`),
   files: () => call<FileEntry[]>("GET", "/api/files"),
-  backends: () =>
-    call<{ name: string; installed: boolean; logged_in: boolean; detail: string }[]>("GET", "/api/backends"),
+  backends: () => call<BackendInfo[]>("GET", "/api/backends"),
+  setApiKey: (kind: string, key: string) => call<{ stored: boolean }>("PUT", `/api/backends/${kind}/key`, { key }),
+  deleteApiKey: (kind: string) => call<{ stored: boolean }>("DELETE", `/api/backends/${kind}/key`),
+  testApi: (kind: string) =>
+    call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
   pet: (focus = false) => call<PetState>("GET", `/api/pet${focus ? "?focus=true" : ""}`),
   settings: () => call<Settings>("GET", "/api/settings"),
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
