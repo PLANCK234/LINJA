@@ -13,6 +13,7 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -85,15 +86,31 @@ def _upsert_course(conn: sqlite3.Connection, c: dict[str, Any], root: Path) -> s
     term = (c.get("term") or {}).get("name") or ""
     code = c.get("course_code") or c.get("name") or ext_id
     cdir = paths.course_dir(root, term, code, ext_id)
+    # Weeks of the semester count from here (REQUIREMENTS §4.10 每周学习包); Canvas
+    # documents start_at on the course and, with include[]=term, on the term.
+    start_at = _utc(c.get("start_at") or (c.get("term") or {}).get("start_at"))
     conn.execute(
-        "INSERT INTO course (source, external_id, name, code, term, dir) VALUES (?, ?, ?, ?, ?, ?) "
+        "INSERT INTO course (source, external_id, name, code, term, dir, start_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (source, external_id) DO UPDATE SET name = excluded.name, code = excluded.code, "
-        "term = excluded.term",
-        (SOURCE, ext_id, c.get("name") or code, code, term, str(cdir)),
+        "term = excluded.term, start_at = excluded.start_at",
+        (SOURCE, ext_id, c.get("name") or code, code, term, str(cdir), start_at),
     )
     row = conn.execute("SELECT * FROM course WHERE source = ? AND external_id = ?", (SOURCE, ext_id)).fetchone()
     assert row is not None
     return row
+
+
+def _utc(value: Any) -> str | None:
+    """Canvas times may carry an offset ("2012-06-01T00:00:00-06:00"); stored as UTC."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _optional(report: SyncReport, label: str, fn: Any) -> Any:

@@ -99,6 +99,7 @@ class Scheduler:
             done += self._reminders(conn, now)
             done += self._fallback(conn, now)
             done += self._watch_drafts(conn, now)
+            done += self._weekly(conn, now)
         finally:
             conn.close()
         return done
@@ -212,6 +213,14 @@ class Scheduler:
                 record_event(conn, "mine_changed", "assignment", a["id"])
                 done.append(key)
         return done
+
+    def _weekly(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
+        """REQUIREMENTS §4.10 每周学习包: one per course and week, made by the executor."""
+        if not self.ctx.load_config().learning.auto:
+            return []
+        from linja.learning import weekly
+
+        return [f"weekly:{i}" for i in weekly.ensure_current(conn, now)]
 
     @staticmethod
     def _urgent(conn: sqlite3.Connection, aid: int, reason: str, body: str) -> None:

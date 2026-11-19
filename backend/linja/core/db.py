@@ -311,7 +311,114 @@ SCHEMA_V8 = """
 ALTER TABLE chat_message ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8]
+# v9 (REQUIREMENTS §4.10, 2026-11-19): code questions, mistake causes, weekly packs,
+# exams, public-course supplements and the course chat. question and practice are
+# rebuilt because their CHECK lists grow; migrate() runs with foreign keys off for that.
+SCHEMA_V9 = """
+ALTER TABLE course ADD COLUMN start_at TEXT;
+ALTER TABLE knowledge_point ADD COLUMN origin TEXT NOT NULL DEFAULT 'course';
+CREATE TABLE question_new (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    knowledge_point_id INTEGER REFERENCES knowledge_point(id),
+    kind TEXT NOT NULL CHECK (kind IN ('choice', 'true_false', 'fill', 'calculation', 'short_answer', 'code')),
+    stem TEXT NOT NULL,
+    options_json TEXT NOT NULL DEFAULT '[]',
+    answer TEXT NOT NULL,
+    explanation TEXT NOT NULL DEFAULT '',
+    difficulty INTEGER NOT NULL DEFAULT 2 CHECK (difficulty BETWEEN 1 AND 3),
+    source_hint TEXT NOT NULL DEFAULT '',
+    batch_id INTEGER REFERENCES learning_batch(id),
+    retired INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    extra_json TEXT NOT NULL DEFAULT '{}',
+    origin TEXT NOT NULL DEFAULT 'course'
+);
+INSERT INTO question_new (id, course_id, knowledge_point_id, kind, stem, options_json, answer, explanation,
+    difficulty, source_hint, batch_id, retired, created_at)
+    SELECT id, course_id, knowledge_point_id, kind, stem, options_json, answer, explanation, difficulty,
+    source_hint, batch_id, retired, created_at FROM question;
+DROP TABLE question;
+ALTER TABLE question_new RENAME TO question;
+CREATE INDEX idx_question_course ON question(course_id);
+CREATE TABLE practice_new (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER REFERENCES course(id),
+    kind TEXT NOT NULL CHECK (kind IN ('daily', 'chapter', 'mock', 'weekly', 'exam')),
+    title TEXT NOT NULL DEFAULT '',
+    question_ids_json TEXT NOT NULL,
+    time_limit_min INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    score REAL
+);
+INSERT INTO practice_new SELECT id, course_id, kind, title, question_ids_json, time_limit_min, started_at,
+    finished_at, score FROM practice;
+DROP TABLE practice;
+ALTER TABLE practice_new RENAME TO practice;
+ALTER TABLE attempt ADD COLUMN seconds INTEGER;
+ALTER TABLE attempt ADD COLUMN error_type TEXT;
+ALTER TABLE attempt ADD COLUMN analysis TEXT NOT NULL DEFAULT '';
+ALTER TABLE attempt ADD COLUMN coach_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE attempt ADD COLUMN run_json TEXT;
+UPDATE attempt SET coach_status = 'failed' WHERE graded_by = 'pending';
+ALTER TABLE review_item ADD COLUMN cause TEXT NOT NULL DEFAULT 'misconception';
+ALTER TABLE review_item ADD COLUMN analysis TEXT NOT NULL DEFAULT '';
+ALTER TABLE learning_batch ADD COLUMN focus TEXT NOT NULL DEFAULT '';
+ALTER TABLE learning_batch ADD COLUMN plan_json TEXT;
+CREATE TABLE weekly_pack (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    week_start TEXT NOT NULL,
+    week_no INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'failed', 'skipped')),
+    path TEXT,
+    practice_id INTEGER REFERENCES practice(id),
+    new_points INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    UNIQUE (course_id, week_start)
+);
+CREATE TABLE course_exam (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    title TEXT NOT NULL,
+    at TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('main', 'user')),
+    dismissed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE (course_id, title, at)
+);
+CREATE TABLE external_source (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    course_name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('fetched', 'failed')),
+    error TEXT,
+    text_chars INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT,
+    learned_hash TEXT,
+    fetched_at TEXT NOT NULL,
+    UNIQUE (course_id, url)
+);
+CREATE TABLE course_chat (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    speaker TEXT NOT NULL CHECK (speaker IN ('user', 'coach', 'main')),
+    kind TEXT NOT NULL DEFAULT 'message',
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('pending', 'done', 'failed')),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_course_chat ON course_chat(course_id)
+"""
+
+MIGRATIONS: list[str] = [
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
+]  # fmt: skip
 
 
 def utcnow() -> str:
@@ -356,24 +463,37 @@ def migrate(conn: sqlite3.Connection) -> None:
         raise RuntimeError(
             f"database schema v{current} is newer than this LINJA (v{len(MIGRATIONS)}); upgrade LINJA first"
         )
-    for version in range(current, len(MIGRATIONS)):
-        # executescript() would COMMIT implicitly; running statements one by one keeps
-        # the whole migration inside a single transaction. BEGIN IMMEDIATE takes the
-        # write lock up front, and the version is re-read under it: several threads or
-        # processes opening a fresh database at once must not all migrate (found live, M3).
-        conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("PRAGMA user_version").fetchone()[0] > version:
-            conn.execute("COMMIT")
-            continue
-        try:
-            for statement in MIGRATIONS[version].split(";"):
-                if statement.strip():
-                    conn.execute(statement)
-            conn.execute(f"PRAGMA user_version = {version + 1}")
-            conn.execute("COMMIT")
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
+    if current == len(MIGRATIONS):
+        return
+    # Rebuilding a table whose CHECK list grows (v9) means dropping it while other
+    # tables point at it; SQLite's documented procedure is to do that with foreign
+    # keys off and to check them before committing. The pragma is ignored inside a
+    # transaction, so it is switched here, around all migrations.
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for version in range(current, len(MIGRATIONS)):
+            # executescript() would COMMIT implicitly; running statements one by one keeps
+            # the whole migration inside a single transaction. BEGIN IMMEDIATE takes the
+            # write lock up front, and the version is re-read under it: several threads or
+            # processes opening a fresh database at once must not all migrate (found live, M3).
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("PRAGMA user_version").fetchone()[0] > version:
+                conn.execute("COMMIT")
+                continue
+            try:
+                for statement in MIGRATIONS[version].split(";"):
+                    if statement.strip():
+                        conn.execute(statement)
+                broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if broken:
+                    raise RuntimeError(f"migration to v{version + 1} broke {len(broken)} references")
+                conn.execute(f"PRAGMA user_version = {version + 1}")
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 def record_event(

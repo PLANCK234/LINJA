@@ -1,9 +1,9 @@
 import { Rich } from "../components/Rich";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Course, type Knowledge, type Library, type Question } from "../api";
+import { api, type Course, type Exam, type Knowledge, type Library, type Question, type WeeklyPack } from "../api";
 import { OpenFolder } from "../components/OpenFolder";
 import { openFile } from "../viewer";
-import { localTime, t } from "../i18n";
+import { localDate, localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
@@ -321,7 +321,10 @@ function Reader({ data, chapter, onChapter }: { data: Knowledge; chapter: number
         <article className="article">
           {current.points.map((p) => (
             <section key={p.id} className="stack stack-tight">
-              <h2>{p.title}</h2>
+              <h2>
+                {p.title}
+                {p.origin === "external" && <span className="tag"> {t("practice.external")}</span>}
+              </h2>
               <span className="importance small" aria-label={t("knowledge.importance", { n: p.importance })}>
                 {"●".repeat(p.importance)}
                 {"○".repeat(3 - p.importance)}
@@ -338,6 +341,8 @@ function Reader({ data, chapter, onChapter }: { data: Knowledge; chapter: number
 
 function PracticeTab({ id }: { id: number }) {
   const { data } = useData(() => api.knowledge(id), [id]);
+  const weekly = useData(() => api.weekly(id), [id]);
+  const exams = useData(() => api.exams(id), [id]);
   const [error, setError] = useState<string | null>(null);
   const go = (body: Parameters<typeof api.startPractice>[0]) =>
     void api
@@ -346,8 +351,24 @@ function PracticeTab({ id }: { id: number }) {
         window.location.hash = `#/practice/${p.id}`;
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  const next = (exams.data ?? []).find((e) => new Date(e.at).getTime() - Date.now() < 14 * 86_400_000);
   return (
     <div className="stack">
+      {next && (
+        <div className="card exam-card">
+          <div className="card-row">
+            <span>
+              <strong>{next.title}</strong>
+              <span className="muted"> · {t("exams.countdown", { days: Math.max(0, Math.ceil((new Date(next.at).getTime() - Date.now()) / 86_400_000)) })}</span>
+            </span>
+            <button className="button button-primary" type="button" onClick={() => go({ kind: "exam", course_id: id, count: 30 })}>
+              {t("exams.review")}
+            </button>
+          </div>
+          <p className="muted small">{t("exams.reviewHint")}</p>
+        </div>
+      )}
+      <WeeklyCard packs={weekly.data ?? []} />
       <div className="card">
         <h2>{t("practice.mock")}</h2>
         <p className="muted">{t("practice.mockHint")}</p>
@@ -364,16 +385,119 @@ function PracticeTab({ id }: { id: number }) {
               <span>{c.name || t("knowledge.noChapter")}</span>
               <span className="row-meta">{t("practice.chapterCount", { n: c.points.reduce((s, p) => s + p.questions, 0) })}</span>
             </div>
-            <span className="row-end">
-              <button className="button" type="button" onClick={() => go({ kind: "chapter", course_id: id, chapter: c.name, count: 15 })}>
-                {t("practice.startChapter")}
-              </button>
-            </span>
+            {c.points[0]?.origin !== "external" && (
+              <span className="row-end">
+                <button className="button" type="button" onClick={() => go({ kind: "chapter", course_id: id, chapter: c.name, count: 15 })}>
+                  {t("practice.startChapter")}
+                </button>
+              </span>
+            )}
           </div>
         ))}
       </div>
+      <ExamDates courseId={id} exams={exams.data ?? []} reload={exams.reload} />
       {error && <p role="status">{t("error.generic", { detail: error })}</p>}
     </div>
+  );
+}
+
+/** This week's study pack (REQUIREMENTS §4.10 每周学习包); earlier weeks fold away. */
+function WeeklyCard({ packs }: { packs: WeeklyPack[] }) {
+  const [reading, setReading] = useState<number | null>(null);
+  const [current, ...earlier] = packs;
+  if (!current) return <p className="muted">{t("weekly.none")}</p>;
+  const body = (p: WeeklyPack) => (
+    <div className="stack stack-tight">
+      <div className="card-row">
+        <span>
+          <strong>{p.label}</strong>
+          <span className="muted"> · {t(`weekly.status.${p.status}`, { n: p.new_points })}</span>
+        </span>
+        <span className="card-row">
+          {p.text && (
+            <button className="button" type="button" onClick={() => setReading(reading === p.id ? null : p.id)}>
+              {reading === p.id ? t("weekly.close") : t("weekly.read")}
+            </button>
+          )}
+          {p.practice_id && (
+            <a className="button button-primary" href={`#/practice/${p.practice_id}`}>
+              {p.score === null ? t("weekly.test") : t("weekly.score", { score: Math.round(p.score) })}
+            </a>
+          )}
+        </span>
+      </div>
+      {reading === p.id && <Rich className="article" text={p.text} />}
+    </div>
+  );
+  return (
+    <div className="stack stack-tight">
+      <div className="card hero-card">{body(current)}</div>
+      {earlier.length > 0 && (
+        <details>
+          <summary className="muted">{t("weekly.earlier", { n: earlier.length })}</summary>
+          <div className="group">
+            {earlier.map((p) => (
+              <div key={p.id} className="row">
+                {body(p)}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function ExamDates({ courseId, exams, reload }: { courseId: number; exams: Exam[]; reload: () => void }) {
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const fail = (e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+  const add = () =>
+    void api
+      .addExam(courseId, title.trim(), date)
+      .then(() => {
+        setTitle("");
+        setDate("");
+        setNote(null);
+        reload();
+      })
+      .catch(fail);
+  return (
+    <section className="stack stack-tight" aria-labelledby="exams">
+      <h2 id="exams">{t("exams.title")}</h2>
+      {exams.length === 0 ? (
+        <p className="muted">{t("exams.none")}</p>
+      ) : (
+        <ul className="group">
+          {exams.map((e) => (
+            <li key={`${e.source}-${e.id ?? e.title}-${e.at}`} className="row">
+              <div className="row-main">
+                <span>{e.title}</span>
+                <span className="row-meta">
+                  {localDate(e.at)} · {t(`exams.source.${e.source}`)}
+                </span>
+              </div>
+              {e.id !== null && (
+                <span className="row-end">
+                  <button className="button" type="button" onClick={() => void api.deleteExam(courseId, e.id as number).then(reload).catch(fail)}>
+                    {t("exams.remove")}
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="card-row">
+        <input className="input" placeholder={t("exams.name")} aria-label={t("exams.name")} value={title} onChange={(e) => setTitle(e.target.value)} />
+        <input className="input" type="date" aria-label={t("exams.date")} value={date} onChange={(e) => setDate(e.target.value)} />
+        <button className="button" type="button" disabled={!title.trim() || !date} onClick={add}>
+          {t("exams.add")}
+        </button>
+      </div>
+      {note && <p role="status">{note}</p>}
+    </section>
   );
 }
 
@@ -381,8 +505,10 @@ function MistakesTab({ id }: { id: number }) {
   const { data, error, authError } = useData(() => api.mistakes(id), [id]);
   if (!data) return <Feedback error={error} authError={authError} />;
   if (data.length === 0) return <p className="muted">{t("mistakes.empty")}</p>;
+  const real = data.filter((q) => q.cause !== "careless");
+  const slips = data.filter((q) => q.cause === "careless");
   const byPoint = new Map<string, Question[]>();
-  for (const q of data) byPoint.set(q.point, [...(byPoint.get(q.point) ?? []), q]);
+  for (const q of real) byPoint.set(q.point, [...(byPoint.get(q.point) ?? []), q]);
   return (
     <div className="stack">
       {[...byPoint.entries()].map(([point, qs]) => (
@@ -391,8 +517,14 @@ function MistakesTab({ id }: { id: number }) {
           <ul className="group">
             {qs.map((q) => (
               <li key={q.id} className="row">
-                <div className="row-main">
+                <div className="row-main stack stack-tight">
                   <Rich text={q.stem} />
+                  {q.analysis && (
+                    <div className="analysis">
+                      <span className="muted small">{t("practice.analysis")}</span>
+                      <Rich text={q.analysis} />
+                    </div>
+                  )}
                   <span className="row-meta">
                     {t("mistakes.answer", { answer: q.answer ?? "" })} · {t("mistakes.due", { due: localTime(q.review_due) })}
                   </span>
@@ -402,6 +534,22 @@ function MistakesTab({ id }: { id: number }) {
           </ul>
         </section>
       ))}
+      {slips.length > 0 && (
+        <section className="stack stack-tight">
+          <h2>{t("mistakes.careless")}</h2>
+          <p className="muted small">{t("mistakes.carelessHint")}</p>
+          <ul className="group">
+            {slips.map((q) => (
+              <li key={q.id} className="row">
+                <div className="row-main">
+                  <Rich text={q.stem} />
+                  <span className="row-meta">{t("mistakes.due", { due: localTime(q.review_due) })}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

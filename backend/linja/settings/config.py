@@ -168,6 +168,10 @@ class LearningSettings:
     max_batch_tokens: int = 400_000  # per course per batch; 0 = no limit
     daily_min: int = 10
     daily_max: int = 40
+    # REQUIREMENTS §4.10 (owner, 2026-11-19): code answers run against hidden tests on
+    # this machine; public-course pages may supplement the course. Both can be turned off.
+    run_code: bool = True
+    external: bool = True
 
 
 @dataclass

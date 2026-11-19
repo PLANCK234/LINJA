@@ -93,6 +93,16 @@ LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost"}
 class AnswerBody(BaseModel):
     question_id: int
     answer: str = Field(max_length=20_000)
+    seconds: int | None = Field(default=None, ge=0)
+
+
+class CheckBody(BaseModel):
+    answers: list[AnswerBody] = Field(default_factory=list, max_length=200)
+
+
+class ExamBody(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 def create_app(
@@ -356,6 +366,23 @@ def create_app(
     def learn(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return {"batch_id": _call(lambda: services.request_learning(c, course_id))}
 
+    # ---- weekly packs and exam dates (REQUIREMENTS §4.10, 2026-11-19)
+    @app.get("/api/courses/{course_id}/weekly", dependencies=[Auth])
+    def weekly_packs(course_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.weekly_packs(c, course_id))  # type: ignore[no-any-return]
+
+    @app.get("/api/courses/{course_id}/exams", dependencies=[Auth])
+    def course_exams(course_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.course_exams(c, course_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/exams", dependencies=[Auth])
+    def add_exam(course_id: int, body: ExamBody, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.add_course_exam(c, course_id, body.title, body.date))  # type: ignore[no-any-return]
+
+    @app.delete("/api/courses/{course_id}/exams/{exam_id}", dependencies=[Auth])
+    def delete_exam(course_id: int, exam_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.delete_course_exam(c, course_id, exam_id))  # type: ignore[no-any-return]
+
     @app.get("/api/assignments/{aid}/brief", dependencies=[Auth])
     def assignment_brief(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.assignment_brief(ctx, c, aid))  # type: ignore[no-any-return]
@@ -406,7 +433,7 @@ def create_app(
         return services.agents(c)
 
     @app.get("/api/practice/summary", dependencies=[Auth])
-    def practice_summary(c: sqlite3.Connection = Conn) -> dict[str, int]:
+    def practice_summary(c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return services.practice_summary(c)
 
     @app.get("/api/practice/mistakes", dependencies=[Auth])
@@ -419,17 +446,22 @@ def create_app(
 
     @app.get("/api/practice/{pid}", dependencies=[Auth])
     def practice_view(pid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        return _call(lambda: services.practice_view(c, pid))  # type: ignore[no-any-return]
+        return _call(lambda: services.practice_view(ctx, c, pid))  # type: ignore[no-any-return]
 
     @app.post("/api/practice/{pid}/answer", dependencies=[Auth])
     def practice_answer(pid: int, body: AnswerBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(  # type: ignore[no-any-return]
-            lambda: services.practice_answer(ctx, c, pid, body.question_id, body.answer)
+            lambda: services.practice_answer(ctx, c, pid, body.question_id, body.answer, body.seconds)
         )
+
+    @app.post("/api/practice/{pid}/check", dependencies=[Auth])
+    def practice_check(pid: int, body: CheckBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        answers = [a.model_dump() for a in body.answers]
+        return _call(lambda: services.practice_check(ctx, c, pid, answers))  # type: ignore[no-any-return]
 
     @app.post("/api/practice/{pid}/finish", dependencies=[Auth])
     def practice_finish(pid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        return _call(lambda: services.practice_finish(c, pid))  # type: ignore[no-any-return]
+        return _call(lambda: services.practice_finish(ctx, c, pid))  # type: ignore[no-any-return]
 
     @app.get("/api/pet", dependencies=[Auth])
     def pet(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any]:

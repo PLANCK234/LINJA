@@ -17,6 +17,7 @@ export function SettingsPage() {
       <ProfileSection s={data} reload={reload} />
       <ApiSection reload={reload} />
       <RolesSection s={data} reload={reload} />
+      <LearningSection s={data} reload={reload} />
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
     </div>
@@ -279,6 +280,43 @@ function ProfileSection({ s, reload }: { s: Settings; reload: () => void }) {
           </button>
           {note && <span role="status">{note}</span>}
         </div>
+      </div>
+    </section>
+  );
+}
+
+/** "学习" (REQUIREMENTS §4.10, owner 2026-11-19): what the Coach may do on its own. */
+function LearningSection({ s, reload }: { s: Settings; reload: () => void }) {
+  const [note, setNote] = useState<string | null>(null);
+  const flip = (key: "auto" | "run_code" | "external") =>
+    void api
+      .updateSettings({ [`learning.${key}`]: !s.learning[key] })
+      .then(() => {
+        setNote(t("settings.saved"));
+        reload();
+      })
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+  const runtimes = Object.entries(s.learning.runtimes)
+    .filter(([, ok]) => ok)
+    .map(([lang]) => lang);
+  return (
+    <section className="section" aria-labelledby="learning">
+      <h2 id="learning">{t("learning.title")}</h2>
+      <div className="card stack stack-tight">
+        {(["auto", "run_code", "external"] as const).map((key) => (
+          <label key={key} className="check-row">
+            <input type="checkbox" checked={s.learning[key]} onChange={() => flip(key)} />
+            <span className="stack stack-tight">
+              <span>{t(`learning.${key}`)}</span>
+              <span className="muted small">
+                {key === "run_code"
+                  ? t("learning.run_code_hint", { langs: runtimes.join("、") || t("learning.none") })
+                  : t(`learning.${key}_hint`)}
+              </span>
+            </span>
+          </label>
+        ))}
+        {note && <span role="status">{note}</span>}
       </div>
     </section>
   );

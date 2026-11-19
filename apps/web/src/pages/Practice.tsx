@@ -1,120 +1,316 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { api, type AnswerInput, type Practice, type Question } from "../api";
+import { AgentFace } from "../components/AgentFace";
 import { Rich } from "../components/Rich";
-import { useEffect, useState } from "react";
-import { api, type Practice, type Question } from "../api";
 import { t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
-/** One question at a time, full focus (DESIGN 练习). Number keys pick options, Enter
- * submits, arrow keys move between questions. */
+/* Typing first, one page (DESIGN 练习, owner 2026-11-19): every question can be done
+ * with the keyboard alone; "hand it to the Coach" checks everything at once, in the
+ * background, and results appear as they come. Drafts live apart from the loaded
+ * practice, because the page reloads on every server event. */
+
+const BLANK = /_{3,}|＿{2,}/;
+const TF_KEYS: Record<string, string> = { t: "true", "1": "true", "对": "true", f: "false", "2": "false", "错": "false" };
+
+type Drafts = Record<number, string>;
+
+function draftKey(id: number): string {
+  return `linja.practice.${id}`;
+}
+
+function loadDrafts(id: number): Drafts {
+  try {
+    return JSON.parse(window.localStorage.getItem(draftKey(id)) ?? "{}") as Drafts;
+  } catch {
+    return {};
+  }
+}
+
+function saveDrafts(id: number, drafts: Drafts): void {
+  try {
+    window.localStorage.setItem(draftKey(id), JSON.stringify(drafts));
+  } catch {
+    // Private windows may refuse storage; drafts then live only in this page.
+  }
+}
+
 export function PracticePage({ id }: { id: number }) {
   const { data, error, authError, reload } = useData(() => api.practice(id), [id]);
-  const [index, setIndex] = useState(0);
-  const [draft, setDraft] = useState("");
+  const [drafts, setDrafts] = useState<Drafts>(() => loadDrafts(id));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const seconds = useRef<Record<number, number>>({});
+  const focusedAt = useRef<{ qid: number; at: number } | null>(null);
+  const cards = useRef<Record<number, HTMLElement | null>>({});
 
   const questions = data?.questions ?? [];
-  const q: Question | undefined = questions[index];
   const finished = Boolean(data?.finished_at);
+  const mock = data?.kind === "mock";
 
   useEffect(() => {
-    setDraft(q?.attempt?.answer ?? "");
-  }, [q?.id]);
+    saveDrafts(id, drafts);
+  }, [id, drafts]);
 
-  const submit = (answer: string) => {
-    if (!q || q.attempt || busy || !answer.trim()) return;
+  const setDraft = useCallback((qid: number, text: string) => setDrafts((d) => ({ ...d, [qid]: text })), []);
+
+  // Time on each question, as a hint for the Coach (lazy typing vs not knowing).
+  const enter = (qid: number) => {
+    leave();
+    focusedAt.current = { qid, at: Date.now() };
+  };
+  const leave = () => {
+    const f = focusedAt.current;
+    if (f) seconds.current[f.qid] = (seconds.current[f.qid] ?? 0) + (Date.now() - f.at) / 1000;
+    focusedAt.current = null;
+  };
+  const spent = (qid: number): number | undefined => {
+    const f = focusedAt.current;
+    const live = f && f.qid === qid ? (Date.now() - f.at) / 1000 : 0;
+    const total = (seconds.current[qid] ?? 0) + live;
+    return total > 0 ? Math.round(total) : undefined;
+  };
+
+  const draftOf = (q: Question): string => drafts[q.id] ?? (q.kind === "code" ? q.code?.starter ?? "" : "");
+  const open = questions.filter((q) => !q.attempt);
+  const typed: AnswerInput[] = open
+    .filter((q) => draftOf(q).trim() && !(q.kind === "code" && draftOf(q).trim() === (q.code?.starter ?? "").trim()))
+    .map((q) => ({ question_id: q.id, answer: draftOf(q), seconds: spent(q.id) }));
+  const failed = questions.some((q) => q.attempt?.check_failed);
+
+  const fail = (e: unknown) => setProblem(e instanceof Error ? e.message : String(e));
+  const move = (from: number, step: number) => {
+    const next = questions[Math.max(0, Math.min(questions.length - 1, from + step))];
+    const el = next ? cards.current[next.id] : null;
+    if (el) {
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.querySelector<HTMLElement>("input, textarea, button.option")?.focus();
+    }
+  };
+  const checkOne = (q: Question, index: number) => {
+    const text = draftOf(q);
+    if (mock || q.attempt || busy || !text.trim()) return;
     setBusy(true);
     api
-      .answer(id, q.id, answer)
-      .then(() => reload())
-      .catch((e: unknown) => setProblem(e instanceof Error ? e.message : String(e)))
+      .answer(id, { question_id: q.id, answer: text, seconds: spent(q.id) })
+      .then(() => {
+        reload();
+        move(index, 1);
+      })
+      .catch(fail)
       .finally(() => setBusy(false));
   };
-  const handIn = () => void api.finishPractice(id).then(reload);
+  const checkAll = () => {
+    if (busy || (typed.length === 0 && !failed)) return Promise.resolve();
+    setBusy(true);
+    return api
+      .checkPractice(id, typed)
+      .then(() => reload())
+      .catch(fail)
+      .finally(() => setBusy(false));
+  };
+  const handIn = () => {
+    void checkAll()
+      .then(() => api.finishPractice(id))
+      .then(() => {
+        reload();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      })
+      .catch(fail);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!q || (e.target as HTMLElement).tagName === "TEXTAREA") return;
-      if (e.key === "ArrowRight") setIndex((i) => Math.min(i + 1, questions.length - 1));
-      else if (e.key === "ArrowLeft") setIndex((i) => Math.max(i - 1, 0));
-      else if (q.kind === "choice" && /^[1-9]$/.test(e.key)) setDraft(q.options[Number(e.key) - 1] ?? draft);
-      else if (e.key === "Enter") submit(draft);
+      if (e.ctrlKey && e.shiftKey && e.key === "Enter") {
+        e.preventDefault();
+        if (!mock) void checkAll();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  if (!data) return <Feedback error={error} authError={authError} />;
-  const answered = questions.filter((x) => x.attempt).length;
+  const counts = useMemo(() => {
+    const answered = questions.filter((q) => q.attempt).length;
+    const checked = questions.filter((q) => q.attempt && !q.attempt.checking && q.attempt.correct !== null).length;
+    return { answered, checked };
+  }, [questions]);
 
-  if (finished) return <Result p={data} />;
-  if (!q) return <p className="muted">{t("practice.empty")}</p>;
+  if (!data) return <Feedback error={error} authError={authError} />;
+  if (questions.length === 0) return <p className="muted">{t("practice.empty")}</p>;
 
   return (
-    <div className="practice">
-      <p className="small">
-        <a href={data.course_id ? `#/courses/${data.course_id}` : "#/"}>{t("practice.leave")}</a>
-      </p>
-      <div className="stack stack-tight">
+    <div className="practice practice-sheet">
+      <div className="practice-top">
         <div className="card-row">
-          <span className="muted">
-            {t(`practice.kind.${data.kind}`)} · {t("practice.position", { n: index + 1, total: questions.length })}
+          <a className="small" href={data.course_id ? `#/courses/${data.course_id}` : "#/"}>
+            {t("practice.leave")}
+          </a>
+          <span className="muted small">
+            {data.title ? `${data.title} · ` : ""}
+            {t(`practice.kind.${data.kind}`)} · {t("practice.counts", { answered: counts.answered, checked: counts.checked, total: questions.length })}
           </span>
-          {data.time_limit_min > 0 && <Timer start={data.started_at} minutes={data.time_limit_min} />}
+          {data.time_limit_min > 0 && !finished && <Timer start={data.started_at} minutes={data.time_limit_min} />}
         </div>
-        <div className="progress" aria-hidden="true">
-          <span style={{ width: `${(answered / questions.length) * 100}%` }} />
+        <div className="progress progress-double" aria-hidden="true">
+          <span style={{ width: `${(counts.answered / questions.length) * 100}%` }} />
+          <span style={{ width: `${(counts.checked / questions.length) * 100}%` }} />
         </div>
       </div>
 
-      <span className="muted small">{q.point}</span>
-      <Rich className="question-stem" text={q.stem} />
-      <Answer q={q} draft={draft} setDraft={setDraft} />
+      {finished && <Summary p={data} />}
 
-      {q.attempt && <Outcome q={q} />}
+      <ol className="sheet">
+        {questions.map((q, i) => (
+          <li
+            key={q.id}
+            ref={(el) => {
+              cards.current[q.id] = el;
+            }}
+            className="card sheet-card"
+            onFocus={() => enter(q.id)}
+            onBlur={leave}
+          >
+            <div className="card-row">
+              <span className="sheet-head">
+                <span className="sheet-no mono">{i + 1}</span>
+                <span className="tag">{t(`practice.type.${q.kind}`)}</span>
+              </span>
+              <span className="muted small">
+                {q.point}
+                {q.origin === "external" ? ` · ${t("practice.external")}` : ""}
+              </span>
+            </div>
+            {q.kind === "fill" && !q.attempt && !finished ? (
+              <FillStem q={q} value={draftOf(q)} onChange={(v) => setDraft(q.id, v)} onEnter={() => checkOne(q, i)} />
+            ) : (
+              <Rich className="question-stem" text={q.stem} />
+            )}
+            {q.code?.example && <Rich className="code-example" text={"```" + q.code.language + "\n" + q.code.example + "\n```"} />}
+            {!(q.kind === "fill" && !q.attempt && !finished) && (
+              <AnswerArea
+                q={q}
+                value={q.attempt ? q.attempt.answer : draftOf(q)}
+                locked={Boolean(q.attempt) || finished}
+                onChange={(v) => setDraft(q.id, v)}
+                onEnter={() => checkOne(q, i)}
+                onMove={(step) => move(i, step)}
+              />
+            )}
+            {!q.attempt && !finished && !mock && (
+              <div className="card-row">
+                <span className="muted small">{t(q.kind === "code" || q.kind === "short_answer" || q.kind === "calculation" ? "practice.keysLong" : "practice.keysShort")}</span>
+                <button className="button" type="button" disabled={busy || !draftOf(q).trim()} onClick={() => checkOne(q, i)}>
+                  {t("practice.checkOne")}
+                </button>
+              </div>
+            )}
+            {q.attempt && <Outcome q={q} mock={mock && !finished} />}
+          </li>
+        ))}
+      </ol>
+
       {problem && <p role="status">{t("error.generic", { detail: problem })}</p>}
 
-      <div className="practice-nav">
-        <button className="button" type="button" disabled={index === 0} onClick={() => setIndex(index - 1)}>
-          {t("practice.prev")}
-        </button>
-        <span className="card-row">
-          {!q.attempt && (
-            <button className="button button-primary" type="button" disabled={busy || !draft.trim()} onClick={() => submit(draft)}>
-              {busy ? t("practice.grading") : t("practice.submit")}
-            </button>
-          )}
-          {index < questions.length - 1 ? (
-            <button className="button" type="button" onClick={() => setIndex(index + 1)}>
-              {t("practice.next")}
-            </button>
-          ) : (
-            <button className="button button-primary" type="button" onClick={handIn}>
+      {!finished && (
+        <div className="practice-bar">
+          <span className="muted small">{data.checking > 0 ? t("practice.coachChecking", { n: data.checking }) : t("practice.allKeys")}</span>
+          <span className="card-row">
+            {!mock && (
+              <button className="button button-primary" type="button" disabled={busy || (typed.length === 0 && !failed)} onClick={() => void checkAll()}>
+                {typed.length === 0 && failed ? t("practice.retryCheck") : t("practice.checkAll", { n: typed.length })}
+              </button>
+            )}
+            <button className={`button ${mock ? "button-primary" : ""}`} type="button" disabled={busy} onClick={handIn}>
               {t("practice.handIn")}
             </button>
-          )}
-        </span>
-      </div>
+          </span>
+        </div>
+      )}
     </div>
   );
 }
 
-function Answer({ q, draft, setDraft }: { q: Question; draft: string; setDraft: (s: string) => void }) {
-  const locked = Boolean(q.attempt);
-  if (q.kind === "choice" || q.kind === "true_false") {
-    const options = q.kind === "choice" ? q.options : ["true", "false"];
+/** The blanks of a fill-in question are inputs inside the sentence. */
+function FillStem({ q, value, onChange, onEnter }: { q: Question; value: string; onChange: (v: string) => void; onEnter: () => void }) {
+  const parts = q.stem.split(BLANK);
+  const blanks = Math.max(1, parts.length - 1);
+  const values = value.split(" | ");
+  const set = (n: number, v: string) => {
+    const next = Array.from({ length: blanks }, (_, i) => (i === n ? v : values[i] ?? ""));
+    onChange(blanks === 1 ? (next[0] ?? "") : next.join(" | "));
+  };
+  return (
+    <div className="question-stem fill-stem">
+      {parts.map((part, n) => (
+        <span key={n}>
+          {part && <Rich className="inline" text={part} />}
+          {n < parts.length - 1 && (
+            <input
+              className="blank"
+              aria-label={t("practice.blank", { n: n + 1 })}
+              value={values[n] ?? ""}
+              size={Math.max(6, (values[n] ?? "").length + 1)}
+              onChange={(e) => set(n, e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  onEnter();
+                }
+              }}
+            />
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function AnswerArea({
+  q,
+  value,
+  locked,
+  onChange,
+  onEnter,
+  onMove,
+}: {
+  q: Question;
+  value: string;
+  locked: boolean;
+  onChange: (v: string) => void;
+  onEnter: () => void;
+  onMove: (step: number) => void;
+}) {
+  const navigate = (e: ReactKeyboardEvent) => {
+    if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      onMove(e.key === "ArrowDown" ? 1 : -1);
+      return true;
+    }
+    return false;
+  };
+
+  if (q.kind === "choice") {
     return (
-      <ul className="options">
-        {options.map((o, i) => {
-          const chosen = (q.attempt?.answer ?? draft) === o;
+      <ul
+        className="options"
+        onKeyDown={(e) => {
+          if (navigate(e)) return;
+          const picked = q.options[Number(e.key) - 1];
+          if (!locked && /^[1-9]$/.test(e.key) && picked !== undefined) onChange(picked);
+          if (e.key === "Enter") onEnter();
+        }}
+      >
+        {q.options.map((o, i) => {
+          const chosen = value === o;
           const right = q.answer !== undefined && o === q.answer;
-          const cls = q.attempt && q.answer !== undefined ? (right ? "is-right" : chosen ? "is-wrong" : "") : "";
+          const cls = locked && q.answer !== undefined ? (right ? "is-right" : chosen ? "is-wrong" : "") : "";
           return (
             <li key={o}>
-              <button className={`option ${cls}`} type="button" aria-pressed={chosen} disabled={locked} onClick={() => setDraft(o)}>
-                <span className="option-key">{q.kind === "choice" ? i + 1 : ""}</span>
-                <span>{q.kind === "true_false" ? t(`practice.tf.${o}`) : o}</span>
+              <button className={`option ${cls}`} type="button" aria-pressed={chosen} disabled={locked} onClick={() => onChange(o)}>
+                <span className="option-key">{i + 1}</span>
+                <Rich className="inline" text={o} />
                 {chosen && <span aria-hidden="true">✓</span>}
               </button>
             </li>
@@ -123,32 +319,161 @@ function Answer({ q, draft, setDraft }: { q: Question; draft: string; setDraft: 
       </ul>
     );
   }
+  if (q.kind === "true_false") {
+    return (
+      <div className="tf">
+        <input
+          className="tf-input mono"
+          aria-label={t("practice.tfHint")}
+          placeholder={t("practice.tfHint")}
+          value={value === "true" ? t("practice.tf.true") : value === "false" ? t("practice.tf.false") : value}
+          disabled={locked}
+          maxLength={4}
+          onChange={(e) => {
+            const raw = e.target.value.trim().toLowerCase();
+            onChange(TF_KEYS[raw] ?? raw);
+          }}
+          onKeyDown={(e) => {
+            if (navigate(e)) return;
+            if (e.key === "Enter") onEnter();
+          }}
+        />
+        {(["true", "false"] as const).map((v) => (
+          <button key={v} className="button" type="button" aria-pressed={value === v} disabled={locked} onClick={() => onChange(v)}>
+            {t(`practice.tf.${v}`)}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  const code = q.kind === "code";
+  if (locked) {
+    return code ? (
+      <Rich className="given" text={"```" + (q.code?.language ?? "") + "\n" + value + "\n```"} />
+    ) : (
+      <p className="given">
+        <span className="muted small">{t("practice.yourAnswerIs")}</span> {value}
+      </p>
+    );
+  }
   return (
-    <textarea
-      className="answer-box"
-      aria-label={t("practice.yourAnswer")}
-      placeholder={t(q.kind === "fill" ? "practice.fillHint" : "practice.writeHint")}
-      value={draft}
-      disabled={locked}
-      onChange={(e) => setDraft(e.target.value)}
-    />
+    <div className="stack stack-tight">
+      {code && <span className="muted small mono">{q.code?.language}</span>}
+      <textarea
+        className={`answer-box ${code ? "code-box mono" : ""}`}
+        aria-label={t("practice.yourAnswer")}
+        placeholder={t(code ? "practice.codeHint" : "practice.writeHint")}
+        spellCheck={!code}
+        value={value}
+        disabled={locked}
+        rows={code ? Math.max(8, value.split("\n").length + 1) : Math.max(3, value.split("\n").length + 1)}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (navigate(e)) return;
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+            e.preventDefault();
+            onEnter();
+            return;
+          }
+          if (code && e.key === "Tab") {
+            e.preventDefault();
+            const el = e.currentTarget;
+            const { selectionStart: a, selectionEnd: b } = el;
+            if (e.shiftKey) {
+              const lineStart = value.lastIndexOf("\n", a - 1) + 1;
+              if (value.startsWith("    ", lineStart)) {
+                onChange(value.slice(0, lineStart) + value.slice(lineStart + 4));
+                requestAnimationFrame(() => el.setSelectionRange(Math.max(lineStart, a - 4), Math.max(lineStart, b - 4)));
+              }
+            } else {
+              onChange(value.slice(0, a) + "    " + value.slice(b));
+              requestAnimationFrame(() => el.setSelectionRange(a + 4, a + 4));
+            }
+          }
+        }}
+      />
+    </div>
   );
 }
 
-function Outcome({ q }: { q: Question }) {
+function Outcome({ q, mock }: { q: Question; mock: boolean }) {
   const a = q.attempt;
   if (!a) return null;
-  if (a.correct === null && q.answer === undefined) return <p className="muted">{t("practice.savedForLater")}</p>;
-  const cls = a.correct === null ? "" : a.correct ? "is-right" : "is-wrong";
+  if (mock) return <p className="muted small">{t("practice.savedForLater")}</p>;
+  if (a.checking && a.correct === null) {
+    return (
+      <div className="checking" role="status">
+        <AgentFace role="coach" mood="working" size={28} />
+        <span>{t("practice.checking")}</span>
+      </div>
+    );
+  }
+  if (a.correct === null) {
+    return <p className="muted">{a.check_failed ? t("practice.checkFailed") : t("practice.ungraded")}</p>;
+  }
+  const verdict = a.error_type === "unanswered" ? "unanswered" : a.correct ? "right" : "wrong";
   return (
-    <div className={`feedback ${cls}`}>
-      <strong>
-        {a.correct === null ? t("practice.ungraded") : a.correct ? t("practice.right") : t("practice.wrong")}
-        {a.graded_by === "coach" && a.score !== null ? ` · ${Math.round(a.score * 100)}` : ""}
-      </strong>
+    <div className={`feedback ${a.correct ? "is-right" : "is-wrong"}`}>
+      <div className="card-row">
+        <strong>
+          <span aria-hidden="true">{a.correct ? "✓ " : "✗ "}</span>
+          {t(`practice.verdict.${verdict}`)}
+          {a.graded_by === "coach" && a.score !== null && q.kind !== "fill" ? ` · ${Math.round(a.score * 100)}` : ""}
+        </strong>
+        {!a.correct && a.error_type && a.error_type !== "none" && (
+          <span className={`tag cause cause-${a.error_type}`}>{t(`practice.cause.${a.error_type}`)}</span>
+        )}
+        {a.checking && <span className="muted small">{t("practice.analysing")}</span>}
+      </div>
+      {a.run && <RunLine run={a.run} />}
       {a.feedback && <Rich text={a.feedback} />}
-      {q.answer !== undefined && <p>{t("practice.modelAnswer", { answer: q.answer })}</p>}
+      {a.analysis && (
+        <div className="analysis">
+          <span className="muted small">{t("practice.analysis")}</span>
+          <Rich text={a.analysis} />
+        </div>
+      )}
+      {q.answer !== undefined && q.kind !== "code" && (
+        <Rich text={t("practice.modelAnswer", { answer: q.kind === "true_false" ? t(`practice.tf.${q.answer}`) : q.answer })} />
+      )}
+      {q.code?.solution && (
+        <details>
+          <summary>{t("practice.solution")}</summary>
+          <Rich text={"```" + (q.code.language || "") + "\n" + q.code.solution + "\n```"} />
+        </details>
+      )}
       {q.explanation && <Rich className="muted" text={q.explanation} />}
+    </div>
+  );
+}
+
+function RunLine({ run }: { run: NonNullable<NonNullable<Question["attempt"]>["run"]> }) {
+  if (!run.ran) return <p className="muted small">{t(run.error === "disabled" ? "practice.run.disabled" : "practice.run.none")}</p>;
+  return (
+    <details className="run">
+      <summary>
+        {t("practice.run.passed", { passed: run.passed, total: run.total })}
+        {run.error ? ` · ${t(`practice.run.${run.error.startsWith("exit") ? "crash" : run.error}`)}` : ""}
+      </summary>
+      <pre className="mono">{run.output || t("practice.run.noOutput")}</pre>
+    </details>
+  );
+}
+
+function Summary({ p }: { p: Practice }) {
+  const attempts = p.questions.map((q) => q.attempt);
+  const wrong = attempts.filter((a) => a && a.correct === false && a.error_type === "misconception").length;
+  const careless = attempts.filter((a) => a?.error_type === "careless").length;
+  const skipped = attempts.filter((a) => !a || a.error_type === "unanswered").length;
+  return (
+    <div className="card result-card">
+      <span className="score">{Math.round(p.score ?? 0)}</span>
+      <p className="summary">
+        {wrong === 0 && careless === 0 && skipped === 0
+          ? t("practice.result.clean")
+          : t("practice.result.breakdown", { wrong, careless, skipped })}
+      </p>
+      {p.checking > 0 && <p className="muted small">{t("practice.coachChecking", { n: p.checking })}</p>}
     </div>
   );
 }
@@ -166,31 +491,5 @@ function Timer({ start, minutes }: { start: string; minutes: number }) {
     <span className={left < 5 * 60_000 ? "urgent mono" : "mono"} role="timer">
       {String(mm).padStart(2, "0")}:{String(ss).padStart(2, "0")}
     </span>
-  );
-}
-
-function Result({ p }: { p: Practice }) {
-  const wrong = p.questions.filter((q) => q.attempt?.correct === false);
-  return (
-    <div className="practice">
-      <p className="small">
-        <a href={p.course_id ? `#/courses/${p.course_id}` : "#/"}>{t("practice.leave")}</a>
-      </p>
-      <span className="muted">{t(`practice.kind.${p.kind}`)}</span>
-      <span className="score">{Math.round(p.score ?? 0)}</span>
-      <p className="summary">
-        {wrong.length === 0 ? t("practice.result.clean") : t("practice.result.mistakes", { n: wrong.length })}
-      </p>
-      <ul className="list">
-        {p.questions.map((q) => (
-          <li key={q.id} className="card">
-            <span className="muted small">{q.point}</span>
-            <Rich text={q.stem} />
-            <Outcome q={q} />
-            {!q.attempt && <span className="muted">{t("practice.skipped")}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

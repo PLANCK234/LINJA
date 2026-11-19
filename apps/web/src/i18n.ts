@@ -13,6 +13,11 @@ export function t(key: Key | string, params: Record<string, string | number> = {
 }
 
 /** Times are stored in UTC and shown in the viewer's local time zone. */
+/** A calendar day, e.g. exam dates (stored at 09:00 UTC of that day). */
+export function localDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("zh-CN", { year: "numeric", month: "numeric", day: "numeric" });
+}
+
 export function localTime(iso: string | null | undefined): string {
   if (!iso) return t("detail.noDue");
   const d = new Date(iso);

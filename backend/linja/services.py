@@ -8,6 +8,7 @@ the API layer is a thin translation to HTTP and the CLI a thin translation to te
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -28,6 +29,8 @@ from linja.settings import config as cfgmod
 from linja.settings import secrets
 from linja.sources import local
 from linja.sources.canvas_api import CanvasClient, origin_of
+
+log = logging.getLogger(__name__)
 
 
 class NotConfigured(Exception):
@@ -449,6 +452,9 @@ EDITABLE = {
     "profile.student_id": ("profile.student_id", None),
     "profile.email": ("profile.email", None),
     "profile.notes": ("profile.notes", None),
+    "learning.auto": ("learning.auto", bool),
+    "learning.run_code": ("learning.run_code", bool),
+    "learning.external": ("learning.external", bool),
 }
 
 
@@ -483,7 +489,19 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "email": cfg.profile.email,
             "notes": cfg.profile.notes,
         },
+        "learning": {
+            "auto": cfg.learning.auto,
+            "run_code": cfg.learning.run_code,
+            "external": cfg.learning.external,
+            "runtimes": _runtimes(),
+        },
     }
+
+
+def _runtimes() -> dict[str, bool]:
+    from linja.learning import runner
+
+    return runner.available()
 
 
 def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
@@ -853,6 +871,11 @@ def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) ->
         reviews = conn.execute("SELECT 1 FROM review_request WHERE status = 'pending' LIMIT 1").fetchone()
         return queued is not None or reviews is not None
 
+    def fetch(course: sqlite3.Row, supplements: list[dict[str, str]]) -> list[int]:
+        from linja.learning import external
+
+        return external.fetch(conn, course, supplements)
+
     return batches.run_batch(
         conn,
         batch_id,
@@ -860,7 +883,62 @@ def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) ->
         cfg.learning.max_batch_tokens,
         assignment_terms=assignment_terms,
         should_yield=student_waiting,
+        plan=_learning_planner(ctx, conn, cfg),
+        fetch_external=fetch if cfg.learning.external else None,
+        scratch=ctx.scratch if cfg.learning.run_code else None,
     )
+
+
+def _learning_planner(ctx: Context, conn: sqlite3.Connection, cfg: cfgmod.Config) -> Any:
+    """Main's macro control of learning (REQUIREMENTS §4.10): one plan per batch, its
+    report posted in the course chat in Main's own words."""
+    from linja.i18n import t
+    from linja.library.sync import text_of
+
+    def plan(course: sqlite3.Row, materials: list[dict[str, Any]]) -> dict[str, Any]:
+        cid, cdir = int(course["id"]), Path(course["dir"])
+        context: list[tuple[str, str]] = []
+        syllabus = conn.execute(
+            "SELECT id FROM course_file WHERE course_id = ? AND kind = 'syllabus' ORDER BY id DESC LIMIT 1", (cid,)
+        ).fetchone()
+        if syllabus is not None:
+            context.append(("Syllabus", text_of(cdir, int(syllabus["id"]))[:8000]))
+        news = conn.execute(
+            "SELECT id, title FROM course_file WHERE course_id = ? AND kind = 'announcement' "
+            "ORDER BY COALESCE(remote_updated_at, updated_at) DESC LIMIT 6",
+            (cid,),
+        ).fetchall()
+        if news:
+            context.append(
+                (
+                    "Recent announcements",
+                    "\n\n".join(f"#### {n['title']}\n{text_of(cdir, int(n['id']))[:1500]}" for n in news),
+                )
+            )
+        weak = conn.execute(
+            "SELECT kp.title, COUNT(*) AS n FROM attempt a JOIN question q ON q.id = a.question_id "
+            "JOIN knowledge_point kp ON kp.id = q.knowledge_point_id WHERE q.course_id = ? "
+            "AND a.error_type = 'misconception' GROUP BY kp.id ORDER BY n DESC LIMIT 10",
+            (cid,),
+        ).fetchall()
+        if weak:
+            context.append(("Points the student gets wrong", "\n".join(f"- {w['title']} ({w['n']}x)" for w in weak)))
+        known = [f"- {e['title']}: {e['at'][:10]}" for e in course_exams(conn, cid) if e["source"] != "assignment"]
+        if known:
+            context.append(("Exams LINJA already knows", "\n".join(known)))
+        data, _ = main_role.plan_learning(
+            ctx.backend(cfg, "main"), course["name"], materials, context, cfg.learning.external, t("ai.output_language")
+        )
+        report = str(data.get("report") or "").strip()
+        if report:
+            conn.execute(
+                "INSERT INTO course_chat (course_id, speaker, kind, body, created_at) VALUES (?, 'main', 'plan', ?, ?)",
+                (cid, report[:MAX_CHAT_CHARS], db.utcnow()),
+            )
+            db.record_event(conn, "course_chat", "course", cid, speaker="main")
+        return data
+
+    return plan
 
 
 def courses(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -955,15 +1033,20 @@ def library_preview(conn: sqlite3.Connection, file_id: int) -> dict[str, Any]:
 
 
 def knowledge(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    from linja.i18n import t as tr
+
     _course(conn, course_id)
     chapters: dict[str, list[dict[str, Any]]] = {}
     for r in conn.execute(
         "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) "
-        "AS questions FROM knowledge_point kp WHERE kp.course_id = ? ORDER BY kp.chapter, kp.importance DESC, kp.title",
+        "AS questions FROM knowledge_point kp WHERE kp.course_id = ? "
+        "ORDER BY kp.origin = 'external', kp.chapter, kp.importance DESC, kp.title",
         (course_id,),
     ):
-        chapters.setdefault(r["chapter"], []).append(
-            {k: r[k] for k in ("id", "title", "body", "importance", "source_hint", "questions", "updated_at")}
+        # Public-course supplements are their own group (DESIGN 课程, REQUIREMENTS §4.10).
+        name = r["chapter"] if r["origin"] == "course" else tr("learning.external_chapter", chapter=r["chapter"])
+        chapters.setdefault(name, []).append(
+            {k: r[k] for k in ("id", "title", "body", "importance", "source_hint", "questions", "updated_at", "origin")}
         )
     batches = [
         dict(r)
@@ -1017,38 +1100,139 @@ def practice_start(ctx: Context, conn: sqlite3.Connection, body: dict[str, Any])
     return dict(practice.view(conn, pid))
 
 
-def practice_view(conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
+def practice_view(ctx: Context, conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
     from linja.learning import practice
 
-    return dict(_practice_call(lambda: practice.view(conn, pid)))
+    view = dict(_practice_call(lambda: practice.view(conn, pid)))
+    if view["checking"]:
+        start_check(ctx, pid)  # e.g. after a restart: finish what was being checked
+    return view
 
 
-def practice_answer(ctx: Context, conn: sqlite3.Connection, pid: int, qid: int, given: str) -> dict[str, Any]:
-    """Objective questions are graded by code; the rest by the Coach's AI (REQUIREMENTS §4.10)."""
-    from linja.backends import BackendError
+def practice_answer(
+    ctx: Context, conn: sqlite3.Connection, pid: int, qid: int, given: str, seconds: int | None = None
+) -> dict[str, Any]:
+    """Record one answer and return at once (REQUIREMENTS §4.10 一键检查): objective
+    questions carry the program's verdict; the Coach's part follows in the background."""
+    from linja.learning import practice
+
+    result = dict(_practice_call(lambda: practice.record(conn, pid, qid, given, seconds)))
+    start_check(ctx, pid)
+    return result
+
+
+def practice_check(ctx: Context, conn: sqlite3.Connection, pid: int, answers: list[dict[str, Any]]) -> dict[str, Any]:
+    """ "Hand everything to the Coach": record every typed answer not recorded yet,
+    retry checks that failed before, and check in the background."""
+    from linja.learning import practice
+
+    view = _practice_call(lambda: practice.view(conn, pid))
+    answered = {q["id"] for q in view["questions"] if "attempt" in q}
+    for a in answers:
+        qid, text = int(a.get("question_id") or 0), str(a.get("answer") or "")
+        if not text.strip() or qid in answered:
+            continue  # left empty: still open for the student
+        seconds = a.get("seconds")
+        _practice_call(lambda q=qid, x=text, s=seconds: practice.record(conn, pid, q, x, s))
+        answered.add(qid)
+    practice.retry_failed(conn, pid)
+    start_check(ctx, pid)
+    return dict(practice.view(conn, pid))
+
+
+CHECK_GROUP = 6
+_CHECKS: set[int] = set()
+_CHECKS_LOCK = threading.Lock()
+
+
+def start_check(ctx: Context, pid: int) -> None:
+    """One checking thread per practice, apart from the executor, which may be busy with
+    a long run (ARCHITECTURE §7 后台检查)."""
+    with _CHECKS_LOCK:
+        if pid in _CHECKS:
+            return
+        _CHECKS.add(pid)
+    if ctx.run_inline:
+        run_check(ctx, pid)
+        return
+    threading.Thread(target=run_check, args=(ctx, pid), name=f"linja-check-{pid}", daemon=True).start()
+
+
+def _code_run(ctx: Context, cfg: cfgmod.Config, conn: sqlite3.Connection, attempt: sqlite3.Row) -> str:
+    from linja.learning import practice, runner
+
+    q = conn.execute("SELECT * FROM question WHERE id = ?", (attempt["question_id"],)).fetchone()
+    extra = json.loads(q["extra_json"] or "{}")
+    if not cfg.learning.run_code:
+        result = runner.RunResult(ran=False, error="disabled")
+    else:
+        result = runner.run(
+            str(extra.get("language") or ""), attempt["answer"], str(extra.get("tests") or ""), ctx.scratch
+        )
+    practice.save_run(conn, int(attempt["id"]), result.as_dict())
+    if not result.ran:
+        why = "running code is turned off" if result.error == "disabled" else "no runtime for this language here"
+        return f"the tests did not run ({why}); judge by reading the code"
+    head = f"passed {result.passed} of {result.total} tests" + (f"; problem: {result.error}" if result.error else "")
+    return f"{head}\noutput:\n{result.output[:3000]}"
+
+
+def run_check(ctx: Context, pid: int) -> None:
     from linja.i18n import t
     from linja.learning import practice
     from linja.roles import coach
 
-    cfg = ctx.load_config()
-
-    def grader(q: dict[str, Any], answer: str) -> dict[str, Any]:
-        result, _ = coach.grade(ctx.backend(cfg, "coach"), q, answer, t("ai.output_language"))
-        return dict(result)
-
+    conn = ctx.connect()
+    released = False
     try:
-        return dict(_practice_call(lambda: practice.answer(conn, pid, qid, given, grader)))
-    except BackendError as err:
-        # Keep the answer ungraded rather than lose it; the student still sees the model answer.
-        record_ungraded = _practice_call(lambda: practice.answer(conn, pid, qid, given, None))
-        db.record_event(conn, "coach_grading_failed", "practice", pid, error=str(err)[:300])
-        return dict(record_ungraded)
+        cfg = ctx.load_config()
+        while True:
+            group = practice.pending(conn, pid, CHECK_GROUP)
+            if not group:
+                with _CHECKS_LOCK:
+                    # Re-checked under the lock: an answer recorded just now starts no
+                    # second thread, so this one must not leave it behind.
+                    if not practice.pending(conn, pid, 1):
+                        _CHECKS.discard(pid)
+                        released = True
+                        return
+                continue
+            items = []
+            for a in group:
+                item = practice.check_item(conn, a)
+                if item["kind"] == "code":
+                    item["run"] = _code_run(ctx, cfg, conn, a)
+                items.append(item)
+            try:
+                results, _ = coach.check(ctx.backend(cfg, "coach"), items, t("ai.output_language"))
+            except Exception as err:  # noqa: BLE001 - the answers stay; "check" again retries
+                for a in group:
+                    practice.fail_check(conn, int(a["id"]))
+                db.record_event(conn, "coach_check_failed", "practice", pid, error=f"{type(err).__name__}: {err}"[:300])
+                continue
+            for a in group:
+                r = results.get(str(a["id"]))
+                if r is None:
+                    practice.fail_check(conn, int(a["id"]))
+                else:
+                    practice.apply_check(conn, int(a["id"]), r)
+            db.record_event(conn, "practice_checked", "practice", pid, checked=len(group))
+    except Exception as err:  # recorded; the next view or check starts again
+        log.exception("practice check failed")
+        db.record_event(conn, "coach_check_failed", "practice", pid, error=f"{type(err).__name__}: {err}"[:300])
+    finally:
+        if not released:
+            with _CHECKS_LOCK:
+                _CHECKS.discard(pid)
+        conn.close()
 
 
-def practice_finish(conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
+def practice_finish(ctx: Context, conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
     from linja.learning import practice
 
-    return dict(_practice_call(lambda: practice.finish(conn, pid)))
+    view = dict(_practice_call(lambda: practice.finish(conn, pid)))
+    start_check(ctx, pid)
+    return view
 
 
 def mistakes(conn: sqlite3.Connection, course_id: int | None = None) -> list[dict[str, Any]]:
@@ -1057,10 +1241,63 @@ def mistakes(conn: sqlite3.Connection, course_id: int | None = None) -> list[dic
     return practice.mistakes(conn, course_id)
 
 
-def practice_summary(conn: sqlite3.Connection) -> dict[str, int]:
+def practice_summary(conn: sqlite3.Connection) -> dict[str, Any]:
     from linja.learning import practice
 
     return practice.summary(conn)
+
+
+# ------------------------------------------------- weekly packs and exams
+
+
+def run_weekly_pack(ctx: Context, conn: sqlite3.Connection, pack_id: int) -> sqlite3.Row:
+    from linja.learning import weekly
+
+    return weekly.run_pack(conn, pack_id, ctx.backend(ctx.load_config(), "coach"))
+
+
+def weekly_packs(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
+    from linja.learning import weekly
+
+    _course(conn, course_id)
+    return weekly.packs(conn, course_id)
+
+
+def course_exams(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
+    """Exam dates of a course: Main's and the student's, and exam-like assignments."""
+    from linja.learning import practice
+
+    _course(conn, course_id)
+    since = datetime.now(UTC) - timedelta(days=1)
+    return practice.upcoming_exams(conn, since, course_id, days=366)
+
+
+def add_course_exam(conn: sqlite3.Connection, course_id: int, title: str, date: str) -> list[dict[str, Any]]:
+    from linja.learning import batches
+
+    _course(conn, course_id)
+    if batches.add_exam(conn, course_id, title, date, "user") is None:
+        exists = conn.execute(
+            "SELECT id FROM course_exam WHERE course_id = ? AND title = ? AND at = ?",
+            (course_id, title.strip()[:120], f"{date.strip()}T09:00:00Z"),
+        ).fetchone()
+        if exists is None:
+            raise ValueError("an exam needs a name and a date (YYYY-MM-DD)")
+        conn.execute("UPDATE course_exam SET dismissed = 0 WHERE id = ?", (exists["id"],))
+    return course_exams(conn, course_id)
+
+
+def delete_course_exam(conn: sqlite3.Connection, course_id: int, exam_id: int) -> list[dict[str, Any]]:
+    row = conn.execute("SELECT * FROM course_exam WHERE id = ? AND course_id = ?", (exam_id, course_id)).fetchone()
+    if row is None:
+        raise NotFound(f"exam {exam_id}")
+    if row["source"] == "main":
+        # Kept as dismissed, so Main does not bring the date back at the next plan.
+        conn.execute("UPDATE course_exam SET dismissed = 1 WHERE id = ?", (exam_id,))
+    else:
+        conn.execute("DELETE FROM course_exam WHERE id = ?", (exam_id,))
+    db.record_event(conn, "exam_removed", "course", course_id, exam=exam_id)
+    return course_exams(conn, course_id)
 
 
 # ------------------------------------------------- brief, folders, workbench

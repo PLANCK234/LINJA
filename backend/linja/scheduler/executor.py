@@ -15,13 +15,14 @@ import threading
 from linja import services
 from linja.core.db import record_event
 from linja.core.states import State
-from linja.learning import batches
+from linja.learning import batches, weekly
 from linja.roles import user_review
 from linja.roles.orchestrator import RunLock, RunLockError, recover_interrupted
 
 log = logging.getLogger(__name__)
 LEARNING_OFFSET = 1_000_000
 TRANSLATION_OFFSET = 2_000_000
+WEEKLY_OFFSET = 3_000_000
 
 
 class Executor:
@@ -35,8 +36,8 @@ class Executor:
     def tick(self) -> int | None:
         """Run at most one unit of work, in priority order: a queued assignment (returns
         its id), a Teacher review request (minus its id), a learning batch for the Coach
-        (minus 1_000_000 minus its id), a translation (minus 2_000_000 minus the assignment
-        id). None when idle or locked."""
+        (minus 1_000_000 minus its id), a weekly study pack (minus 3_000_000 minus its id),
+        a translation (minus 2_000_000 minus the assignment id). None when idle or locked."""
         conn = self.ctx.connect()
         try:
             try:
@@ -46,6 +47,7 @@ class Executor:
             try:
                 recover_interrupted(conn)
                 batches.recover_interrupted(conn)
+                weekly.recover_interrupted(conn)
                 row = conn.execute(
                     "SELECT a.id FROM assignment a WHERE a.state = ? AND NOT EXISTS "
                     "(SELECT 1 FROM run r WHERE r.assignment_id = a.id AND r.status = 'running') "
@@ -60,6 +62,10 @@ class Executor:
                         return -done
                     batch = batches.next_pending(conn)
                     if batch is None:
+                        pack = weekly.next_pending(conn)
+                        if pack is not None:
+                            services.run_weekly_pack(self.ctx, conn, int(pack["id"]))
+                            return -WEEKLY_OFFSET - int(pack["id"])
                         # Lowest priority: Chinese versions of assignment briefs, ahead of time.
                         if cfg.translate_ahead:
                             done = services.translate_next(self.ctx, conn, self._translation_failed)

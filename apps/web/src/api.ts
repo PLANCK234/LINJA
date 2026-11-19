@@ -91,6 +91,7 @@ export type Settings = {
   };
   packs: string[];
   profile: Profile;
+  learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
 };
 
 export type BackendInfo = {
@@ -162,36 +163,72 @@ export type KnowledgePoint = {
   importance: number;
   source_hint: string;
   questions: number;
+  origin: "course" | "external";
 };
 export type Knowledge = {
   chapters: { name: string; points: KnowledgePoint[] }[];
   batches: { id: number; reason: string; status: string; points_added: number; questions_added: number; error: string | null }[];
 };
 
+export type ErrorType = "none" | "misconception" | "careless" | "unanswered";
+export type CodeRun = { ran: boolean; passed: number; total: number; output: string; error: string };
+export type Attempt = {
+  answer: string;
+  seconds: number | null;
+  graded_by: string;
+  checking: boolean;
+  check_failed: boolean;
+  score: number | null;
+  correct: boolean | null;
+  error_type: ErrorType | null;
+  feedback: string;
+  analysis: string;
+  run: CodeRun | null;
+};
 export type Question = {
   id: number;
   course_id: number;
-  kind: "choice" | "true_false" | "fill" | "calculation" | "short_answer";
+  kind: "choice" | "true_false" | "fill" | "calculation" | "short_answer" | "code";
   stem: string;
   options: string[];
   difficulty: number;
   point: string;
+  origin: "course" | "external";
+  code?: { language: string; variant: string; starter: string; example: string; verified: boolean; solution?: string };
   answer?: string;
   explanation?: string;
+  accept?: string[];
   review_due?: string;
-  attempt?: { answer: string; graded_by: string; score: number | null; correct: boolean | null; feedback: string };
+  cause?: "misconception" | "careless";
+  analysis?: string;
+  attempt?: Attempt;
 };
 export type Practice = {
   id: number;
-  kind: "daily" | "chapter" | "mock";
+  kind: "daily" | "chapter" | "mock" | "weekly" | "exam";
   course_id: number | null;
   title: string;
   time_limit_min: number;
   started_at: string;
   finished_at: string | null;
   score: number | null;
+  checking: number;
   questions: Question[];
 };
+export type Exam = { id: number | null; course_id: number; title: string; at: string; source: "main" | "user" | "assignment" };
+export type WeeklyPack = {
+  id: number;
+  week_start: string;
+  label: string;
+  status: "pending" | "running" | "done" | "failed" | "skipped";
+  new_points: number;
+  practice_id: number | null;
+  score: number | null;
+  path: string | null;
+  text: string;
+  error: string | null;
+};
+export type AnswerInput = { question_id: number; answer: string; seconds?: number };
 
 export type Spans = [number, number][];
 export type Brief = {
@@ -354,15 +391,20 @@ export const api = {
     call<{ id: number; title: string; path: string | null; text: string; truncated: boolean }>("GET", `/api/library/${fileId}`),
   knowledge: (courseId: number) => call<Knowledge>("GET", `/api/courses/${courseId}/knowledge`),
   learn: (courseId: number) => call<{ batch_id: number }>("POST", `/api/courses/${courseId}/learn`),
-  practiceSummary: () => call<{ today: number; reviews: number }>("GET", "/api/practice/summary"),
+  practiceSummary: () => call<{ today: number; reviews: number; exams: Exam[] }>("GET", "/api/practice/summary"),
   mistakes: (courseId?: number) =>
     call<Question[]>("GET", `/api/practice/mistakes${courseId ? `?course_id=${courseId}` : ""}`),
   startPractice: (body: { kind: Practice["kind"]; course_id?: number; chapter?: string; count?: number; time_limit_min?: number }) =>
     call<Practice>("POST", "/api/practice", body),
   practice: (id: number) => call<Practice>("GET", `/api/practice/${id}`),
-  answer: (id: number, questionId: number, answer: string) =>
-    call<Question>("POST", `/api/practice/${id}/answer`, { question_id: questionId, answer }),
+  answer: (id: number, input: AnswerInput) => call<Question>("POST", `/api/practice/${id}/answer`, input),
+  checkPractice: (id: number, answers: AnswerInput[]) => call<Practice>("POST", `/api/practice/${id}/check`, { answers }),
   finishPractice: (id: number) => call<Practice>("POST", `/api/practice/${id}/finish`),
+  weekly: (courseId: number) => call<WeeklyPack[]>("GET", `/api/courses/${courseId}/weekly`),
+  exams: (courseId: number) => call<Exam[]>("GET", `/api/courses/${courseId}/exams`),
+  addExam: (courseId: number, title: string, date: string) =>
+    call<Exam[]>("POST", `/api/courses/${courseId}/exams`, { title, date }),
+  deleteExam: (courseId: number, examId: number) => call<Exam[]>("DELETE", `/api/courses/${courseId}/exams/${examId}`),
   assignment: (id: number) => call<AssignmentDetail>("GET", `/api/assignments/${id}`),
   documents: (id: number) => call<Documents>("GET", `/api/assignments/${id}/documents`),
   start: (id: number, fresh = false) => call<{ queued: number }>("POST", `/api/assignments/${id}/start`, { fresh }),
@@ -410,6 +452,18 @@ export function subscribe(onChange: () => void): () => void {
 // Every event type the backend records (a backend test keeps this complete): any of
 // them can change what a page shows, so all of them refresh the data.
 const EVENT_TYPES = [
+  "coach_check_failed",
+  "course_chat",
+  "exam_added",
+  "exam_removed",
+  "external_fetch_failed",
+  "external_fetched",
+  "learning_plan_failed",
+  "learning_planned",
+  "practice_checked",
+  "weekly_pack_failed",
+  "weekly_pack_queued",
+  "weekly_pack_ready",
   "main_decision_rejected",
   "main_decided",
   "learning_paused",

@@ -16,6 +16,7 @@ from linja import services
 from linja.backends import BackendError, ChatResult, Usage
 from linja.learning import batches, practice
 from linja.roles import coach
+from linja.roles import main as main_role
 from linja.scheduler.executor import LEARNING_OFFSET, Executor
 from linja.scheduler.sync import LibraryOptions, sync_all
 from tests.conftest import H
@@ -39,7 +40,14 @@ class FakeCoach:
         self.tokens = tokens
         self.calls: list[str] = []
         self.bad_questions = False
-        self.grade_reply = {"score": 0.8, "correct": True, "feedback": "Good."}
+        # The Coach's check (prompts/coach/check.md): this for answers LINJA could not
+        # grade itself; ``wrong_cause`` for answers LINJA's program found wrong.
+        self.grade_reply: dict[str, Any] = {
+            "score": 0.8, "correct": True, "error_type": "none", "feedback": "Good.", "analysis": "",
+        }  # fmt: skip
+        self.wrong_cause = "misconception"
+        self.plan_reply: dict[str, Any] | None = None  # Main's learning plan; None: Main unavailable
+        self.questions_extra: list[dict[str, Any]] = []  # added to every questions reply
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
         usage = Usage(input_tokens=self.tokens, output_tokens=self.tokens)
@@ -55,13 +63,28 @@ class FakeCoach:
                         {"point": title, "kind": "choice", "stem": f"{title} Q{n}?", "options": ["A", "B", "C", "D"],
                          "answer": "Z" if self.bad_questions else "A", "explanation": "Because.", "difficulty": 2}
                     )  # fmt: skip
-            data = {"questions": qs}
-        elif schema is coach.GRADE_SCHEMA:
-            self.calls.append("grade")
-            data = self.grade_reply
+            data = {"questions": self.questions_extra + qs}
+        elif schema is coach.CHECK_SCHEMA:
+            self.calls.append("check")
+            data = {"items": [self._checked(sec) for sec in prompt.split("### Item ")[1:]]}
+        elif schema is main_role.PLAN_SCHEMA:
+            self.calls.append("plan")
+            if self.plan_reply is None:
+                raise BackendError("Main is offline")
+            data = self.plan_reply
+        elif schema is None:
+            self.calls.append("weekly")
+            return ChatResult("## This week\n\nMerge sort, again.", None, usage)
         else:
             raise AssertionError("unexpected call")
         return ChatResult(json.dumps(data), data, usage)
+
+    def _checked(self, section: str) -> dict[str, Any]:
+        key = section.split()[0]
+        if "LINJA's program verdict: wrong" in section:
+            return {"key": key, "score": 0, "correct": False, "error_type": self.wrong_cause,
+                    "feedback": "Not quite.", "analysis": "You mixed up the cases."}  # fmt: skip
+        return self.grade_reply | {"key": key}
 
 
 def _counts(prompt: str) -> list[tuple[str, int]]:
@@ -169,13 +192,24 @@ def test_objective_grading(kind: str, expected: str, given: str, ok: bool) -> No
     assert practice.grade_objective(kind, expected, given) is ok
 
 
+def _answer(
+    conn: sqlite3.Connection, pid: int, qid: int, given: str, now: datetime, cause: str = "misconception"
+) -> dict[str, Any]:
+    """Record an answer and let a fake Coach judge whatever is waiting for it."""
+    view = practice.record(conn, pid, qid, given, now=now)
+    for a in practice.pending(conn, pid, 50):
+        verdict = {"score": 0, "correct": False, "error_type": cause, "feedback": "", "analysis": "why"}
+        practice.apply_check(conn, int(a["id"]), verdict, now=now)
+    return view
+
+
 def test_spaced_repetition_cycle(conn: sqlite3.Connection, tmp_path: Path) -> None:
     course_id = _seed_questions(conn, tmp_path)
     qid = conn.execute("SELECT id FROM question WHERE kind = 'choice' ORDER BY id LIMIT 1").fetchone()[0]
 
     def drill(day: int, answer: str) -> None:
         pid = practice.start(conn, "chapter", course_id, "Sorting", count=100, now=NOW + timedelta(days=day))
-        practice.answer(conn, pid, qid, answer, now=NOW + timedelta(days=day))
+        _answer(conn, pid, qid, answer, NOW + timedelta(days=day))
 
     drill(0, "A")  # right first time: not a mistake
     assert conn.execute("SELECT COUNT(*) FROM review_item").fetchone()[0] == 0
@@ -207,14 +241,14 @@ def test_mock_exam_hides_answers_until_handed_in(conn: sqlite3.Connection, tmp_p
     pid = practice.start(conn, "mock", course_id, count=3, time_limit_min=30, seed=2)
     first = practice.view(conn, pid)["questions"][0]
     assert "answer" not in first
-    after = practice.answer(conn, pid, first["id"], "A")
+    after = practice.record(conn, pid, first["id"], "A")
     assert "answer" not in after and after["attempt"]["correct"] is None
     with pytest.raises(practice.PracticeError):
-        practice.answer(conn, pid, first["id"], "A")  # once per question
+        practice.record(conn, pid, first["id"], "A")  # once per question
     done = practice.finish(conn, pid)
     assert done["score"] is not None and "answer" in done["questions"][0]
     with pytest.raises(practice.PracticeError):
-        practice.answer(conn, pid, done["questions"][1]["id"], "A")
+        practice.record(conn, pid, done["questions"][1]["id"], "A")
 
 
 def test_practice_api_with_coach_grading(client: TestClient, ctx: services.Context, tmp_path: Path) -> None:
@@ -230,13 +264,18 @@ def test_practice_api_with_coach_grading(client: TestClient, ctx: services.Conte
     p = r.json()
     short = next(q for q in p["questions"] if q["kind"] == "short_answer")
     res = client.post(f"/api/practice/{p['id']}/answer", json={"question_id": short["id"], "answer": "x"}, headers=H)
-    assert res.json()["attempt"]["graded_by"] == "coach" and res.json()["attempt"]["feedback"] == "Good."
+    assert res.json()["attempt"]["checking"] is True  # answered at once; the Coach checks in the background
+    graded = next(
+        q for q in client.get(f"/api/practice/{p['id']}", headers=H).json()["questions"] if q["id"] == short["id"]
+    )
+    assert graded["attempt"]["graded_by"] == "coach" and graded["attempt"]["feedback"] == "Good."
 
     fill = next(q for q in p["questions"] if q["kind"] == "fill")
-    grades = fake.calls.count("grade")
     res = client.post(f"/api/practice/{p['id']}/answer", json={"question_id": fill["id"], "answer": "O(n)"}, headers=H)
-    assert res.json()["attempt"]["correct"] is False and fake.calls.count("grade") == grades  # graded by code
-    assert [m["id"] for m in client.get("/api/practice/mistakes", headers=H).json()] == [fill["id"]]
+    assert res.json()["attempt"]["correct"] is False  # graded by code, at once
+    [mistake] = client.get("/api/practice/mistakes", headers=H).json()
+    assert mistake["id"] == fill["id"] and mistake["cause"] == "misconception"
+    assert mistake["analysis"] == "You mixed up the cases."  # the Coach said why
     assert client.post(f"/api/practice/{p['id']}/finish", headers=H).json()["finished_at"]
     cards = client.get("/api/courses", headers=H).json()
     assert cards[0]["points"] == 2 and cards[0]["questions"] >= 6
@@ -261,6 +300,10 @@ def test_coach_failure_keeps_the_answer_ungraded(client: TestClient, ctx: servic
     short = next(q for q in p["questions"] if q["kind"] == "short_answer")
     res = client.post(f"/api/practice/{p['id']}/answer", json={"question_id": short["id"], "answer": "x"}, headers=H)
     assert res.status_code == 200 and res.json()["attempt"]["graded_by"] == "pending"
+    after = next(
+        q for q in client.get(f"/api/practice/{p['id']}", headers=H).json()["questions"] if q["id"] == short["id"]
+    )
+    assert after["attempt"]["check_failed"] is True and after["attempt"]["graded_by"] == "pending"
 
 
 def test_executor_runs_learning_after_runs_and_reviews(

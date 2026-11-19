@@ -1983,3 +1983,223 @@ a.stage-agent:hover .face {
   margin-top: var(--space-3);
   animation: rise var(--duration-ui) var(--ease) both;
 }
+
+/* ---- practice sheet: typing first, all questions on one page (DESIGN 练习, 2026-11-19) ---- */
+.practice-sheet {
+  max-width: calc(var(--reading-width) + var(--space-7));
+  padding-bottom: var(--space-7);
+}
+
+.practice-top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  background: var(--material-float);
+  backdrop-filter: blur(var(--material-blur));
+}
+
+.progress-double {
+  position: relative;
+}
+
+.progress-double > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+}
+
+.progress-double > span:first-child {
+  background: var(--color-text-muted);
+  opacity: 0.35;
+}
+
+.sheet {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sheet-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  transition: border-color var(--duration-ui) var(--ease), box-shadow var(--duration-ui) var(--ease);
+}
+
+.sheet-card:focus-within {
+  border-color: var(--color-text);
+  box-shadow: inset 0 0 0 1px var(--color-text), var(--shadow-card);
+}
+
+.sheet-no {
+  font-weight: var(--font-weight-bold);
+  min-width: var(--space-5);
+}
+
+.sheet .question-stem {
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-body);
+}
+
+.rich.inline,
+.rich.inline > p {
+  display: inline;
+  margin: 0;
+}
+
+.fill-stem {
+  white-space: normal;
+}
+
+.blank {
+  font: inherit;
+  margin: 0 var(--space-1);
+  padding: 0 var(--space-2);
+  border: none;
+  border-bottom: 2px solid var(--color-text);
+  border-radius: 0;
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  min-width: var(--field-width);
+}
+
+.blank:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.tf {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.tf-input {
+  width: calc(var(--space-7) + var(--space-5));
+  font-size: var(--font-size-md);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: center;
+}
+
+.tf .button[aria-pressed="true"] {
+  border-color: var(--color-text);
+  box-shadow: inset 0 0 0 1px var(--color-text);
+}
+
+.code-box {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-body);
+  tab-size: 4;
+  white-space: pre;
+  overflow-x: auto;
+  background: var(--color-surface-2);
+}
+
+.code-example {
+  border-left: 2px solid var(--color-border);
+  padding-left: var(--space-3);
+}
+
+.checking {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  animation: breathe var(--duration-loop) ease-in-out infinite;
+}
+
+.cause {
+  border-radius: var(--radius-tag);
+}
+
+.cause-misconception {
+  border-color: var(--color-urgent);
+  color: var(--color-urgent);
+}
+
+.cause-careless {
+  border-color: var(--color-attention);
+  color: var(--color-attention);
+}
+
+.analysis {
+  border-left: 2px solid var(--color-text);
+  padding-left: var(--space-3);
+  white-space: normal;
+}
+
+.run summary {
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+}
+
+.run pre {
+  max-height: calc(var(--answer-min-height) * 2);
+  overflow: auto;
+  font-size: var(--font-size-xs);
+  padding: var(--space-2);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-control);
+  white-space: pre-wrap;
+}
+
+.practice-bar {
+  position: sticky;
+  bottom: var(--space-3);
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--material-float);
+  backdrop-filter: blur(var(--material-blur));
+  box-shadow: var(--shadow-float);
+}
+
+.result-card {
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.exam-card {
+  border-color: var(--color-attention);
+}
+
+.check-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.check-row input {
+  margin-top: var(--space-1);
+}
+
+.sheet-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.given {
+  margin: 0;
+  white-space: pre-wrap;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-2);
+}

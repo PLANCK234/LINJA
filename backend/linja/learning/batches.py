@@ -1,6 +1,12 @@
 """Learning batches (REQUIREMENTS §4.10, ARCHITECTURE §7 "学习循环", §11): when a
-course's material changes, an assignment is distilled, or the student asks, the
-Coach updates the knowledge base and writes an adaptive number of questions.
+course's material changes, an assignment is distilled, or the student asks, Main
+plans the work and the Coach updates the knowledge base and writes an adaptive
+number of questions.
+
+Main's plan (order, focus, skips, question volume, public-course supplements, exam
+dates) is advice applied under guard rails here: only listed materials count, the
+volume factor is clamped, and without a plan everything is processed in the
+default order.
 
 Batches are queued in the database and run by the background executor, so a
 restart loses nothing. Each batch has a token budget; when it runs out, the most
@@ -10,15 +16,17 @@ important material has been handled and the batch ends as ``partial``.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from linja.backends import ChatBackend, Usage
 from linja.core.db import record_event, utcnow
 from linja.i18n import t
+from linja.learning import practice, runner
 from linja.library.catalog import CATEGORIES
 from linja.library.sync import text_of
 from linja.roles import coach
@@ -29,25 +37,45 @@ POINTS_PER_QUESTION_CALL = 6
 # Material that teaches comes first when the budget is short.
 _CATEGORY_ORDER = {c: i for i, c in enumerate(("slides", "other", "labs", "syllabus"))}
 SKIP_KINDS = {"announcement"}  # administrative; rules already reach Main via the syllabus
+SCALE_RANGE = (0.5, 1.5)
+MAX_SUPPLEMENTS = 3
 
 Reason = str  # "materials_changed" | "assignment_distilled" | "user"
+# (course, materials) -> Main's plan (main.PLAN_SCHEMA) or None. Materials are dicts
+# with key, title, category, chars and new.
+Planner = Callable[[sqlite3.Row, list[dict[str, Any]]], dict[str, Any] | None]
+# (course, supplements) -> ids of external_source rows fetched for them.
+Fetcher = Callable[[sqlite3.Row, list[dict[str, str]]], list[int]]
 
 
-def request(conn: sqlite3.Connection, course_id: int, reason: Reason, items: list[int | str] | None = None) -> int:
+def request(
+    conn: sqlite3.Connection,
+    course_id: int,
+    reason: Reason,
+    items: list[int | str] | None = None,
+    focus: str = "",
+) -> int:
     """Queue work for the Coach. Items are course_file ids or paths of study notes;
-    they merge into a batch that has not started yet."""
+    they merge into a batch that has not started yet. ``focus``: what the student
+    asked to stress (course chat)."""
     pending = conn.execute(
-        "SELECT id, files_json FROM learning_batch WHERE course_id = ? AND status = 'pending' ORDER BY id LIMIT 1",
+        "SELECT id, files_json, focus FROM learning_batch WHERE course_id = ? AND status = 'pending' "
+        "ORDER BY id LIMIT 1",
         (course_id,),
     ).fetchone()
     if pending is not None:
         merged = json.loads(pending["files_json"])
         merged += [i for i in items or [] if i not in merged]
-        conn.execute("UPDATE learning_batch SET files_json = ? WHERE id = ?", (json.dumps(merged), pending["id"]))
+        joined = "\n".join(x for x in (pending["focus"], focus.strip()) if x)
+        conn.execute(
+            "UPDATE learning_batch SET files_json = ?, focus = ? WHERE id = ?",
+            (json.dumps(merged), joined, pending["id"]),
+        )
         return int(pending["id"])
     cur = conn.execute(
-        "INSERT INTO learning_batch (course_id, reason, status, files_json, created_at) VALUES (?, ?, 'pending', ?, ?)",
-        (course_id, reason, json.dumps(items or []), utcnow()),
+        "INSERT INTO learning_batch (course_id, reason, status, files_json, focus, created_at) "
+        "VALUES (?, ?, 'pending', ?, ?, ?)",
+        (course_id, reason, json.dumps(items or []), focus.strip(), utcnow()),
     )
     record_event(conn, "learning_requested", "course", course_id, reason=reason)
     return int(cur.lastrowid or 0)
@@ -66,13 +94,14 @@ def recover_interrupted(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE learning_batch SET status = 'pending' WHERE status = 'running'")
 
 
-def question_target(importance: int, wrong_rate: float, in_assignments: bool) -> int:
+def question_target(importance: int, wrong_rate: float, in_assignments: bool, scale: float = 1.0) -> int:
     """Adaptive count per knowledge point (ARCHITECTURE §7): 2-5 questions, more for
-    important points, points the student gets wrong, and points assignments use."""
+    important points, points the student gets wrong, and points assignments use;
+    multiplied by Main's volume factor."""
     n = 1 + importance  # 2..4
     if wrong_rate >= 0.4 or in_assignments:
         n += 1
-    return min(n, 5)
+    return max(1, min(round(min(n, 5) * scale), 6))
 
 
 class _Budget:
@@ -87,10 +116,24 @@ class _Budget:
         return bool(self.limit) and self.usage.input_tokens + self.usage.output_tokens >= self.limit
 
 
-def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -> list[tuple[str, str, int | None]]:
-    """(title, text, course_file id) in teaching order; empty texts dropped."""
+@dataclass
+class _Piece:
+    title: str
+    text: str
+    fid: int | None = None  # course_file id
+    ext_id: int | None = None  # external_source id
+    focus: str = ""
+    order: int = 0
+
+    @property
+    def origin(self) -> str:
+        return "external" if self.ext_id is not None else "course"
+
+
+def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -> list[_Piece]:
+    """Pieces in teaching order; empty texts dropped."""
     cdir = Path(course["dir"])
-    out: list[tuple[str, str, int | None, int]] = []
+    out: list[_Piece] = []
     ids = [int(i) for i in items if isinstance(i, int) or (isinstance(i, str) and i.isdigit())]
     if ids:
         marks = ",".join("?" for _ in ids)
@@ -101,71 +144,145 @@ def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -
                 continue
             text = text_of(cdir, int(r["id"])).strip()
             if text:
-                out.append((r["title"], text, int(r["id"]), _CATEGORY_ORDER.get(r["category"], len(CATEGORIES))))
+                out.append(
+                    _Piece(
+                        r["title"], text, fid=int(r["id"]), order=_CATEGORY_ORDER.get(r["category"], len(CATEGORIES))
+                    )
+                )
     for i in items:
         if isinstance(i, str) and not i.isdigit():
             p = Path(i)
             if p.is_file():
-                out.append((t("learning.study_source", name=p.parent.parent.name), p.read_text("utf-8"), None, 0))
-    out.sort(key=lambda x: x[3])
-    return [(a, b, c) for a, b, c, _ in out]
+                out.append(_Piece(t("learning.study_source", name=p.parent.parent.name), p.read_text("utf-8")))
+    out.sort(key=lambda x: x.order)
+    return out
 
 
-def _chunks(material: list[tuple[str, str, int | None]]) -> list[list[tuple[str, str, int | None]]]:
-    chunks: list[list[tuple[str, str, int | None]]] = []
-    cur: list[tuple[str, str, int | None]] = []
+def _external(conn: sqlite3.Connection, course: sqlite3.Row, ids: list[int]) -> list[_Piece]:
+    out = []
+    for r in conn.execute(
+        f"SELECT * FROM external_source WHERE course_id = ? AND id IN ({','.join('?' for _ in ids)}) "
+        "AND status = 'fetched'",
+        (course["id"], *ids),
+    ):
+        text = external_text(Path(course["dir"]), int(r["id"]))
+        if text.strip():
+            label = t("learning.external_source", course=r["course_name"], title=r["title"] or r["url"])
+            out.append(_Piece(label, text, ext_id=int(r["id"]), order=99))
+    return out
+
+
+def external_text(course_dir: Path, source_id: int) -> str:
+    p = course_dir / "_course" / "external" / f"{source_id}.txt"
+    return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+
+def _chunks(material: list[_Piece]) -> list[list[_Piece]]:
+    chunks: list[list[_Piece]] = []
+    cur: list[_Piece] = []
     size = 0
-    for title, text, fid in material:
-        for start in range(0, len(text), CHUNK_CHARS):
-            piece = text[start : start + CHUNK_CHARS]
-            if cur and size + len(piece) > CHUNK_CHARS:
+    for piece in material:
+        for start in range(0, len(piece.text), CHUNK_CHARS):
+            text = piece.text[start : start + CHUNK_CHARS]
+            if cur and (size + len(text) > CHUNK_CHARS or cur[-1].origin != piece.origin):
                 chunks.append(cur)
                 cur, size = [], 0
-            cur.append((title if start == 0 else f"{title} ({start // CHUNK_CHARS + 1})", piece, fid))
-            size += len(piece)
+            title = piece.title if start == 0 else f"{piece.title} ({start // CHUNK_CHARS + 1})"
+            cur.append(_Piece(title, text, piece.fid, piece.ext_id, piece.focus, piece.order))
+            size += len(text)
     if cur:
         chunks.append(cur)
     return chunks
 
 
-def _upsert_point(conn: sqlite3.Connection, course_id: int, batch_id: int, p: dict[str, Any], fid: int | None) -> int:
-    now = utcnow()
-    title = p["title"].strip()[:200]
-    row = conn.execute(
-        "SELECT id FROM knowledge_point WHERE course_id = ? AND title = ?", (course_id, title)
-    ).fetchone()
-    if row is not None:
-        conn.execute(
-            "UPDATE knowledge_point SET chapter = ?, body = ?, importance = ?, source_hint = ?, batch_id = ?, "
-            "updated_at = ? WHERE id = ?",
-            (p["chapter"][:120], p["body"], p["importance"], p["source"][:300], batch_id, now, row["id"]),
-        )
-        return int(row["id"])
-    cur = conn.execute(
-        "INSERT INTO knowledge_point (course_id, chapter, title, body, importance, source_file_id, source_hint, "
-        "batch_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (course_id, p["chapter"][:120], title, p["body"], p["importance"], fid, p["source"][:300], batch_id, now, now),
+def _key(p: _Piece, n: int) -> str:
+    return f"f{p.fid}" if p.fid is not None else f"n{n}"
+
+
+def _apply_plan(
+    conn: sqlite3.Connection,
+    course: sqlite3.Row,
+    batch_id: int,
+    material: list[_Piece],
+    plan: Planner | None,
+) -> tuple[list[_Piece], float, list[dict[str, str]]]:
+    """Main's plan, under guard rails (ARCHITECTURE §7 "Main 的学习计划"). Returns the
+    material to process, the question volume factor and the supplements."""
+    if plan is None or not material:
+        return material, 1.0, []
+    keyed = {_key(p, n): p for n, p in enumerate(material)}
+    meta = [{"key": k, "title": p.title, "category": "", "chars": len(p.text), "new": True} for k, p in keyed.items()]
+    for m, p in zip(meta, keyed.values(), strict=True):
+        if p.fid is not None:
+            row = conn.execute("SELECT category, learned_hash FROM course_file WHERE id = ?", (p.fid,)).fetchone()
+            m["category"], m["new"] = row["category"], row["learned_hash"] is None
+        else:
+            m["category"] = "study_notes"
+    try:
+        got = plan(course, meta)
+    except Exception as err:  # noqa: BLE001 - the default order is a safe plan
+        record_event(conn, "learning_plan_failed", "course", course["id"], error=f"{type(err).__name__}: {err}"[:300])
+        return material, 1.0, []
+    if not got:
+        return material, 1.0, []
+    conn.execute(
+        "UPDATE learning_batch SET plan_json = ? WHERE id = ?", (json.dumps(got, ensure_ascii=False), batch_id)
     )
-    return int(cur.lastrowid or 0)
+    skip = {str(k) for k in got.get("skip") or []} & keyed.keys()
+    for f in got.get("focus") or []:
+        if isinstance(f, dict) and f.get("key") in keyed:
+            keyed[f["key"]].focus = str(f.get("focus") or "")[:400]
+    ordered = [keyed[k] for k in dict.fromkeys(str(k) for k in got.get("order") or []) if k in keyed and k not in skip]
+    ordered += [p for k, p in keyed.items() if k not in skip and p not in ordered]  # nothing silently lost
+    try:
+        scale = float(got.get("question_scale") or 1.0)
+    except (TypeError, ValueError):
+        scale = 1.0
+    scale = min(max(scale, SCALE_RANGE[0]), SCALE_RANGE[1])
+    supplements = [
+        {"course": str(s.get("course") or "")[:120], "url": str(s.get("url") or ""), "why": str(s.get("why") or "")}
+        for s in got.get("supplements") or []
+        if isinstance(s, dict) and str(s.get("url") or "").startswith("https://")
+    ][:MAX_SUPPLEMENTS]
+    for e in got.get("exams") or []:
+        if isinstance(e, dict):
+            add_exam(conn, int(course["id"]), str(e.get("title") or ""), str(e.get("date") or ""), "main")
+    record_event(
+        conn,
+        "learning_planned",
+        "course",
+        course["id"],
+        batch=batch_id,
+        skipped=len(skip),
+        scale=scale,
+        supplements=len(supplements),
+    )
+    for p in material:
+        if p.fid is not None and _key(p, material.index(p)) in skip:
+            conn.execute("UPDATE course_file SET learned_hash = content_hash WHERE id = ?", (p.fid,))
+    return ordered, scale, supplements
 
 
-def _wrong_rate(conn: sqlite3.Connection, point_id: int) -> float:
-    r = conn.execute(
-        "SELECT COUNT(*) AS n, SUM(CASE WHEN at.correct = 0 THEN 1 ELSE 0 END) AS wrong FROM attempt at "
-        "JOIN question q ON q.id = at.question_id WHERE q.knowledge_point_id = ? AND at.correct IS NOT NULL",
-        (point_id,),
-    ).fetchone()
-    return (r["wrong"] or 0) / r["n"] if r["n"] else 0.0
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def _valid_question(q: dict[str, Any]) -> bool:
-    if not q["stem"].strip() or not q["answer"].strip():
-        return False
-    if q["kind"] == "choice":
-        return len(q["options"]) >= 2 and q["answer"].strip() in [o.strip() for o in q["options"]]
-    if q["kind"] == "true_false":
-        return q["answer"].strip().lower() in ("true", "false")
-    return True
+def add_exam(conn: sqlite3.Connection, course_id: int, title: str, date: str, source: str) -> int | None:
+    """An exam date (REQUIREMENTS §4.10 考前复习). Stored at 09:00 UTC of that day, so it
+    falls on the same calendar day everywhere it matters; dates the student deleted
+    are not brought back by Main."""
+    title = title.strip()[:120]
+    if not title or not _DATE.match(date.strip()):
+        return None
+    at = f"{date.strip()}T09:00:00Z"
+    cur = conn.execute(
+        "INSERT INTO course_exam (course_id, title, at, source, created_at) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT (course_id, title, at) DO NOTHING",
+        (course_id, title, at, source, utcnow()),
+    )
+    if cur.rowcount:
+        record_event(conn, "exam_added", "course", course_id, at=at, source=source)
+        return int(cur.lastrowid or 0)
+    return None
 
 
 def run_batch(
@@ -176,6 +293,9 @@ def run_batch(
     language: str | None = None,
     assignment_terms: Callable[[int], str] | None = None,
     should_yield: Callable[[], bool] | None = None,
+    plan: Planner | None = None,
+    fetch_external: Fetcher | None = None,
+    scratch: Path | None = None,
 ) -> sqlite3.Row:
     """Run one queued batch with the Coach's backend, a chunk of material at a time.
 
@@ -183,7 +303,8 @@ def run_batch(
     learned) before the next. Between chunks the batch gives way when ``should_yield``
     says the student is waiting for something (owner, 2026-11-17: the student's
     requests come first); it goes back to 'pending' and later resumes where it left
-    off, without redoing finished chunks."""
+    off, without redoing finished chunks. ``scratch``: where code questions are
+    checked against their own tests; None leaves them unverified."""
     language = language or t("ai.output_language")
     batch = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
     course = conn.execute("SELECT * FROM course WHERE id = ?", (batch["course_id"],)).fetchone()
@@ -207,13 +328,34 @@ def run_batch(
         items = [int(r["id"]) for r in rows]
 
     status, error = "done", None
-    chunks = _chunks(_material(conn, course, items))
+    try:
+        material = _material(conn, course, items)
+        if batch["plan_json"]:  # resumed after giving way: Main already planned this batch
+            stored = json.loads(batch["plan_json"])
+            plan = lambda _course, _meta: stored  # noqa: E731
+        material, scale, supplements = _apply_plan(conn, course, batch_id, material, plan)
+        if supplements and fetch_external is not None:
+            ext_ids = fetch_external(course, supplements)
+            if ext_ids:
+                material += [
+                    p
+                    for p in _external(conn, course, ext_ids)
+                    if conn.execute(
+                        "SELECT 1 FROM external_source WHERE id = ? AND learned_hash IS content_hash", (p.ext_id,)
+                    ).fetchone()
+                    is None
+                ]
+        user_focus = str(batch["focus"] or "")
+        chunks = _chunks(material)
+    except Exception as err:  # noqa: BLE001 - recorded on the batch; the executor keeps running
+        chunks, scale, user_focus = [], 1.0, ""
+        status, error = "failed", f"{type(err).__name__}: {err}"[:400]
     # A long file spans several chunks; it counts as learned only after its last piece.
-    pieces_left: dict[int, int] = {}
+    pieces_left: dict[tuple[str, int], int] = {}
     for chunk in chunks:
-        for _, _, fid in chunk:
-            if fid is not None:
-                pieces_left[fid] = pieces_left.get(fid, 0) + 1
+        for p in chunk:
+            for ref in _refs(p):
+                pieces_left[ref] = pieces_left.get(ref, 0) + 1
     try:
         for n, chunk in enumerate(chunks):
             if budget.spent:
@@ -238,26 +380,36 @@ def run_batch(
             titles = [
                 r["title"] for r in conn.execute("SELECT title FROM knowledge_point WHERE course_id = ?", (course_id,))
             ]
-            points, usage = coach.extract_points(chat, [(a, b) for a, b, _ in chunk], titles, language)
+            focus = "\n".join(x for x in [user_focus, *dict.fromkeys(p.focus for p in chunk if p.focus)] if x)
+            points, usage = coach.extract_points(chat, [(p.title, p.text) for p in chunk], titles, language, focus)
             budget.add(usage)
-            fid_of = {a: c for a, _, c in chunk}
+            origin = chunk[0].origin
             touched: dict[int, None] = {}
-            for p in points:
-                fid = next((v for k, v in fid_of.items() if k and k in p["source"]), None)
-                touched[_upsert_point(conn, course_id, batch_id, p, fid)] = None
+            for pt in points:
+                if (
+                    origin == "external"
+                    and conn.execute(
+                        "SELECT 1 FROM knowledge_point WHERE course_id = ? AND title = ? AND origin = 'course'",
+                        (course_id, pt["title"].strip()[:200]),
+                    ).fetchone()
+                ):
+                    continue  # the course's own version of a point always wins over a supplement
+                fid = next((p.fid for p in chunk if p.title and p.title in pt["source"]), None)
+                source = pt["source"] if origin == "course" else f"{chunk[0].title} · {pt['source']}"
+                touched[_upsert_point(conn, course_id, batch_id, pt | {"source": source}, fid, origin)] = None
             added = 0
             if not budget.spent:
                 added = _questions_for(
-                    conn, course_id, batch_id, chat, list(touched), language, budget, assignment_terms
+                    conn, course_id, batch_id, chat, list(touched), language, budget, assignment_terms, scale, scratch
                 )
             else:
                 status = "partial"
-            for _, _, fid in chunk:
-                if fid is None:
-                    continue
-                pieces_left[fid] -= 1
-                if pieces_left[fid] == 0:
-                    conn.execute("UPDATE course_file SET learned_hash = content_hash WHERE id = ?", (fid,))
+            for p in chunk:
+                for ref in _refs(p):
+                    pieces_left[ref] -= 1
+                    if pieces_left[ref] == 0:
+                        table = "course_file" if ref[0] == "f" else "external_source"
+                        conn.execute(f"UPDATE {table} SET learned_hash = content_hash WHERE id = ?", (ref[1],))
             conn.execute(
                 "UPDATE learning_batch SET points_added = points_added + ?, questions_added = questions_added + ? "
                 "WHERE id = ?",
@@ -287,6 +439,83 @@ def run_batch(
     return final
 
 
+def _refs(p: _Piece) -> list[tuple[str, int]]:
+    if p.fid is not None:
+        return [("f", p.fid)]
+    if p.ext_id is not None:
+        return [("e", p.ext_id)]
+    return []
+
+
+def _upsert_point(
+    conn: sqlite3.Connection, course_id: int, batch_id: int, p: dict[str, Any], fid: int | None, origin: str
+) -> int:
+    now = utcnow()
+    title = p["title"].strip()[:200]
+    row = conn.execute(
+        "SELECT id FROM knowledge_point WHERE course_id = ? AND title = ?", (course_id, title)
+    ).fetchone()
+    if row is not None:
+        conn.execute(
+            "UPDATE knowledge_point SET chapter = ?, body = ?, importance = ?, source_hint = ?, batch_id = ?, "
+            "updated_at = ? WHERE id = ?",
+            (p["chapter"][:120], p["body"], p["importance"], p["source"][:300], batch_id, now, row["id"]),
+        )
+        return int(row["id"])
+    cur = conn.execute(
+        "INSERT INTO knowledge_point (course_id, chapter, title, body, importance, source_file_id, source_hint, "
+        "origin, batch_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (course_id, p["chapter"][:120], title, p["body"], p["importance"], fid, p["source"][:300], origin, batch_id,
+         now, now),
+    )  # fmt: skip
+    return int(cur.lastrowid or 0)
+
+
+def _wrong_rate(conn: sqlite3.Connection, point_id: int) -> float:
+    r = conn.execute(
+        "SELECT COUNT(*) AS n, SUM(CASE WHEN at.correct = 0 THEN 1 ELSE 0 END) AS wrong FROM attempt at "
+        "JOIN question q ON q.id = at.question_id WHERE q.knowledge_point_id = ? AND at.correct IS NOT NULL "
+        "AND COALESCE(at.error_type, '') != 'unanswered'",
+        (point_id,),
+    ).fetchone()
+    return (r["wrong"] or 0) / r["n"] if r["n"] else 0.0
+
+
+_BLANK = re.compile(r"_{3,}|＿{2,}")  # noqa: RUF001 - full-width blanks are typed on purpose
+
+
+def valid_question(q: dict[str, Any], scratch: Path | None = None) -> tuple[bool, bool]:
+    """(keep, verified). The program's half of quality control (REQUIREMENTS §4.10):
+    malformed questions are dropped; a code question is kept only when its reference
+    solution passes its own tests here, or, when this machine cannot run the
+    language, kept as unverified."""
+    stem, answer = str(q.get("stem") or "").strip(), str(q.get("answer") or "").strip()
+    if not stem or not answer:
+        return False, False
+    kind = q["kind"]
+    if kind == "choice":
+        options = [str(o).strip() for o in q.get("options") or []]
+        ok = len(options) >= 2 and answer in options
+        return ok, ok
+    if kind == "true_false":
+        ok = answer.lower() in ("true", "false")
+        return ok, ok
+    if kind == "fill":
+        ok = bool(_BLANK.search(stem))
+        return ok, ok
+    if kind == "code":
+        lang, tests, solution = q.get("language") or "", str(q.get("tests") or ""), str(q.get("solution") or "")
+        if lang not in runner.LANGUAGES or not tests.strip() or not solution.strip():
+            return False, False
+        if scratch is None:
+            return True, False
+        result = runner.run(lang, solution, tests, scratch)
+        if not result.ran:
+            return True, False
+        return result.all_passed, result.all_passed
+    return True, True
+
+
 def _questions_for(
     conn: sqlite3.Connection,
     course_id: int,
@@ -296,12 +525,15 @@ def _questions_for(
     language: str,
     budget: _Budget,
     assignment_terms: Callable[[int], str] | None,
+    scale: float = 1.0,
+    scratch: Path | None = None,
 ) -> int:
     """Questions for new or changed points, most important first. Returns how many."""
     order = sorted(
         point_ids,
         key=lambda pid: -conn.execute("SELECT importance FROM knowledge_point WHERE id = ?", (pid,)).fetchone()[0],
     )
+    friction = practice.friction_points(conn)
     added = 0
     for start in range(0, len(order), POINTS_PER_QUESTION_CALL):
         if budget.spent:
@@ -315,7 +547,8 @@ def _questions_for(
                     "id": pid,
                     "title": kp["title"],
                     "body": kp["body"],
-                    "count": question_target(kp["importance"], _wrong_rate(conn, pid), in_assign),
+                    "origin": kp["origin"],
+                    "count": question_target(kp["importance"], _wrong_rate(conn, pid), in_assign, scale),
                 }
             )
         existing = [
@@ -325,30 +558,47 @@ def _questions_for(
                 tuple(g["id"] for g in group),
             )
         ]
-        questions, usage = coach.make_questions(chat, group, existing, language)
+        low = [g["title"] for g in group if g["id"] in friction]
+        questions, usage = coach.make_questions(chat, group, existing, language, low)
         budget.add(usage)
         by_title = {g["title"]: g for g in group}
         per_point: dict[int, int] = {}
         for q in questions:
             g = by_title.get(q["point"])
-            if g is None or not _valid_question(q) or per_point.get(g["id"], 0) >= g["count"]:
+            if g is None or per_point.get(g["id"], 0) >= g["count"]:
+                continue
+            keep, verified = valid_question(q, scratch)
+            if not keep:
                 continue
             per_point[g["id"]] = per_point.get(g["id"], 0) + 1
+            answer = q["answer"].strip()
+            if q["kind"] == "true_false":
+                answer = answer.lower()
+            extra: dict[str, Any] = {"accept": [str(a) for a in q.get("accept") or [] if str(a).strip()]}
+            if q["kind"] == "code":
+                extra |= {
+                    k: str(q.get(k) or "") for k in ("language", "variant", "starter", "solution", "tests", "example")
+                }
+                extra["variant"] = extra["variant"] or "write"
+                extra["verified"] = verified
             conn.execute(
                 "INSERT INTO question (course_id, knowledge_point_id, kind, stem, options_json, answer, explanation, "
-                "difficulty, source_hint, batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "difficulty, source_hint, batch_id, created_at, extra_json, origin) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     course_id,
                     g["id"],
                     q["kind"],
                     q["stem"],
-                    json.dumps(q["options"], ensure_ascii=False),
-                    q["answer"].strip(),
-                    q["explanation"],
-                    q["difficulty"],
+                    json.dumps(q.get("options") or [], ensure_ascii=False),
+                    answer,
+                    q.get("explanation") or "",
+                    q.get("difficulty") or 2,
                     g["title"],
                     batch_id,
                     utcnow(),
+                    json.dumps(extra, ensure_ascii=False),
+                    g["origin"],
                 ),
             )
             added += 1
@@ -357,7 +607,8 @@ def _questions_for(
 
 def write_knowledge_files(conn: sqlite3.Connection, course: sqlite3.Row) -> None:
     """``<course>/知识库/<chapter>.md``: generated, regenerated after every batch (like
-    TODO.md). Students keep their own notes elsewhere; this folder is LINJA's view."""
+    TODO.md). Students keep their own notes elsewhere; this folder is LINJA's view.
+    Public-course supplements get files of their own, marked as such."""
     root = Path(course["dir"]) / t("learning.root")
     points = conn.execute(
         "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) AS nq "
@@ -369,7 +620,10 @@ def write_knowledge_files(conn: sqlite3.Connection, course: sqlite3.Row) -> None
     root.mkdir(parents=True, exist_ok=True)
     chapters: dict[str, list[sqlite3.Row]] = {}
     for p in points:
-        chapters.setdefault(p["chapter"] or t("learning.no_chapter"), []).append(p)
+        name = p["chapter"] or t("learning.no_chapter")
+        if p["origin"] == "external":
+            name = t("learning.external_chapter", chapter=name)
+        chapters.setdefault(name, []).append(p)
     for chapter, group in chapters.items():
         lines = [f"# {chapter}", ""]
         for p in group:
