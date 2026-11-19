@@ -338,6 +338,7 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
         fetch_library=_library_fetcher(canvas, conn),
         on_finished=lambda run_id, aid, status, error: main_after_run(ctx, conn, run_id, aid, status, error),
         on_progress=lambda aid, run_id, what, d: main_narrates(conn, aid, run_id, what, d),
+        decide=lambda *args: main_decides(ctx, conn, *args),
     )
 
 
@@ -1459,40 +1460,108 @@ def _main_says(conn: sqlite3.Connection, aid: int, run_id: int | None, text: str
 def main_after_run(
     ctx: Context, conn: sqlite3.Connection, run_id: int, aid: int, status: str, error: str | None
 ) -> None:
-    """Main reports every run in the assignment's chat and repairs what it can
-    (REQUIREMENTS §4.12, owner 2026-11-17): temporary failures are retried on its
-    own, from the latest version when there is one; the rest is explained plainly."""
-    from linja.i18n import t as tr
-
+    """After every run Main reports in the chat; after a failure Main decides how to
+    recover (REQUIREMENTS §4.12.0, §4.12.1). LINJA only limits retries per day and
+    falls back to plain words when Main itself cannot be reached."""
     if status != "failed":
-        _main_says(conn, aid, run_id, _run_summary(conn, aid, run_id, status))
+        facts = [("Run result", json.dumps({"status": status}, ensure_ascii=False)),
+                 ("Summary LINJA compiled", _run_summary(conn, aid, run_id, status))]  # fmt: skip
+        d = main_decides(ctx, conn, run_id, aid, "run_finished", ["finish"], "finish", 0, facts, quiet=True)
+        if not d.by_main or not d.report.strip():
+            _main_says(conn, aid, run_id, _run_summary(conn, aid, run_id, status))
         return
     err = (error or "").strip()
-    kind = classify_failure(err)
     since = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     tries = conn.execute(
         "SELECT COUNT(*) FROM event WHERE type = 'auto_retry' AND entity_id = ? AND at >= ?", (aid, since)
     ).fetchone()[0]
-    short = err.splitlines()[0][:300] if err else tr("main.unknownError")
-    if kind == "needs_student":
-        _main_says(conn, aid, run_id, tr("main.failed.needsYou", error=short))
-        return
-    if tries >= MAX_AUTO_RETRIES:
-        _main_says(conn, aid, run_id, tr("main.failed.gaveUp", error=short, n=tries))
-        return
     orch = make_orchestrator(ctx, conn)
+    can_continue = orch.revisable(aid) is not None
+    allowed = ["stop"]
+    if tries < MAX_AUTO_RETRIES:  # guard rail: the student's quota is not burnt in a loop
+        allowed = ["continue_from_version", "retry", "stop"] if can_continue else ["retry", "stop"]
+    hint = classify_failure(err)  # a hint for Main, not the decision
+    suggested = "stop" if hint == "needs_student" or allowed == ["stop"] else allowed[0]
+    facts = [
+        ("The error", err[:3000] or "(no message)"),
+        ("LINJA's hint", json.dumps({"kind": hint, "automatic_retries_today": tries,
+                                     "max_per_day": MAX_AUTO_RETRIES, "has_ai_version": can_continue})),
+        ("Recent activity", activity_digest(conn, aid)),
+    ]  # fmt: skip
+    d = main_decides(ctx, conn, run_id, aid, "run_failed", allowed, suggested, 0, facts)
+    if d.action == "stop":
+        return
     try:
-        if orch.revisable(aid) is not None:
+        if d.action == "continue_from_version":
             orch.enqueue_revision(aid)
-            how = tr("main.retry.fromVersion")
         else:
             orch.enqueue(aid)
-            how = tr("main.retry.again")
     except Exception as exc:  # noqa: BLE001 - explain instead of failing silently
-        _main_says(conn, aid, run_id, tr("main.failed.gaveUp", error=f"{short}; {exc}"[:300], n=tries))
+        _main_says(conn, aid, run_id, tr_("main.failed.gaveUp", error=f"{err[:200]}; {exc}"[:300], n=tries))
         return
-    db.record_event(conn, "auto_retry", "assignment", aid, run_id=run_id, kind=kind)
-    _main_says(conn, aid, run_id, tr("main.failed.retrying", error=short, how=how, n=tries + 1, max=MAX_AUTO_RETRIES))
+    db.record_event(conn, "auto_retry", "assignment", aid, run_id=run_id, kind=hint, action=d.action)
+
+
+def tr_(key: str, **params: Any) -> str:
+    from linja.i18n import t as tr
+
+    return tr(key, **params)
+
+
+def main_decides(
+    ctx: Context,
+    conn: sqlite3.Connection,
+    run_id: int,
+    aid: int,
+    node: str,
+    allowed: list[str],
+    suggested: str,
+    rounds_left: int,
+    facts: list[tuple[str, str]],
+    quiet: bool = False,
+) -> Any:
+    """Main judges one step with the AI chosen for Main, tells the student in the chat,
+    leaves instructions for the Solver and closes settled to-dos (REQUIREMENTS §4.12.0).
+    When Main cannot be reached LINJA keeps its default and says so (unless ``quiet``)."""
+    from linja.i18n import t as tr
+    from linja.roles import main as main_role
+
+    cfg = ctx.load_config()
+    open_items = conn.execute(
+        "SELECT id, level, body FROM todo WHERE assignment_id = ? AND status = 'open' ORDER BY id", (aid,)
+    ).fetchall()
+    if open_items:
+        facts = [*facts, ("Open to-do items (id: text)",
+                          "\n".join(f"{t['id']}: [{t['level']}] {t['body']}" for t in open_items))]  # fmt: skip
+    try:
+        d = main_role.decide(
+            ctx.backend(cfg, "main"), node, allowed, suggested, rounds_left, facts,
+            student_context(ctx, conn, aid), tr("ai.output_language"),
+        )  # fmt: skip
+    except Exception as err:  # noqa: BLE001 - never let a failed judgement stop the relay
+        db.record_event(conn, "main_report_failed", "run", run_id, node=node, error=str(err)[:200])
+        if not quiet:
+            _main_says(conn, aid, run_id, tr("main.fallback", node=tr(f"main.node.{node}"),
+                                             action=tr(f"main.action.{suggested}"), error=str(err)[:200]))  # fmt: skip
+        return main_role.Decision(suggested, by_main=False)
+    if d.action not in allowed:
+        d.action = suggested
+    if d.report.strip():
+        _main_says(conn, aid, run_id, d.report.strip())
+    orders = d.solver_instructions.strip()
+    if orders and d.action in ("revise", "continue_from_version", "retry"):
+        conn.execute(
+            "INSERT INTO chat_message (assignment_id, speaker, kind, body, run_id, created_at) "
+            "VALUES (?, 'main', 'instruction', ?, ?, ?)",
+            (aid, orders[:MAX_CHAT_CHARS], run_id, db.utcnow()),
+        )
+    ids = {int(t["id"]) for t in open_items}
+    for tid in d.resolved_todos:
+        if tid in ids:
+            todos.resolve(conn, tid)
+    if d.resolved_todos:
+        todos.write_todo_md(conn, aid)
+    return d
 
 
 def _run_summary(conn: sqlite3.Connection, aid: int, run_id: int, status: str) -> str:
@@ -1564,6 +1633,11 @@ def main_narrates(conn: sqlite3.Connection, aid: int, run_id: int, what: str, d:
     def items(xs: list[str]) -> str:
         return tr("main.sep").join(x for x in xs if x) or tr("main.none")
 
+    if what in ("solved", "reviewed"):
+        return  # Main's decision at that step reports instead (main_decides)
+    if what == "analyzed" and str(d.get("report") or "").strip():
+        _main_says(conn, aid, run_id, str(d["report"]))
+        return
     if what == "analyzed":
         text = tr(
             "main.progress.analyzed",

@@ -282,6 +282,7 @@ class Orchestrator:
         fetch_library: Callable[[int], object] | None = None,
         on_finished: Callable[[int, int, str, str | None], None] | None = None,
         on_progress: Callable[[int, int, str, dict[str, Any]], None] | None = None,
+        decide: Callable[..., main_role.Decision] | None = None,
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -302,6 +303,9 @@ class Orchestrator:
         self.on_finished = on_finished
         # (assignment id, run id, what, details) -> Main narrates the relay in the chat
         self.on_progress = on_progress
+        # (run_id, aid, node, allowed, suggested, rounds_left, facts) -> Decision: Main judges each
+        # step (REQUIREMENTS §4.12.0). None: LINJA's defaults (CLI, tests).
+        self.decide = decide
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -313,6 +317,12 @@ class Orchestrator:
     def _step(self, run_id: int, aid: int, to: State, reason: str = "") -> None:
         transition(self.conn, aid, to, reason)
         self.conn.execute("UPDATE run SET step = ? WHERE id = ?", (to, run_id))
+
+    def _ensure(self, run_id: int, aid: int, to: State, reason: str = "") -> None:
+        """Move to ``to`` unless already there: Main's choices can revisit a step."""
+        row = self.conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+        if row is not None and row["state"] != to:
+            self._step(run_id, aid, to, reason)
 
     def _finish(self, run_id: int, status: str, error: str | None = None) -> None:
         self.conn.execute(
@@ -386,6 +396,29 @@ class Orchestrator:
             self.on_progress(aid, run_id, what, details)
         except Exception as err:  # noqa: BLE001 - narration must never break a run
             record_event(self.conn, "main_report_failed", "run", run_id, error=str(err)[:200])
+
+    def _judge(
+        self,
+        run_id: int,
+        aid: int,
+        node: str,
+        allowed: list[str],
+        suggested: str,
+        rounds_left: int,
+        facts: list[tuple[str, str]],
+    ) -> main_role.Decision:
+        """Ask Main; keep only what the guard rails allow (ARCHITECTURE §7 "Main 决策")."""
+        if self.decide is None:
+            return main_role.Decision(suggested, by_main=False)
+        decision = self.decide(run_id, aid, node, allowed, suggested, rounds_left, facts)
+        self.usage.add(decision.usage)
+        if decision.action not in allowed:
+            record_event(self.conn, "main_decision_rejected", "run", run_id, node=node, action=decision.action)
+            decision.action = suggested
+        record_event(
+            self.conn, "main_decided", "run", run_id, node=node, action=decision.action, by_main=decision.by_main
+        )
+        return decision
 
     def _student(self, aid: int) -> str:
         return self.student_context(aid) if self.student_context else ""
@@ -563,12 +596,6 @@ class Orchestrator:
         )
         if rnd.backend_failed:
             raise BackendError(f"solver produced no status ({rnd.failure})")
-        if rnd.review.final == "BLOCKED" or rnd.version is None:
-            # The earlier version stays the latest usable one.
-            self._step(run_id, aid, State.BLOCKED, reason="revision: blocked")
-            self._finalize_todos(run_id, aid, analysis, rnd.review, blocked_reason=rnd.review.summary)
-            self._finish(run_id, "blocked")
-            return RunOutcome(run_id, State.BLOCKED, rnd.version, rnd.review.summary)
         return self._review_and_finish(
             run_id, aid, adir, rdir, pack, analysis, assignment_text, rnd.review, rnd.version, rnd.vdir
         )
@@ -685,6 +712,7 @@ class Orchestrator:
             policy=len(analysis.ai_policy_excerpts),
             can_start=analysis.can_start,
             reason=analysis.cannot_start_reason,
+            report=analysis.report,
         )
         if analysis.rejected_quotes:
             record_event(self.conn, "quotes_rejected", "run", run_id, count=len(analysis.rejected_quotes))
@@ -708,15 +736,6 @@ class Orchestrator:
             # No status and the backend died or hit the limit: LINJA failed, not the assignment.
             raise BackendError(f"solver produced no status ({rnd.failure})")
         review, version, vdir = rnd.review, rnd.version, rnd.vdir
-
-        if review.final == "BLOCKED":
-            self._step(run_id, aid, State.BLOCKED, reason="solver: blocked")
-            self._finalize_todos(
-                run_id, aid, analysis, review, blocked_reason=review.summary or "; ".join(review.problems)
-            )
-            self._finish(run_id, "blocked")
-            return RunOutcome(run_id, State.BLOCKED, version, review.summary)
-
         return self._review_and_finish(run_id, aid, adir, rdir, pack, analysis, assignment_text, review, version, vdir)
 
     def _review_and_finish(
@@ -732,45 +751,112 @@ class Orchestrator:
         version: int | None,
         vdir: Path | None,
     ) -> RunOutcome:
-        # Record what the student must do now, so a later failure (e.g. in
-        # distillation) cannot lose it.
-        self._finalize_todos(run_id, aid, analysis, review)
-
-        # REVIEWING <-> SOLVING (§7 "Teacher 与修改轮") ---------------------------
+        """The relay after a Solver round: Main judges each step (REQUIREMENTS §4.12.0);
+        LINJA enforces the rounds and limits and never lets a failed revision replace a
+        usable version (§7)."""
         teacher: TeacherReview | None = None
         revisions = 0
+
+        def rounds_left() -> int:
+            return 0 if self._limit_reason() else max(0, pack.max_rounds - revisions)
+
         while True:
-            self._step(run_id, aid, State.REVIEWING)
+            # After a Solver round -------------------------------------------------
+            blocked = review.final == "BLOCKED"
+            self._finalize_todos(
+                run_id, aid, analysis, review,
+                blocked_reason=(review.summary or "; ".join(review.problems)) if blocked else None,
+            )  # fmt: skip
+            allowed = ["stop", "revise"] if blocked else ["review", "revise"]
+            if not rounds_left():
+                allowed = allowed[:1]
+            d = self._judge(run_id, aid, "solver_returned", allowed, allowed[0], rounds_left(),
+                            self._facts(analysis, review, vdir, None))  # fmt: skip
+            if d.action == "stop":
+                self._ensure(run_id, aid, State.BLOCKED, reason="main: stop after the Solver")
+                self._finish(run_id, "blocked")
+                return RunOutcome(run_id, State.BLOCKED, version, review.summary)
+            if d.action == "revise":
+                nxt = self._revise_round(run_id, aid, adir, rdir, pack, analysis, assignment_text,
+                                         revisions, vdir, None)  # fmt: skip
+                revisions += 1
+                if nxt is not None:
+                    review, version, vdir = nxt.review, nxt.version, nxt.vdir
+                continue
+
+            # Teacher ----------------------------------------------------------------
+            self._ensure(run_id, aid, State.REVIEWING)
             teacher = self._teacher_round(
                 run_id, adir, analysis, assignment_text, review, version, vdir, pack, revisions
             )
-            if teacher is None or not teacher.wants_revision or revisions >= pack.max_rounds:
+            suggested = "revise" if teacher is not None and teacher.wants_revision and rounds_left() else "distill"
+            allowed = ["distill", "revise"] if rounds_left() else ["distill"]
+            d = self._judge(run_id, aid, "teacher_reviewed", allowed, suggested, rounds_left(),
+                            self._facts(analysis, review, vdir, teacher))  # fmt: skip
+            if d.action != "revise":
                 break
-            limit = self._limit_reason()
-            if limit:
-                record_event(self.conn, "revision_skipped_limit", "run", run_id, reason=limit)
-                todos.add(
-                    self.conn, todos.NewTodo(todos.Kind.LIMIT, "info", t("todo.limit", reason=limit)), aid, run_id
-                )
-                break
-            self._step(run_id, aid, State.SOLVING, reason=f"revision {revisions + 1}")
-            nxt = self._solve_round(
-                run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions + 2, vdir, teacher
-            )
-            if nxt.backend_failed or nxt.review.reported is None or nxt.review.final == "BLOCKED":
-                # A failed revision never replaces a usable version (§7).
-                record_event(
-                    self.conn, "revision_failed", "run", run_id, kept_version=version, reason=nxt.failure or "blocked"
-                )
-                self._step(run_id, aid, State.REVIEWING, reason=f"revision failed, keeping v{version}")
-                break
+            nxt = self._revise_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions, vdir, teacher)
             revisions += 1
+            if nxt is None:
+                break  # a failed revision keeps the version the Teacher saw
             review, version, vdir = nxt.review, nxt.version, nxt.vdir
-            self._finalize_todos(run_id, aid, analysis, review)
 
+        if self._limit_reason():
+            todos.add(
+                self.conn,
+                todos.NewTodo(todos.Kind.LIMIT, "info", t("todo.limit", reason=self._limit_reason())),
+                aid,
+                run_id,
+            )
         # DISTILLING ------------------------------------------------------------
+        self._ensure(run_id, aid, State.REVIEWING)  # distillation follows a review step
         self._step(run_id, aid, State.DISTILLING)
         return self._distill_and_finish(run_id, aid, adir, assignment_text, pack, review, version, vdir, teacher)
+
+    def _revise_round(
+        self,
+        run_id: int,
+        aid: int,
+        adir: Path,
+        rdir: Path,
+        pack: loader.Pack,
+        analysis: main_role.Analysis,
+        assignment_text: str,
+        revisions: int,
+        vdir: Path | None,
+        teacher: TeacherReview | None,
+    ) -> SolveRound | None:
+        """One revision round on the current version. None when it failed: the
+        version the run already had stays (§7)."""
+        self._ensure(run_id, aid, State.SOLVING, reason=f"revision {revisions + 1}")
+        nxt = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions + 2, vdir, teacher)
+        if nxt.backend_failed or nxt.review.reported is None or nxt.review.final == "BLOCKED":
+            record_event(self.conn, "revision_failed", "run", run_id, reason=nxt.failure or "blocked")
+            self._step(run_id, aid, State.REVIEWING, reason="revision failed, keeping the version")
+            return None
+        return nxt
+
+    @staticmethod
+    def _facts(
+        analysis: main_role.Analysis, review: StatusReview, vdir: Path | None, teacher: TeacherReview | None
+    ) -> list[tuple[str, str]]:
+        """What Main sees when it judges a step. LINJA's own checks are labelled as such."""
+        facts = [
+            ("Assignment (Main's analysis)", json.dumps(
+                {"summary": analysis.summary, "deliverables": analysis.deliverables,
+                 "human_only": analysis.human_only}, ensure_ascii=False)),
+            ("LINJA's checks of the Solver's report (reliable)", json.dumps(
+                {"final_status": review.final, "reported": review.reported, "problems": review.problems},
+                ensure_ascii=False)),
+            ("The Solver's own report (claims)", json.dumps(
+                {"summary": review.summary, "unfinished": review.unfinished, "needs_user": review.needs_user,
+                 "deliverables": review.deliverables}, ensure_ascii=False)[:6000]),
+        ]  # fmt: skip
+        if vdir is not None:
+            facts.append(("Files in the AI version", "\n".join(str(m["path"]) for m in manifest_of(vdir)[:200])))
+        if teacher is not None:
+            facts.append(("Teacher review", teacher.feedback_text()[:8000]))
+        return facts
 
     # ---------------------------------------------------------------- rounds
 

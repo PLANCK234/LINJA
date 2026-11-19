@@ -34,7 +34,7 @@ ALLOWED: dict[State, frozenset[State]] = {
     S.QUEUED: frozenset({S.ANALYZING, S.DISTILLING, S.REVIEWING, S.SOLVING, S.FAILED}),
     S.ANALYZING: frozenset({S.BLOCKED, S.SOLVING, S.FAILED}),
     S.SOLVING: frozenset({S.REVIEWING, S.BLOCKED, S.FAILED}),
-    S.REVIEWING: frozenset({S.SOLVING, S.DISTILLING, S.FAILED}),
+    S.REVIEWING: frozenset({S.SOLVING, S.DISTILLING, S.BLOCKED, S.FAILED}),  # BLOCKED: Main stops (§7)
     S.DISTILLING: frozenset({S.READY, S.READY_PARTIAL, S.FAILED}),
     S.READY: frozenset({S.QUEUED}),
     S.READY_PARTIAL: frozenset({S.QUEUED}),

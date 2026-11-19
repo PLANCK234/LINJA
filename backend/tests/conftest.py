@@ -135,6 +135,7 @@ class FakeChat:
             "extra_instructions": "Keep it under 500 words.",
             "referenced_files": [],
             "relevant_materials": [],
+            "report": "",
             **(analysis or {}),
         }
         self.fail = fail
@@ -144,6 +145,8 @@ class FakeChat:
         self.teacher_fail = teacher_fail
         self.teacher_calls = 0
         self.prompts: list[str] = []
+        # Main's decisions at each step (REQUIREMENTS §4.12.0); empty: take LINJA's default.
+        self.decisions: list[dict[str, Any]] = []
         # Solver chat replies (REQUIREMENTS §4.12): what the fake Solver answers next.
         self.chat_reply: dict[str, Any] = {
             "reply": "Noted.",
@@ -165,6 +168,18 @@ class FakeChat:
             reply = self.teacher[min(self.teacher_calls, len(self.teacher) - 1)]
             self.teacher_calls += 1
             return ChatResult(json.dumps(reply), reply, Usage(7, 0, 3, 0))
+        if schema is not None and "action" in schema.get("properties", {}):
+            import re
+
+            node = re.search(r"Step: (\w+)", prompt)
+            default = re.search(r"LINJA's default: (\w+)", prompt)
+            reply = (self.decisions.pop(0) if self.decisions else None) or {
+                "action": default.group(1) if default else "",
+                "report": f"Main on {node.group(1) if node else '?'}: {default.group(1) if default else ''}",
+                "solver_instructions": "",
+                "resolved_todos": [],
+            }
+            return ChatResult(json.dumps(reply), reply, Usage(2, 0, 1, 0))
         if schema is not None and "continue_now" in schema.get("properties", {}):
             return ChatResult(json.dumps(self.chat_reply), self.chat_reply, Usage(2, 0, 1, 0))
         if schema is not None:

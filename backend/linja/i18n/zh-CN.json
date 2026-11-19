@@ -166,5 +166,17 @@
   "main.progress.reviewed": "**Teacher 第 {round} 轮批改**：预估 {score}。{summary}",
   "main.progress.revise": "Teacher 认为需要修改，交回 Solver 在原版上改。",
   "main.progress.noRevise": "Teacher 认为不需要再改，交给 Coach 写学习材料。",
-  "main.sep": "；"
+  "main.sep": "；",
+  "main.fallback": "（Main 这次没能做出判断：{error}。LINJA 先按默认做法处理：{node}之后{action}。）",
+  "main.node.solver_returned": "Solver 交回",
+  "main.node.teacher_reviewed": "Teacher 批改",
+  "main.node.run_failed": "运行出错",
+  "main.node.run_finished": "运行结束",
+  "main.action.review": "交给 Teacher 批改",
+  "main.action.revise": "退回 Solver 修改",
+  "main.action.stop": "停下来，等你处理",
+  "main.action.distill": "交给 Coach 写学习材料",
+  "main.action.retry": "重新运行",
+  "main.action.continue_from_version": "在原版本上继续",
+  "main.action.finish": "结束"
 }

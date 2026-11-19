@@ -410,6 +410,8 @@ export function subscribe(onChange: () => void): () => void {
 // Every event type the backend records (a backend test keeps this complete): any of
 // them can change what a page shows, so all of them refresh the data.
 const EVENT_TYPES = [
+  "main_decision_rejected",
+  "main_decided",
   "learning_paused",
   "main_report_failed",
   "auto_retry",

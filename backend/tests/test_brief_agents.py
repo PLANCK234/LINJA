@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from linja import agents, brief, services
 from linja.api.app import create_app
-from linja.backends import ChatResult, Usage
+from linja.backends import BackendError, ChatResult, Usage
 from linja.roles import coach
 from linja.scheduler.executor import Executor
 from linja.workspace import paths
@@ -418,17 +418,17 @@ def test_main_retries_a_temporary_failure_and_reports_in_the_chat(client: TestCl
     backend.solver = _FlakySolver(fail=1)
     aid = _local(client)
     client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
-    Executor(ctx).tick()  # fails; Main queues a retry by itself
+    Executor(ctx).tick()  # fails; Main decides to run again
     conn = ctx.connect()
     assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "QUEUED"
     Executor(ctx).tick()  # the retry works
     assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
     said = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json() if m["speaker"] == "main"]
-    assert any("stream disconnected" in m and "自动" in m for m in said)
-    assert any("这次完成了" in m and "all good" in m for m in said)
-    assert any(m.startswith("**Main 分析完成**") for m in said)  # Main narrates the relay
-    assert any("**Solver 第 1 轮结束**" in m for m in said)
-    assert all(chr(92) + "n" not in m for m in said)  # real line breaks, not escaped ones
+    # Main's own words at each step (the fake Main names the step and its choice).
+    for expected in ("Main on run_failed: retry", "Main on solver_returned: review",
+                     "Main on teacher_reviewed: distill", "Main on run_finished: finish"):  # fmt: skip
+        assert expected in said, expected
+    assert all(chr(92) + "n" not in m for m in said)
 
 
 def test_main_stops_after_two_retries_and_leaves_quota_problems_to_the_student(
@@ -441,14 +441,16 @@ def test_main_stops_after_two_retries_and_leaves_quota_problems_to_the_student(
     for _ in range(4):
         Executor(ctx).tick()
     conn = ctx.connect()
+    # Guard rail: at most two automatic retries a day, whatever Main would like.
     assert conn.execute("SELECT COUNT(*) FROM run WHERE assignment_id = ?", (aid,)).fetchone()[0] == 3
     assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "FAILED"
     last = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json()][-1]
-    assert "我先停下" in last
+    assert last == "Main on run_failed: stop"
 
-    services.main_after_run(ctx, conn, 1, aid, "failed", "BackendError: You've hit your usage limit")
-    last = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json()][-1]
-    assert "需要你处理" in last
+    aid2 = _local(client)
+    services.main_after_run(ctx, conn, 1, aid2, "failed", "BackendError: You've hit your usage limit")
+    said = [m["body"] for m in client.get(f"/api/assignments/{aid2}/chat", headers=H).json()]
+    assert said == ["Main on run_failed: stop"]  # LINJA's hint for quota problems: stop, not retry
 
 
 def test_the_solver_sees_what_went_wrong(client: TestClient, ctx: services.Context) -> None:
@@ -622,3 +624,48 @@ def test_viewer_reads_inside_the_assignment_only(client: TestClient, ctx: servic
     escape = client.get(f"/api/view?kind=assignment&id={aid}&area=attachments&path=../../../x", headers=H)
     assert escape.status_code in (404, 422)
     assert client.get(f"/api/view?kind=assignment&id={aid}&area=etc&path=x", headers=H).status_code == 422
+
+
+def test_main_can_send_work_back_with_its_own_instructions(client: TestClient, ctx: services.Context) -> None:
+    """REQUIREMENTS §4.12.0: Main judges the step, not a fixed rule."""
+    backend = ctx.extra["backend"]
+    backend.chat.decisions = [
+        {"action": "revise", "report": "The essay misses the conclusion; sending it back.",
+         "solver_instructions": "Add a two-sentence conclusion at the end of a.md.", "resolved_todos": []},
+    ]  # fmt: skip
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    prompts = backend.solver.prompts
+    assert len(prompts) == 2 and "Add a two-sentence conclusion" in prompts[1]
+    chat = client.get(f"/api/assignments/{aid}/chat", headers=H).json()
+    assert any(m["kind"] == "instruction" and "conclusion" in m["body"] for m in chat)
+    assert any(m["body"] == "The essay misses the conclusion; sending it back." for m in chat)
+    assert ctx.connect().execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
+
+
+def test_out_of_bounds_choices_and_a_silent_main_fall_back_to_defaults(
+    client: TestClient, ctx: services.Context
+) -> None:
+    backend = ctx.extra["backend"]
+    backend.chat.decisions = [{"action": "submit_now", "report": "x", "solver_instructions": "", "resolved_todos": []}]
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    conn = ctx.connect()
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
+    assert len(backend.solver.prompts) == 1  # "submit_now" is not an action: LINJA's default (review) held
+
+    from linja.roles import main as main_role
+
+    class Broken:
+        name, model = "broken", None
+
+        def complete(self, prompt: str, schema: Any = None) -> Any:
+            raise BackendError("Main is offline")
+
+    ctx.backend_factory = lambda cfg, scratch: Broken()
+    d = services.main_decides(ctx, conn, 1, aid, "teacher_reviewed", ["distill", "revise"], "distill", 1, [])
+    assert isinstance(d, main_role.Decision) and d.action == "distill" and not d.by_main
+    last = client.get(f"/api/assignments/{aid}/chat", headers=H).json()[-1]["body"]
+    assert "Main 这次没能做出判断" in last and "Main is offline" in last
