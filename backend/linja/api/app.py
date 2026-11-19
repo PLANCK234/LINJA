@@ -77,6 +77,10 @@ class DownloadBody(BaseModel):
     folder: str | None = None
 
 
+class KeyBody(BaseModel):
+    key: str = Field(min_length=1, max_length=4000)
+
+
 class OpenBody(BaseModel):
     kind: str
     id: int
@@ -383,6 +387,19 @@ def create_app(
     def revise(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         _call(lambda: services.request_revision(ctx, c, aid))
         return {"queued": aid}
+
+    @app.put("/api/backends/{kind}/key", dependencies=[Auth])
+    def set_api_key(kind: str, body: KeyBody) -> dict[str, Any]:
+        # The key goes to the keychain only (AGENTS.md rule 9); it is never echoed back.
+        return _call(lambda: services.set_api_key(kind, body.key))  # type: ignore[no-any-return]
+
+    @app.delete("/api/backends/{kind}/key", dependencies=[Auth])
+    def delete_api_key(kind: str) -> dict[str, Any]:
+        return _call(lambda: services.delete_api_key(kind))  # type: ignore[no-any-return]
+
+    @app.post("/api/backends/{kind}/test", dependencies=[Auth])
+    def test_api(kind: str) -> dict[str, Any]:
+        return _call(lambda: services.test_api_backend(ctx, kind))  # type: ignore[no-any-return]
 
     @app.get("/api/agents", dependencies=[Auth])
     def agents(c: sqlite3.Connection = Conn) -> dict[str, Any]:

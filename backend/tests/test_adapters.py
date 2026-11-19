@@ -120,6 +120,10 @@ def test_source_module_has_no_write_path() -> None:
         if "submission" in f.parts:
             continue
         src = f.read_text("utf-8")
+        if "backends" in f.parts:
+            # AI backends POST to AI services (REQUIREMENTS §7), never to Canvas.
+            assert "canvas" not in src.lower(), f
+            continue
         for verb in ("POST", "PUT", "PATCH", "DELETE"):
             assert f'method="{verb}"' not in src, f
         # Outside linja/submission, the only allowed way to submit is the submission service itself.

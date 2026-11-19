@@ -92,9 +92,27 @@ class Context:
         if self.backend_factory is not None:
             return self.backend_factory(cfg, self.scratch)
         kind, model = cfg.backend.for_role(role or "")
-        if kind != "codex":  # only adapter so far (ARCHITECTURE §8)
+        if kind in cfgmod.API_KINDS:
+            return api_backend(cfg, kind, model)
+        if kind != "codex":
             raise ValueError(f"backend '{kind}' is not available")
         return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s)
+
+
+def api_key_name(kind: str) -> str:
+    return f"ai:{kind}"
+
+
+def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None) -> Any:
+    """DeepSeek, Doubao or another OpenAI-compatible API (docs/spikes/openai-compat.md).
+    The key is read from the keychain when a call is made."""
+    from linja.backends.openai_compat import OpenAICompatBackend, Provider
+
+    p = cfg.backend.api.get(kind) or cfgmod.ApiProvider()
+    if not p.base_url:
+        raise ValueError(f"no address set for {kind}")
+    provider = Provider(kind, p.base_url, model or p.model, p.max_tokens)
+    return OpenAICompatBackend(provider, lambda: secrets.get(api_key_name(kind)), model, cfg.backend.chat_timeout_s)
 
 
 def default_context() -> Context:
@@ -399,6 +417,15 @@ EDITABLE = {
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
     "onboarded": ("onboarded", bool),
+    "backend.api.deepseek.base_url": ("backend.api.deepseek.base_url", None),
+    "backend.api.deepseek.model": ("backend.api.deepseek.model", None),
+    "backend.api.deepseek.max_tokens": ("backend.api.deepseek.max_tokens", int),
+    "backend.api.doubao.base_url": ("backend.api.doubao.base_url", None),
+    "backend.api.doubao.model": ("backend.api.doubao.model", None),
+    "backend.api.doubao.max_tokens": ("backend.api.doubao.max_tokens", int),
+    "backend.api.openai_compat.base_url": ("backend.api.openai_compat.base_url", None),
+    "backend.api.openai_compat.model": ("backend.api.openai_compat.model", None),
+    "backend.api.openai_compat.max_tokens": ("backend.api.openai_compat.max_tokens", int),
     "profile.name": ("profile.name", None),
     "profile.student_id": ("profile.student_id", None),
     "profile.email": ("profile.email", None),
@@ -458,6 +485,13 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             value = float(value)
         if key == "canvas.base_url":
             value = origin_of(str(value))
+        if key.startswith("backend.api."):
+            _, _, kind, attr = key.split(".")
+            provider = cfg.backend.api.setdefault(kind, cfgmod.ApiProvider())
+            if attr == "base_url" and value and not str(value).startswith("https://"):
+                raise ValueError("the API address must start with https://")
+            setattr(provider, attr, value if attr == "max_tokens" else str(value or "").strip())
+            continue
         if key.startswith("backend.roles."):
             _, _, role, attr = key.split(".")
             text = str(value or "").strip()
@@ -675,12 +709,65 @@ def canvas_logout(ctx: Context) -> dict[str, Any]:
 
 
 def backends(ctx: Context) -> list[dict[str, Any]]:
-    """Installed command-line agents LINJA can use (only Codex has an adapter so far)."""
+    """AI backends LINJA can use: the Codex CLI if installed, and the API providers
+    (REQUIREMENTS §7). For APIs, "logged in" means a key is in the keychain."""
     if ctx.detect_backends is not None:
-        return ctx.detect_backends()
-    from linja.backends.cli_codex import login_status
+        found = ctx.detect_backends()
+    else:
+        from linja.backends.cli_codex import login_status
 
-    return [login_status()]
+        found = [login_status()]
+    cfg = ctx.load_config()
+    for kind in cfgmod.API_KINDS:
+        p = cfg.backend.api.get(kind) or cfgmod.ApiProvider()
+        try:
+            has_key = secrets.get(api_key_name(kind)) is not None
+        except secrets.SecretError:
+            has_key = False
+        found.append(
+            {
+                "name": kind,
+                "api": True,
+                "installed": True,
+                "logged_in": has_key,
+                "detail": p.base_url,
+                "base_url": p.base_url,
+                "model": p.model,
+                "max_tokens": p.max_tokens,
+            }
+        )
+    return found
+
+
+def set_api_key(kind: str, key: str) -> dict[str, Any]:
+    if kind not in cfgmod.API_KINDS:
+        raise NotFound(f"backend {kind}")
+    if not key.strip():
+        raise ValueError("empty key")
+    secrets.set(api_key_name(kind), key.strip())
+    return {"kind": kind, "stored": True}
+
+
+def delete_api_key(kind: str) -> dict[str, Any]:
+    if kind not in cfgmod.API_KINDS:
+        raise NotFound(f"backend {kind}")
+    secrets.delete(api_key_name(kind))
+    return {"kind": kind, "stored": False}
+
+
+def test_api_backend(ctx: Context, kind: str) -> dict[str, Any]:
+    """ "Test connection" (REQUIREMENTS §7): one tiny call with the saved key and model."""
+    from linja.backends import BackendError
+
+    if kind not in cfgmod.API_KINDS:
+        raise NotFound(f"backend {kind}")
+    cfg = ctx.load_config()
+    try:
+        backend = ctx.backend_factory(cfg, ctx.scratch) if ctx.backend_factory else api_backend(cfg, kind)
+        result = backend.complete("Reply with the single word OK.")
+    except (BackendError, ValueError) as err:
+        return {"ok": False, "error": str(err)[:300]}
+    return {"ok": True, "model": backend.model, "reply": result.text[:80]}
 
 
 # ------------------------------------------------------------ relay flow

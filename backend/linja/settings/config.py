@@ -37,8 +37,26 @@ class CanvasSettings:
 
 
 ROLES = ("main", "solver", "teacher", "coach")  # REQUIREMENTS §4.1
-BackendKind = Literal["codex"]
-BACKEND_KINDS: tuple[str, ...] = ("codex",)
+BackendKind = Literal["codex", "deepseek", "doubao", "openai_compat"]
+API_KINDS: tuple[str, ...] = ("deepseek", "doubao", "openai_compat")  # docs/spikes/openai-compat.md
+BACKEND_KINDS: tuple[str, ...] = ("codex", *API_KINDS)
+
+
+@dataclass
+class ApiProvider:
+    """An OpenAI-compatible chat API (REQUIREMENTS §7). The key lives in the keychain."""
+
+    base_url: str = ""
+    model: str = ""
+    max_tokens: int = 16_384  # Doubao's default is 4096, too short for study notes
+
+
+def default_providers() -> dict[str, ApiProvider]:
+    return {
+        "deepseek": ApiProvider("https://api.deepseek.com", "deepseek-v4-pro"),
+        "doubao": ApiProvider("https://ark.cn-beijing.volces.com/api/v3", ""),  # model ID chosen by the user
+        "openai_compat": ApiProvider("", ""),
+    }
 
 
 @dataclass
@@ -60,11 +78,16 @@ class BackendSettings:
     max_run_minutes: int = 120  # wall-clock per run, checked before each step
     # Per-role choices (REQUIREMENTS §7, ARCHITECTURE §8); a missing role uses kind/model.
     roles: dict[str, RoleBackend] = field(default_factory=dict)
+    api: dict[str, ApiProvider] = field(default_factory=default_providers)
 
     def for_role(self, role: str) -> tuple[str, str | None]:
         """The (backend kind, model) a role actually uses."""
         r = self.roles.get(role) or RoleBackend()
-        return (r.kind or self.kind, r.model or self.model or None)
+        kind = r.kind or self.kind
+        if kind in API_KINDS:
+            provider = self.api.get(kind) or ApiProvider()
+            return kind, r.model or provider.model or None
+        return kind, r.model or self.model or None
 
 
 def _backend_settings(raw: dict[str, Any]) -> BackendSettings:
@@ -74,7 +97,11 @@ def _backend_settings(raw: dict[str, Any]) -> BackendSettings:
             continue
         # Older configs stored only a model name per role.
         roles[role] = RoleBackend(model=value) if isinstance(value, str) else RoleBackend(**value)
-    return BackendSettings(**{**raw, "roles": roles})
+    api = default_providers()
+    for kind, value in (raw.get("api") or {}).items():
+        if kind in API_KINDS and isinstance(value, dict):
+            api[kind] = ApiProvider(**{**api[kind].__dict__, **value})
+    return BackendSettings(**{**raw, "roles": roles, "api": api})
 
 
 @dataclass
