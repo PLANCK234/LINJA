@@ -227,6 +227,14 @@ code,
   border-color: var(--color-text-muted);
 }
 
+/* Links that look like buttons (open a course window, start a weekly test, ...). */
+a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .button-primary {
   background: var(--gradient-ink);
   border-color: transparent;
@@ -2836,4 +2844,15 @@ a.stage-agent:hover .face {
 .pet-gallery figure {
   margin: 0;
   text-align: center;
+}
+
+.exam-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.exam-add .input {
+  width: var(--field-width);
 }

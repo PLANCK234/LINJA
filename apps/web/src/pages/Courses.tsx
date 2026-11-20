@@ -500,7 +500,7 @@ function ExamDates({ courseId, exams, reload }: { courseId: number; exams: Exam[
           ))}
         </ul>
       )}
-      <div className="card-row">
+      <div className="exam-add">
         <input className="input" placeholder={t("exams.name")} aria-label={t("exams.name")} value={title} onChange={(e) => setTitle(e.target.value)} />
         <input className="input" type="date" aria-label={t("exams.date")} value={date} onChange={(e) => setDate(e.target.value)} />
         <button className="button" type="button" disabled={!title.trim() || !date} onClick={add}>
