@@ -1,9 +1,9 @@
 """Generate the LINJA app icon (1024x1024 PNG), original artwork, standard library only.
 
-Design (DESIGN.md §4.1): a rounded square in the primary sage with a paper-coloured
-sprout growing from a desk line - "Life Is Not Just Academics": life grows beyond the desk.
-No text, simple geometry, readable at 16 px. Shapes are drawn with signed distance
-fields so every edge is anti-aliased.
+Design (DESIGN.md §4.1): a rounded square shaded from dark grey to black, with a white
+sprout growing from a desk line - "Life Is Not Just Academics": life grows beyond the
+desk. No text, simple geometry, readable at 16 px. Shapes are drawn with signed
+distance fields so every edge is anti-aliased.
 
 Usage: python make_icon.py <out.png>   then   npx tauri icon <out.png>
 """
@@ -17,8 +17,9 @@ import zlib
 from pathlib import Path
 
 SIZE = 1024
-SAGE = (0x3D, 0x7A, 0x6A)  # --color-primary (light)
-PAPER = (0xFA, 0xF8, 0xF5)  # --color-bg (light)
+TOP = (0x34, 0x34, 0x36)  # dark grey at the top left ...
+BOTTOM = (0x05, 0x05, 0x05)  # ... to black at the bottom right (--gradient-hero)
+WHITE = (0xFA, 0xFA, 0xFA)
 
 
 def rounded_rect_sdf(x: float, y: float, cx: float, cy: float, hw: float, hh: float, r: float) -> float:
@@ -80,7 +81,9 @@ def render() -> bytes:
                 coverage(leaf_sdf(x, y, *left_leaf)),
                 coverage(leaf_sdf(x, y, *right_leaf)),
             )
-            rgb = [round(SAGE[i] * (1 - a_paper) + PAPER[i] * a_paper) for i in range(3)]
+            g = min(1.0, max(0.0, (x + y) / (2 * SIZE) * 1.15 - 0.05))  # diagonal shade
+            base = [TOP[i] * (1 - g) + BOTTOM[i] * g for i in range(3)]
+            rgb = [round(base[i] * (1 - a_paper) + WHITE[i] * a_paper) for i in range(3)]
             row += bytes(rgb) + bytes([round(255 * a_tile)])
         rows.append(bytes(row))
     return b"".join(rows)

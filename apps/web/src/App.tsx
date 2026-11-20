@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CourseStudyPage } from "./pages/CourseStudy";
 import { PetGallery } from "./pages/PetGallery";
+import { NavIcon } from "./components/NavIcon";
 import { t } from "./i18n";
 import { AssignmentDetailPage } from "./pages/AssignmentDetail";
 import { AssignmentsPage } from "./pages/Assignments";
@@ -74,10 +75,14 @@ export function App() {
   return (
     <div className="shell">
       <nav className="nav" aria-label="LINJA">
-        <span className="nav-brand">LINJA</span>
+        <span className="nav-brand">
+          <img className="nav-logo" src="/app-icon.png" alt="" />
+          LINJA
+        </span>
         {NAV.map((n) => (
           <a key={n.href} href={n.href} aria-current={n.match(route) ? "page" : undefined}>
-            {t(n.key)}
+            <NavIcon name={n.key} />
+            <span>{t(n.key)}</span>
           </a>
         ))}
       </nav>

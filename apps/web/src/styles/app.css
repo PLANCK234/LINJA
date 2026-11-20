@@ -67,6 +67,9 @@ code,
 }
 
 .nav-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   font-weight: var(--font-weight-bold);
   font-size: var(--font-size-lg);
   letter-spacing: var(--tracking-title);
@@ -78,10 +81,44 @@ code,
 }
 
 .nav a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
   text-decoration: none;
   color: var(--color-text-muted);
+}
+
+.nav-icon {
+  width: calc(var(--space-4) + var(--space-1));
+  height: calc(var(--space-4) + var(--space-1));
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nav-icon circle {
+  fill: var(--color-surface);
+}
+
+.nav a[aria-current="page"] .nav-icon circle {
+  fill: var(--color-text);
+}
+
+.nav-icon .nav-icon-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.nav-logo {
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: var(--radius-tag);
+  flex: none;
 }
 
 .nav a[aria-current="page"] {
@@ -1184,6 +1221,7 @@ a.row:hover {
 }
 
 .segmented button[aria-pressed="true"],
+.segmented button[aria-checked="true"],
 .segmented button[aria-selected="true"] {
   background: var(--gradient-ink);
   color: var(--color-on-primary);
@@ -1216,8 +1254,9 @@ a.row:hover {
 
 .hero .button {
   background: var(--color-on-hero);
-  color: var(--color-bg);
+  color: var(--color-text); /* the opposite of on-hero in both themes */
   border-color: transparent;
+  text-decoration: none;
   font-weight: var(--font-weight-bold);
 }
 
@@ -1863,7 +1902,7 @@ a.stage-agent:hover .face {
 
 .brief-hero .button {
   background: var(--color-on-hero);
-  color: var(--color-bg);
+  color: var(--color-text); /* the opposite of on-hero in both themes */
   border-color: transparent;
   text-decoration: none;
 }

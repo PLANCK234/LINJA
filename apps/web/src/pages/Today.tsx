@@ -99,7 +99,10 @@ export function dueClass(iso: string | null): string {
 /** Today's drill (DESIGN 今日的练习区): hidden when there is nothing to practise. */
 function PracticeHero() {
   const { data } = useData(api.practiceSummary, []);
-  if (!data || data.today === 0) return null;
+  // The nearest exam within two weeks (REQUIREMENTS §4.10 考前复习).
+  const exam = data?.exams[0];
+  if (!data || (data.today === 0 && !exam)) return null;
+  const days = exam ? Math.max(0, Math.ceil((new Date(exam.at).getTime() - Date.now()) / 86_400_000)) : 0;
   const start = () =>
     void api.startPractice({ kind: "daily" }).then((p) => {
       window.location.hash = `#/practice/${p.id}`;
@@ -111,12 +114,22 @@ function PracticeHero() {
           <span id="practice-today" className="hero-muted">
             {t("today.practice")}
           </span>
-          <span className="hero-number">{t("today.practiceCount", { n: data.today })}</span>
+          {data.today > 0 && <span className="hero-number">{t("today.practiceCount", { n: data.today })}</span>}
           {data.reviews > 0 && <span className="hero-muted">{t("today.practiceReviews", { n: data.reviews })}</span>}
+          {exam && <span className="hero-muted">{t("today.exam", { title: exam.title, days })}</span>}
         </div>
-        <button className="button button-large" type="button" onClick={start}>
-          {t("today.practiceStart")}
-        </button>
+        <div className="card-row">
+          {exam && (
+            <a className="button button-large" href={`#/courses/${exam.course_id}`}>
+              {t("today.examReview")}
+            </a>
+          )}
+          {data.today > 0 && (
+            <button className="button button-large" type="button" onClick={start}>
+              {t("today.practiceStart")}
+            </button>
+          )}
+        </div>
       </div>
     </section>
   );
