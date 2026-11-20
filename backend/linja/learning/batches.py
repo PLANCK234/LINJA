@@ -273,6 +273,10 @@ def add_exam(conn: sqlite3.Connection, course_id: int, title: str, date: str, so
     title = title.strip()[:120]
     if not title or not _DATE.match(date.strip()):
         return None
+    from linja.learning.practice import counts_as_exam
+
+    if not counts_as_exam(title, source):
+        return None
     at = f"{date.strip()}T09:00:00Z"
     cur = conn.execute(
         "INSERT INTO course_exam (course_id, title, at, source, created_at) VALUES (?, ?, ?, ?, ?) "

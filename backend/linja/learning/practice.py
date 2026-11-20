@@ -42,6 +42,22 @@ EXAM_TITLE = re.compile(
     rf"\b(?:mid-?terms?{_NOT_EXAM_WORK}|final\s+exam(?:ination)?s?|exams?|examination)\b|期中考|期末考|考试",
     re.IGNORECASE,
 )
+# Main reads exam dates from the syllabus; a presentation or project it lists there is not
+# an exam to revise for (2026-11-20: "期中项目展示" got an exam review). The student's own
+# entries are always kept.
+_COURSEWORK = re.compile(
+    r"project|presentation|report|paper|essay|proposal|demo|poster|portfolio|展示|汇报|报告|项目|论文|答辩|海报",
+    re.IGNORECASE,
+)
+_EXAM_WORD = re.compile(r"\b(?:exams?|examination|tests?|quiz(?:zes)?)\b|考试|测验|小测", re.IGNORECASE)
+
+
+def counts_as_exam(title: str, source: str) -> bool:
+    if source != "main":
+        return True
+    return not _COURSEWORK.search(title) or bool(_EXAM_WORD.search(title))
+
+
 _NOT_AN_ANSWER = {
     "", "?", "??", "???", "idk", "i don't know", "i dont know", "dont know", "don't know", "no idea", "dunno",
     "不知道", "不会", "不清楚", "不懂", "没学过", "pass", "skip", "跳过", "-", "...", "…",
@@ -180,6 +196,7 @@ def upcoming_exams(
             + " ORDER BY at",
             (lo, hi, course_id) if course_id is not None else (lo, hi),
         )
+        if counts_as_exam(r["title"], r["source"])
     ]
     for r in conn.execute(
         "SELECT id, course_id, title, due_at FROM assignment WHERE due_at >= ? AND due_at <= ?"

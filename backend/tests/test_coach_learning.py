@@ -573,3 +573,36 @@ def test_retrieval_matches_english_and_chinese() -> None:
 )
 def test_exam_like_assignment_titles(title: str, exam: bool) -> None:
     assert bool(practice.EXAM_TITLE.search(title)) is exam
+
+
+@pytest.mark.parametrize(
+    ("title", "source", "exam"),
+    [
+        ("期中项目展示（第二场）", "main", False),  # 2026-11-20: Main read it from a syllabus
+        ("Final Presentation", "main", False),
+        ("Midterm Project Report", "main", False),
+        ("Midterm", "main", True),
+        ("Final Exam (project-based)", "main", True),  # says exam: kept
+        ("Quiz 3", "main", True),
+        ("期中考试", "main", True),
+        ("期中项目展示", "user", True),  # the student's own entries are always kept
+    ],
+)
+def test_main_does_not_turn_coursework_into_exams(title: str, source: str, exam: bool) -> None:
+    assert practice.counts_as_exam(title, source) is exam
+
+
+def test_coursework_from_main_is_neither_stored_nor_shown(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    course_id, _ = _course_with_library(conn, tmp_path)
+    assert batches.add_exam(conn, course_id, "期中项目展示", "2099-01-05", "main") is None
+    assert batches.add_exam(conn, course_id, "期中考试", "2099-01-06", "main") is not None
+    # An entry saved before this rule existed no longer shows up either.
+    conn.execute(
+        "INSERT INTO course_exam (course_id, title, at, source, created_at) VALUES (?, 'Final Presentation', "
+        "'2099-01-07T09:00:00Z', 'main', 'x')",
+        (course_id,),
+    )
+    shown = practice.upcoming_exams(conn, datetime(2098, 12, 30, tzinfo=UTC), course_id, days=30)
+    assert [e["title"] for e in shown] == ["期中考试"]
