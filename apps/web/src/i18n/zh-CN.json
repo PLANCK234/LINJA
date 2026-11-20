@@ -489,5 +489,6 @@
   "work.run_reread": "重读上次 Solver 的报告",
   "work.run_revising": "在最新一版上按对话修改",
   "work.older": "更早的 {n} 步没有显示",
-  "work.collapseLog": "收起工作记录"
+  "work.collapseLog": "收起工作记录",
+  "error.authShell": "正在重新连接 LINJA…如果一直停在这里，从托盘菜单点“打开 LINJA”。"
 }

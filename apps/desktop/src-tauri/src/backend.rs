@@ -31,6 +31,19 @@ impl Supervisor {
         self.endpoint.read().ok().and_then(|e| e.clone())
     }
 
+    /// The endpoint, checked again: a backend the shell only attached to may have been
+    /// restarted by someone else with a new token. Used when (re)opening a page.
+    pub fn fresh_endpoint(&self, data_dir: &Path) -> Option<Endpoint> {
+        if let Some(ep) = self.endpoint()
+            && matches!(local_http::get(&ep, "/api/todos"), Ok((200, _)))
+        {
+            return Some(ep);
+        }
+        let ep = Self::discover(data_dir)?;
+        *self.endpoint.write().unwrap() = Some(ep.clone());
+        Some(ep)
+    }
+
     /// Reads run/api.json (written by `linja serve`) and checks that its token works.
     /// A killed backend leaves its api.json behind; while a new backend is starting, the
     /// old file points at the right port with a dead token (2026-11-19), so /api/health

@@ -85,7 +85,8 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
 }
 
 pub fn show_dashboard(app: &AppHandle, route: &str) {
-    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+    // Checked again: the page may be here because its token died (ARCHITECTURE §14).
+    let Some(ep) = app.state::<Shell>().supervisor.fresh_endpoint(&data_dir()) else {
         return;
     };
     let route = if route.is_empty() { "/" } else { route };
