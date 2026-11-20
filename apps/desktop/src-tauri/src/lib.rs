@@ -3,6 +3,7 @@
 //! No business logic lives here (AGENTS.md rule 7).
 
 mod backend;
+mod instance;
 mod local_http;
 mod notify;
 mod support;
@@ -138,6 +139,14 @@ fn refresh_menu(app: &AppHandle) {
 }
 
 pub fn run() {
+    // Opening LINJA again shows the running one instead of starting a second (ARCHITECTURE §14).
+    let _instance_lock = match instance::claim(&data_dir()) {
+        instance::Start::Only(lock) => lock,
+        instance::Start::AlreadyRunning => {
+            instance::ask_running_shell_to_show(&data_dir());
+            return;
+        }
+    };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(Shell {
@@ -165,6 +174,12 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+
+            let shown = handle.clone();
+            instance::watch_show_requests(data_dir(), move || {
+                let app = shown.clone();
+                thread::spawn(move || windows::show_dashboard(&app, "/"));
+            });
 
             // Start (or attach to) the backend, then open the windows.
             thread::spawn(move || {

@@ -31,12 +31,15 @@ impl Supervisor {
         self.endpoint.read().ok().and_then(|e| e.clone())
     }
 
-    /// Reads run/api.json (written by `linja serve`) and checks /api/health.
+    /// Reads run/api.json (written by `linja serve`) and checks that its token works.
+    /// A killed backend leaves its api.json behind; while a new backend is starting, the
+    /// old file points at the right port with a dead token (2026-11-19), so /api/health
+    /// alone is not enough: ask something that needs the token.
     fn discover(data_dir: &Path) -> Option<Endpoint> {
         let raw = std::fs::read_to_string(data_dir.join("run").join("api.json")).ok()?;
         let info: serde_json::Value = serde_json::from_str(&raw).ok()?;
         let ep = Endpoint::from_url(info["url"].as_str()?, info["token"].as_str()?).ok()?;
-        match local_http::get(&ep, "/api/health") {
+        match local_http::get(&ep, "/api/todos") {
             Ok((200, _)) => Some(ep),
             _ => None,
         }
