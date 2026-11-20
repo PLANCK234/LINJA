@@ -28,7 +28,6 @@ from pydantic import BaseModel, Field
 
 from linja import __version__, services
 from linja.core.db import record_event
-from linja.pet import pet_state
 from linja.scheduler.executor import Executor
 from linja.scheduler.scheduler import Scheduler
 from linja.scheduler.sync import SyncAuthError
@@ -94,6 +93,11 @@ class AnswerBody(BaseModel):
     question_id: int
     answer: str = Field(max_length=20_000)
     seconds: int | None = Field(default=None, ge=0)
+
+
+class PetQuizBody(BaseModel):
+    question_id: int
+    answer: str = Field(min_length=1, max_length=200)
 
 
 class CheckBody(BaseModel):
@@ -480,7 +484,20 @@ def create_app(
 
     @app.get("/api/pet", dependencies=[Auth])
     def pet(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        return pet_state(c, focus=focus).to_dict()
+        return services.pet_view(ctx, c, focus)
+
+    @app.get("/api/pet/line", dependencies=[Auth])
+    def pet_line(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any] | None:
+        return services.pet_line(ctx, c, focus)
+
+    @app.post("/api/pet/quiz", dependencies=[Auth])
+    def pet_quiz(body: PetQuizBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_quiz(ctx, c, body.question_id, body.answer))  # type: ignore[no-any-return]
+
+    @app.post("/api/pet/quiet", dependencies=[Auth])
+    def pet_quiet(c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        services.pet_quiet(c)
+        return {"quiet": True}
 
     @app.post("/api/system/wake", dependencies=[Auth])
     def wake() -> dict[str, Any]:

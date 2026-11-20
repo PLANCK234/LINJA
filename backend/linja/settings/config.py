@@ -175,6 +175,13 @@ class LearningSettings:
 
 
 @dataclass
+class PetSettings:
+    # DESIGN §6 说话 (owner, 2026-11-19): the student decides whether and how often.
+    talk: str = "sometimes"  # off | sometimes | often
+    quiz: bool = True
+
+
+@dataclass
 class Config:
     version: int = CONFIG_VERSION
     workspace: str = field(default_factory=lambda: str(Path.home() / "LINJA"))
@@ -188,6 +195,7 @@ class Config:
     library: LibrarySettings = field(default_factory=LibrarySettings)
     learning: LearningSettings = field(default_factory=LearningSettings)
     profile: Profile = field(default_factory=Profile)
+    pet: PetSettings = field(default_factory=PetSettings)
 
     @property
     def workspace_path(self) -> Path:
@@ -216,6 +224,7 @@ def load() -> Config:
         library=LibrarySettings(**raw.get("library", {})),
         learning=LearningSettings(**raw.get("learning", {})),
         profile=Profile(**raw.get("profile", {})),
+        pet=PetSettings(**raw.get("pet", {})),
     )
 
 

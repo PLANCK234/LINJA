@@ -88,3 +88,92 @@ def test_pet_and_wake_endpoints(client: TestClient) -> None:
     assert client.get("/api/pet").status_code == 401
     r = client.post("/api/system/wake", headers=H)
     assert r.status_code == 200 and isinstance(r.json()["done"], list)
+
+
+# ------------------------------------------------------------------ talking (DESIGN §6 说话)
+
+
+def _calm_course(conn, tmp_path) -> int:
+    """A course with knowledge points and questions, and nothing waiting for the student."""
+    from tests.test_learning import _seed_questions
+
+    course_id = _seed_questions(conn, tmp_path)
+    conn.execute("UPDATE todo SET status = 'done'")
+    return course_id
+
+
+def test_gist_is_the_first_plain_sentence() -> None:
+    from linja.pet import gist
+
+    assert gist("**要点**：归并排序是稳定的。合并时先取左边。") == "归并排序是稳定的。"
+    assert gist(r"**Key idea**: $O(n \log n)$ time. Then more.") == r"O(n \log n) time."
+    assert len(gist("x" * 300)) == 90
+
+
+def test_the_pet_talks_at_the_chosen_pace(conn, tmp_path) -> None:
+    import random
+
+    from linja.pet import next_line
+
+    _calm_course(conn, tmp_path)
+    rng = random.Random(3)
+    assert next_line(conn, "off", True, now=NOW, rng=rng) is None
+    assert next_line(conn, "often", True, focus=True, now=NOW, rng=rng) is None
+    first = next_line(conn, "often", True, now=NOW, rng=rng)
+    assert first is not None and first["kind"] in ("tip", "quiz")
+    if first["kind"] == "quiz":
+        assert first["quiz"]["kind"] in ("true_false", "choice") and first["quiz"]["options"]
+    else:
+        assert first["text"].startswith("小知识")
+    assert next_line(conn, "often", True, now=NOW + timedelta(minutes=5), rng=rng) is None  # too soon
+    assert next_line(conn, "often", False, now=NOW + timedelta(minutes=16), rng=rng)["kind"] == "tip"
+
+
+def test_reminders_come_first_and_once_a_day(conn, tmp_path) -> None:
+    from linja.learning import batches
+    from linja.pet import be_quiet, next_line
+
+    course_id = _calm_course(conn, tmp_path)
+    batches.add_exam(conn, course_id, "Midterm", (NOW + timedelta(days=6)).date().isoformat(), "user")
+    line = next_line(conn, "often", True, now=NOW)
+    assert (
+        line["kind"] == "nudge" and "Midterm" in line["text"] and line["actions"][0]["href"] == f"#/courses/{course_id}"
+    )
+    again = next_line(conn, "often", True, now=NOW + timedelta(minutes=20))
+    assert again is not None and again["kind"] != "nudge"  # the exam reminder was today's
+    be_quiet(conn, NOW + timedelta(minutes=20))
+    assert next_line(conn, "often", True, now=NOW + timedelta(minutes=60)) is None  # "安静一会儿"
+    assert next_line(conn, "often", True, now=NOW + timedelta(hours=3)) is not None
+
+
+def test_no_talking_over_a_state_bubble(conn, tmp_path) -> None:
+    from linja.pet import next_line
+
+    _calm_course(conn, tmp_path)
+    todos.add(conn, todos.NewTodo(todos.Kind.NEEDS_USER, "blocking", "Pick a topic"), None)
+    assert next_line(conn, "often", True, now=NOW) is None
+
+
+def test_quiz_in_the_bubble_counts_as_practice(client: TestClient, ctx, tmp_path) -> None:
+    from tests.test_learning import _seed_questions
+
+    conn = ctx.connect()
+    _seed_questions(conn, tmp_path)
+    qid = conn.execute("SELECT id FROM question WHERE kind = 'choice' ORDER BY id LIMIT 1").fetchone()[0]
+    r = client.post("/api/pet/quiz", json={"question_id": qid, "answer": "A"}, headers=H)
+    assert r.status_code == 200 and r.json()["correct"] is True and r.json()["answer"] == "A"
+    wrong = client.post("/api/pet/quiz", json={"question_id": qid, "answer": "B"}, headers=H).json()
+    assert wrong["correct"] is False
+    assert conn.execute("SELECT COUNT(*) FROM attempt WHERE question_id = ?", (qid,)).fetchone()[0] == 2
+    assert conn.execute("SELECT cause FROM review_item WHERE question_id = ?", (qid,)).fetchone()[0] == "misconception"
+    short = conn.execute("SELECT id FROM question WHERE kind = 'short_answer'").fetchone()[0]
+    assert client.post("/api/pet/quiz", json={"question_id": short, "answer": "x"}, headers=H).status_code == 409
+    assert client.post("/api/pet/quiet", headers=H).json() == {"quiet": True}
+
+
+def test_talk_pace_is_a_setting(client: TestClient) -> None:
+    assert client.get("/api/pet", headers=H).json()["talk_every_s"] == 45 * 60
+    client.patch("/api/settings", json={"pet.talk": "off"}, headers=H)
+    assert client.get("/api/pet", headers=H).json()["talk_every_s"] == 0
+    assert client.get("/api/pet/line", headers=H).json() is None
+    assert client.patch("/api/settings", json={"pet.talk": "always"}, headers=H).status_code == 422

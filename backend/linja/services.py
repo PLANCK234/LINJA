@@ -455,6 +455,8 @@ EDITABLE = {
     "learning.auto": ("learning.auto", bool),
     "learning.run_code": ("learning.run_code", bool),
     "learning.external": ("learning.external", bool),
+    "pet.talk": ("pet.talk", {"off", "sometimes", "often"}),
+    "pet.quiz": ("pet.quiz", bool),
 }
 
 
@@ -495,6 +497,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "external": cfg.learning.external,
             "runtimes": _runtimes(),
         },
+        "pet": {"talk": cfg.pet.talk, "quiz": cfg.pet.quiz},
     }
 
 
@@ -1449,6 +1452,53 @@ def course_chat_reply(ctx: Context, course_id: int, reply_id: int) -> None:
         db.record_event(conn, "course_chat", "course", course_id, speaker="coach")
     finally:
         conn.close()
+
+
+# ------------------------------------------------- the desk pet talks (DESIGN §6 说话)
+
+
+def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, Any]:
+    from linja import pet
+
+    state = pet.pet_state(conn, focus=focus)
+    state.talk_every_s = 0 if focus else pet.TALK_EVERY.get(ctx.load_config().pet.talk, 0)
+    return state.to_dict()
+
+
+def pet_line(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, Any] | None:
+    from linja import pet
+
+    cfg = ctx.load_config()
+    return pet.next_line(conn, cfg.pet.talk, cfg.pet.quiz, focus)
+
+
+def pet_quiz(ctx: Context, conn: sqlite3.Connection, qid: int, given: str) -> dict[str, Any]:
+    """A quiz answered in the pet's bubble counts like any practice: a one-question
+    daily practice, graded by code, wrong answers analysed by the Coach as usual."""
+    from linja.i18n import t
+    from linja.learning import practice
+
+    q = conn.execute("SELECT * FROM question WHERE id = ?", (qid,)).fetchone()
+    if q is None:
+        raise NotFound(f"question {qid}")
+    if q["kind"] not in ("true_false", "choice"):
+        raise Conflict("the pet only asks true/false and choice questions")
+    pid = practice.create(conn, "daily", int(q["course_id"]), [qid], t("pet.say.quizTitle"))
+    view = practice_answer(ctx, conn, pid, qid, given)
+    practice.finish(conn, pid)
+    attempt = view.get("attempt") or {}
+    return {
+        "correct": bool(attempt.get("correct")),
+        "answer": view.get("answer", ""),
+        "explanation": view.get("explanation", ""),
+        "kind": q["kind"],
+    }
+
+
+def pet_quiet(conn: sqlite3.Connection) -> None:
+    from linja import pet
+
+    pet.be_quiet(conn)
 
 
 # ------------------------------------------------- brief, folders, workbench

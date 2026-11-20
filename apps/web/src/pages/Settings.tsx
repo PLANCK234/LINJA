@@ -18,6 +18,7 @@ export function SettingsPage() {
       <ApiSection reload={reload} />
       <RolesSection s={data} reload={reload} />
       <LearningSection s={data} reload={reload} />
+      <PetSection s={data} reload={reload} />
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
     </div>
@@ -316,6 +317,42 @@ function LearningSection({ s, reload }: { s: Settings; reload: () => void }) {
             </span>
           </label>
         ))}
+        {note && <span role="status">{note}</span>}
+      </div>
+    </section>
+  );
+}
+
+/** "桌宠" (DESIGN §6 说话): whether and how often 墨团 talks, and whether it quizzes. */
+function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
+  const [note, setNote] = useState<string | null>(null);
+  const save = (changes: Record<string, unknown>) =>
+    void api
+      .updateSettings(changes)
+      .then(() => {
+        setNote(t("settings.saved"));
+        reload();
+      })
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+  return (
+    <section className="section" aria-labelledby="pet-settings">
+      <h2 id="pet-settings">{t("petSettings.title")}</h2>
+      <div className="card stack stack-tight">
+        <div className="segmented" role="radiogroup" aria-label={t("petSettings.talk")}>
+          {(["off", "sometimes", "often"] as const).map((v) => (
+            <button key={v} type="button" role="radio" aria-checked={s.pet.talk === v} onClick={() => save({ "pet.talk": v })}>
+              {t(`petSettings.talk.${v}`)}
+            </button>
+          ))}
+        </div>
+        <span className="muted small">{t("petSettings.talkHint")}</span>
+        <label className="check-row">
+          <input type="checkbox" checked={s.pet.quiz} onChange={() => save({ "pet.quiz": !s.pet.quiz })} />
+          <span className="stack stack-tight">
+            <span>{t("petSettings.quiz")}</span>
+            <span className="muted small">{t("petSettings.quizHint")}</span>
+          </span>
+        </label>
         {note && <span role="status">{note}</span>}
       </div>
     </section>

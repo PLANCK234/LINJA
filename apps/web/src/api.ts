@@ -74,6 +74,13 @@ export type PetState = {
   urgent: boolean;
   target: string;
   bubble: { text: string; actions: { label: string; href: string }[]; sticky: boolean } | null;
+  talk_every_s: number;
+};
+export type PetLine = {
+  kind: "tip" | "nudge" | "quiz";
+  text: string;
+  actions: { label: string; href: string }[];
+  quiz: { question_id: number; kind: "true_false" | "choice"; stem: string; options: string[] } | null;
 };
 
 export type Settings = {
@@ -92,6 +99,7 @@ export type Settings = {
   packs: string[];
   profile: Profile;
   learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
+  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean };
 };
 
 export type BackendInfo = {
@@ -436,6 +444,13 @@ export const api = {
   testApi: (kind: string) =>
     call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
   pet: (focus = false) => call<PetState>("GET", `/api/pet${focus ? "?focus=true" : ""}`),
+  petLine: (focus = false) => call<PetLine | null>("GET", `/api/pet/line${focus ? "?focus=true" : ""}`),
+  petQuiz: (questionId: number, answer: string) =>
+    call<{ correct: boolean; answer: string; explanation: string; kind: string }>("POST", "/api/pet/quiz", {
+      question_id: questionId,
+      answer,
+    }),
+  petQuiet: () => call<{ quiet: boolean }>("POST", "/api/pet/quiet"),
   settings: () => call<Settings>("GET", "/api/settings"),
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
   canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),

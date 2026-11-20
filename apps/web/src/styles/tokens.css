@@ -80,6 +80,20 @@
   --highlighter: rgb(255 214 64 / 0.55); /* DESIGN 作业说明卡片 */
   --pdf-height: 78vh;
   --study-chat-width: 420px;
+  /* 墨团, the desk pet (DESIGN §6): ink and white; pink only for blush, nose and hearts. */
+  --pet-ink: #232326;
+  --pet-rim: #55555b; /* keeps the outline visible on dark wallpapers */
+  --pet-white: #ffffff;
+  --pet-eye: #0b0b0c;
+  --pet-blush: #f7a8b8;
+  --pet-nose: #ef8aa0;
+  --pet-ear-inner: #e8b6c3;
+  --pet-heart: #f2706b;
+  --pet-sweat: #9ccaf0;
+  --pet-spark: #f5c542;
+  --pet-pencil: #f2a33a;
+  --pet-shadow: rgb(0 0 0 / 0.16);
+  --pet-size: 160px;
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1); /* small overshoot for presses and wins (DESIGN §7) */
   --duration-loop: 2.4s;
   --progress-height: 3px;
