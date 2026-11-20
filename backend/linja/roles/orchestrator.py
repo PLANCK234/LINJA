@@ -182,6 +182,16 @@ def manifest_of(vdir: Path) -> list[dict[str, object]]:
     return out
 
 
+def file_listing(vdir: Path) -> str:
+    """The version's file names for the Teacher, capped: a dependency folder the Solver
+    left in out/ can hold tens of thousands of files (seen: a 4.8M-character prompt)."""
+    names = [str(m["path"]) for m in manifest_of(vdir)]
+    listing = "\n".join(names[:MAX_LISTED_FILES])
+    if len(names) > MAX_LISTED_FILES:
+        listing += f"\n[... and {len(names) - MAX_LISTED_FILES} more files]"
+    return listing
+
+
 def deliverable_sections(vdir: Path, budget: int = DELIVERABLE_BUDGET_CHARS) -> list[tuple[str, str]]:
     sections = []
     for p in sorted(vdir.rglob("*")):
@@ -1062,11 +1072,7 @@ class Orchestrator:
         }
         sections.append(("Solver report", json.dumps(report, ensure_ascii=False)))
         if vdir is not None:
-            names = [str(m["path"]) for m in manifest_of(vdir)]
-            listing = "\n".join(names[:MAX_LISTED_FILES])
-            if len(names) > MAX_LISTED_FILES:
-                listing += f"\n[... and {len(names) - MAX_LISTED_FILES} more files]"
-            sections.append(("Files in the submission draft", listing))
+            sections.append(("Files in the submission draft", file_listing(vdir)))
             sections += deliverable_sections(vdir)
         try:
             teacher = teacher_role.review(self.teacher, sections, pack.review)

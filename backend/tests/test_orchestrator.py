@@ -570,3 +570,16 @@ def test_cli_show_reports_versions_and_review(conn, tmp_path, packs_dir, monkeyp
     out = capsys.readouterr().out
     assert "ai v1" in out and "9/10" in out
     assert cli.main(["show", "999"]) == 2
+
+
+def test_the_teachers_file_list_is_capped(tmp_path) -> None:
+    """A user-requested review once built a 4.8M-character prompt from a dependency folder."""
+    from linja.roles.orchestrator import MAX_LISTED_FILES, file_listing
+
+    deps = tmp_path / "v1" / "_deps"
+    deps.mkdir(parents=True)
+    for i in range(MAX_LISTED_FILES + 50):
+        (deps / f"m{i}.py").write_text("x", encoding="utf-8")
+    listing = file_listing(tmp_path / "v1")
+    assert len(listing.splitlines()) == MAX_LISTED_FILES + 1
+    assert listing.endswith("[... and 50 more files]")

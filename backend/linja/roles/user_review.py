@@ -15,7 +15,7 @@ from linja.backends import BackendError, ChatBackend
 from linja.core.db import record_event, utcnow
 from linja.packs import loader
 from linja.roles import teacher as teacher_role
-from linja.roles.orchestrator import deliverable_sections, manifest_of
+from linja.roles.orchestrator import deliverable_sections, file_listing
 
 
 class ReviewRequestError(Exception):
@@ -84,7 +84,7 @@ def _review(conn: sqlite3.Connection, chat: ChatBackend, packs_dir: Path, artifa
     sections = [("Assignment", (adir / "source" / "assignment.md").read_text("utf-8", errors="replace"))]
     if criteria:
         sections.append(("Grading criteria", criteria))
-    sections.append(("Files in the submission draft", "\n".join(str(m["path"]) for m in manifest_of(vdir))))
+    sections.append(("Files in the submission draft", file_listing(vdir)))
     sections += deliverable_sections(vdir)
 
     result = teacher_role.review(chat, sections, pack.review)

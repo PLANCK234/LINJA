@@ -30,6 +30,7 @@ import json
 import os
 import queue
 import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -63,7 +64,10 @@ OFF_ALWAYS = (
 )
 OFF_CHAT = ("shell_tool", "unified_exec")
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
-_POWERSHELL = re.compile(r'^"?[^"]*?powershell(?:\.exe)?"?\s+-Command\s+(.+)$', re.IGNORECASE | re.DOTALL)
+# Flags such as -NoProfile may come before -Command.
+_POWERSHELL = re.compile(
+    r'^"?[^"]*?powershell(?:\.exe)?"?(?:\s+-(?!Command\b)\w+)*\s+-Command\s+(.+)$', re.IGNORECASE | re.DOTALL
+)
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console popping up under the desktop shell
 
 
@@ -142,14 +146,20 @@ def trim_args(chat: bool, home: Path | None = None) -> list[str]:
 
 
 def shown_command(command: str) -> str:
-    """The command as the Solver wrote it, without the PowerShell wrapper Codex adds on Windows."""
+    """The command as the Solver wrote it, without the PowerShell wrapper Codex adds on
+    Windows. The script after -Command is quoted shell-style in pieces (seen in real runs:
+    ``'$env:X='"'out\\_deps'; python run.py"``), with ``\\"`` for quotes inside it."""
     m = _POWERSHELL.match(command.strip())
     if m is None:
         return command
     inner = m.group(1).strip()
-    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "'\"":
-        inner = inner[1:-1]
-    return inner
+    if inner[:1] not in ("'", '"'):
+        return inner
+    try:
+        words = shlex.split(inner, posix=True)
+    except ValueError:
+        return inner  # not quoted the way we expect: show it as written
+    return " ".join(words).replace('\\"', '"')
 
 
 def activity_of(ev: dict[str, Any], workdir: Path) -> list[tuple[str, str]]:

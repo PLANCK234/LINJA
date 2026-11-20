@@ -383,6 +383,33 @@ def test_codex_solver_reports_activity(tmp_path: Path, monkeypatch: pytest.Monke
     ]
 
 
+PS = r'"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"'
+
+
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        (PS + " -Command 'rg --files source 2>$null'", "rg --files source 2>$null"),
+        # Quoted shell-style in pieces, as in the M1 runs' events.jsonl.
+        (
+            PS + " -Command '$env:PYTHONPATH='" + '"' + r"'out\\_deps'; python run.py" + '"',
+            r"$env:PYTHONPATH='out\_deps'; python run.py",
+        ),
+        (
+            PS + " -Command '$p='" + '"' + r"'out\\a.tex'; " + '"' + "'$x=Get-Content $p'",
+            r"$p='out\a.tex'; $x=Get-Content $p",
+        ),
+        (PS + r" -Command 'python -c \"print(1)\"'", 'python -c "print(1)"'),
+        (PS + r' -Command "python -c \"print(2)\""', 'python -c "print(2)"'),
+        (PS + " -NoProfile -Command 'ls'", "ls"),
+        (PS + " -Command 'echo unbalanced", "'echo unbalanced"),  # shown as written
+        ("python run.py", "python run.py"),
+    ],
+)
+def test_solver_commands_are_shown_as_written(command: str, shown: str) -> None:
+    assert cli_codex.shown_command(command) == shown
+
+
 def test_missing_codex_is_a_backend_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_codex.shutil, "which", lambda name: None)
     with pytest.raises(BackendError, match="not found"):
