@@ -540,3 +540,21 @@ def test_retrieval_matches_english_and_chinese() -> None:
 
     assert {"merge", "sort"} <= retrieve.terms("How does Merge Sort work?")
     assert "归并" in retrieve.terms("归并排序怎么做") and "the" not in retrieve.terms("the")
+
+
+@pytest.mark.parametrize(
+    ("title", "exam"),
+    [
+        ("Final Project Milestone: Interview Question Proposal", False),  # seen on a real course
+        ("Final Exam", True),
+        ("Midterm", True),
+        ("Midterm 2 (in class)", True),
+        ("Midterm Project Report", False),
+        ("Exam 1", True),
+        ("期末考试", True),
+        ("期末项目报告", False),
+        ("Homework 3", False),
+    ],
+)
+def test_exam_like_assignment_titles(title: str, exam: bool) -> None:
+    assert bool(practice.EXAM_TITLE.search(title)) is exam

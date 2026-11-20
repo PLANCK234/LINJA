@@ -34,8 +34,14 @@ LOW_FRICTION = ("true_false", "fill", "choice")
 EXAM_WINDOW_DAYS = 14
 EXAM_SET_SIZE = 30
 KINDS = ("daily", "chapter", "mock", "weekly", "exam")
-# Assignment titles that are exams (REQUIREMENTS §4.10 考前复习).
-EXAM_TITLE = re.compile(r"\b(mid-?terms?|finals?|exams?|examination)\b|期中|期末|考试", re.IGNORECASE)
+# Assignment titles that are exams (REQUIREMENTS §4.10 考前复习). "Final" alone is not
+# enough: "Final Project Milestone" is coursework (seen on a real course); nor is a
+# midterm project or report.
+_NOT_EXAM_WORK = r"(?!\s*(?:project|report|paper|essay|presentation|proposal|assignment|milestone))"
+EXAM_TITLE = re.compile(
+    rf"\b(?:mid-?terms?{_NOT_EXAM_WORK}|final\s+exam(?:ination)?s?|exams?|examination)\b|期中考|期末考|考试",
+    re.IGNORECASE,
+)
 _NOT_AN_ANSWER = {
     "", "?", "??", "???", "idk", "i don't know", "i dont know", "dont know", "don't know", "no idea", "dunno",
     "不知道", "不会", "不清楚", "不懂", "没学过", "pass", "skip", "跳过", "-", "...", "…",
