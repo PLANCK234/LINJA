@@ -292,7 +292,6 @@ def run_batch(
     max_tokens: int = 0,
     language: str | None = None,
     assignment_terms: Callable[[int], str] | None = None,
-    should_yield: Callable[[], bool] | None = None,
     plan: Planner | None = None,
     fetch_external: Fetcher | None = None,
     scratch: Path | None = None,
@@ -300,11 +299,9 @@ def run_batch(
     """Run one queued batch with the Coach's backend, a chunk of material at a time.
 
     Each chunk is finished completely (knowledge points, their questions, files marked
-    learned) before the next. Between chunks the batch gives way when ``should_yield``
-    says the student is waiting for something (owner, 2026-11-17: the student's
-    requests come first); it goes back to 'pending' and later resumes where it left
-    off, without redoing finished chunks. ``scratch``: where code questions are
-    checked against their own tests; None leaves them unverified."""
+    learned) before the next. The batch never pauses for assignments: learning has its
+    own executor lane (ARCHITECTURE §11, owner 2026-11-19). ``scratch``: where code
+    questions are checked against their own tests; None leaves them unverified."""
     language = language or t("ai.output_language")
     batch = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
     course = conn.execute("SELECT * FROM course WHERE id = ?", (batch["course_id"],)).fetchone()
@@ -357,26 +354,10 @@ def run_batch(
             for ref in _refs(p):
                 pieces_left[ref] = pieces_left.get(ref, 0) + 1
     try:
-        for n, chunk in enumerate(chunks):
+        for chunk in chunks:
             if budget.spent:
                 status = "partial"
                 break
-            if n > 0 and should_yield is not None and should_yield():
-                # Give way; the files learned so far are already recorded.
-                done = {
-                    int(r[0])
-                    for r in conn.execute(
-                        "SELECT id FROM course_file WHERE course_id = ? AND learned_hash = content_hash", (course_id,)
-                    )
-                }
-                left = [i for i in items if not (isinstance(i, int) or str(i).isdigit()) or int(i) not in done]
-                conn.execute(
-                    "UPDATE learning_batch SET status = 'pending', files_json = ? WHERE id = ?",
-                    (json.dumps(left), batch_id),
-                )
-                record_event(conn, "learning_paused", "course", course_id, batch=batch_id, left=len(left))
-                row: sqlite3.Row = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
-                return row
             titles = [
                 r["title"] for r in conn.execute("SELECT title FROM knowledge_point WHERE course_id = ?", (course_id,))
             ]

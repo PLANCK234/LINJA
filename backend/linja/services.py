@@ -23,7 +23,7 @@ from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
 from linja.packs import loader
 from linja.roles import main as main_role
-from linja.roles.orchestrator import Orchestrator, RunLock, RunOutcome, recover_interrupted
+from linja.roles.orchestrator import Orchestrator, RunOutcome, recover_interrupted
 from linja.scheduler.sync import LibraryOptions, SyncReport, sync_all
 from linja.settings import config as cfgmod
 from linja.settings import secrets
@@ -315,7 +315,9 @@ def library_options(ctx: Context, cfg: cfgmod.Config) -> LibraryOptions:
     return LibraryOptions(cfg.library.enabled, cfg.library.max_file_mb, classify)
 
 
-def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | None = None) -> Orchestrator:
+def make_orchestrator(
+    ctx: Context, conn: sqlite3.Connection, timeout_s: int | None = None, work_name: str = "solver"
+) -> Orchestrator:
     cfg = ctx.load_config()
     main_backend, solver_backend, teacher_backend, coach_backend = (ctx.backend(cfg, r) for r in cfgmod.ROLES)
     canvas = ctx.canvas(cfg)
@@ -342,6 +344,7 @@ def make_orchestrator(ctx: Context, conn: sqlite3.Connection, timeout_s: int | N
         on_finished=lambda run_id, aid, status, error: main_after_run(ctx, conn, run_id, aid, status, error),
         on_progress=lambda aid, run_id, what, d: main_narrates(conn, aid, run_id, what, d),
         decide=lambda *args: main_decides(ctx, conn, *args),
+        work_name=work_name,
     )
 
 
@@ -388,11 +391,16 @@ def start(ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False)
 def run_now(
     ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False, timeout_s: int | None = None
 ) -> RunOutcome:
-    """Queue and execute in this process (CLI path). Holds the run lock."""
-    start(ctx, conn, aid, fresh)
-    with RunLock(ctx.data_dir):
-        recover_interrupted(conn)
-        return make_orchestrator(ctx, conn, timeout_s).execute(aid)
+    """Queue and execute in this process (CLI path). Holds the assignment's lock
+    (ARCHITECTURE §11), so the server's executor leaves it alone."""
+    from linja.core.locks import assignment_lock, take_solver_slot
+
+    with assignment_lock(ctx.data_dir, aid):
+        recover_interrupted(conn, ctx.data_dir, held=aid)
+        start(ctx, conn, aid, fresh)
+        name, slot = take_solver_slot(ctx.data_dir)
+        with slot:
+            return make_orchestrator(ctx, conn, timeout_s, work_name=name).execute(aid)
 
 
 def add_local(ctx: Context, conn: sqlite3.Connection, **kwargs: Any) -> int:
@@ -457,6 +465,8 @@ EDITABLE = {
     "learning.external": ("learning.external", bool),
     "pet.talk": ("pet.talk", {"off", "sometimes", "often"}),
     "pet.quiz": ("pet.quiz", bool),
+    # ARCHITECTURE §11: how many assignments run side by side (the AI quota goes faster).
+    "executor.parallel_runs": ("executor.parallel_runs", {1, 2, 3, 4}),
 }
 
 
@@ -498,6 +508,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "runtimes": _runtimes(),
         },
         "pet": {"talk": cfg.pet.talk, "quiz": cfg.pet.quiz},
+        "executor": {"parallel_runs": cfg.executor.parallel_runs},
     }
 
 
@@ -513,7 +524,7 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
         if key not in EDITABLE:
             raise ValueError(f"setting '{key}' cannot be changed here")
         _, rule = EDITABLE[key]
-        if isinstance(rule, set) and value not in rule:
+        if isinstance(rule, set) and (isinstance(value, bool) or value not in rule):
             raise ValueError(f"'{key}' must be one of {sorted(rule)}")
         if rule is int and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
             raise ValueError(f"'{key}' must be a non-negative integer")
@@ -868,12 +879,6 @@ def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) ->
         rows = conn.execute("SELECT title, description_html FROM assignment WHERE course_id = ?", (course_id,))
         return " ".join(f"{r['title']} {r['description_html']}" for r in rows)
 
-    def student_waiting() -> bool:
-        # The student's own work comes first (owner, 2026-11-17).
-        queued = conn.execute("SELECT 1 FROM assignment WHERE state = 'QUEUED' LIMIT 1").fetchone()
-        reviews = conn.execute("SELECT 1 FROM review_request WHERE status = 'pending' LIMIT 1").fetchone()
-        return queued is not None or reviews is not None
-
     def fetch(course: sqlite3.Row, supplements: list[dict[str, str]]) -> list[int]:
         from linja.learning import external
 
@@ -885,7 +890,6 @@ def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) ->
         ctx.backend(cfg, "coach"),
         cfg.learning.max_batch_tokens,
         assignment_terms=assignment_terms,
-        should_yield=student_waiting,
         plan=_learning_planner(ctx, conn, cfg),
         fetch_external=fetch if cfg.learning.external else None,
         scratch=ctx.scratch if cfg.learning.run_code else None,
@@ -1354,17 +1358,20 @@ def course_chat_post(conn: sqlite3.Connection, course_id: int, text: str) -> int
     return int(cur.lastrowid or 0)
 
 
-def start_course_chat_reply(ctx: Context, course_id: int, reply_id: int) -> None:
+def start_course_chat_reply(ctx: Context, course_id: int, reply_id: int, slide_id: int | None = None) -> None:
     """On a thread of its own, like the assignment chat: the window stays responsive."""
     if ctx.run_inline:
-        course_chat_reply(ctx, course_id, reply_id)
+        course_chat_reply(ctx, course_id, reply_id, slide_id)
         return
     threading.Thread(
-        target=course_chat_reply, args=(ctx, course_id, reply_id), name=f"linja-course-chat-{course_id}", daemon=True
+        target=course_chat_reply,
+        args=(ctx, course_id, reply_id, slide_id),
+        name=f"linja-course-chat-{course_id}",
+        daemon=True,
     ).start()
 
 
-def course_chat_reply(ctx: Context, course_id: int, reply_id: int) -> None:
+def course_chat_reply(ctx: Context, course_id: int, reply_id: int, slide_id: int | None = None) -> None:
     """The Coach answers from the knowledge base and the course text (REQUIREMENTS
     §4.10.0), may open slides next to the chat, and may queue a learning batch."""
     from linja.i18n import t
@@ -1386,6 +1393,15 @@ def course_chat_reply(ctx: Context, course_id: int, reply_id: int) -> None:
         # The last few turns help find what "this" refers to.
         recent = " ".join(body for who, body in history[-4:] if who == "user")
         sections: list[tuple[str, str]] = []
+        slides = course_slides(conn, course_id)
+        open_slide = next((x for x in slides if x["id"] == slide_id), None)
+        if open_slide is not None:
+            # "This slide" means the one next to the chat, whatever words the question uses.
+            from linja.library.sync import text_of
+
+            opened = text_of(Path(course["dir"]), int(open_slide["id"]))[:8000]
+            if opened.strip():
+                sections.append((f"The slide the student has open: {open_slide['title']}", opened))
         points = retrieve.related_points(conn, course_id, f"{question} {recent}")
         if points:
             listed = "\n\n".join(
@@ -1394,7 +1410,6 @@ def course_chat_reply(ctx: Context, course_id: int, reply_id: int) -> None:
             sections.append(("Related knowledge points", listed))
         for p in retrieve.passages(conn, course, f"{question} {recent}"):
             sections.append((f"Passage from file {p['id']}: {p['title']} (part {p['part']})", p["text"]))
-        slides = course_slides(conn, course_id)
         sections.append(
             (
                 "Slides that can be opened (id: title)",
@@ -1641,6 +1656,77 @@ def student_context(ctx: Context, conn: sqlite3.Connection, aid: int) -> str:
     if said:
         parts.append("What the student said in the chat, oldest first:\n" + "\n".join(f"- {s}" for s in said))
     return "\n\n".join(parts)
+
+
+# ------------------------------------------------------- work log in the chat
+
+WORK_STEPS = {"ANALYZING": "main", "SOLVING": "solver", "REVIEWING": "teacher", "DISTILLING": "coach"}
+RUN_ENDS = ("READY", "READY_PARTIAL", "BLOCKED", "FAILED")
+MAX_ACTIVITY_STEPS = 200  # the newest; older Solver steps are only counted
+
+
+def run_activity(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
+    """The latest run's steps for the chat's work log (REQUIREMENTS §4.12, ARCHITECTURE §13),
+    worked out from events. Wording is the web client's; agents' own words (commands,
+    notes, file names) come as ``text``."""
+    from linja.scheduler.executor import parallel_runs
+
+    row = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+    if row is None:
+        raise NotFound(f"assignment {aid}")
+    out: dict[str, Any] = {"run": None, "steps": [], "activity_total": 0, "queue": None}
+    if row["state"] == State.QUEUED:
+        order = [
+            int(r[0])
+            for r in conn.execute("SELECT id FROM assignment WHERE state = ? ORDER BY updated_at, id", (State.QUEUED,))
+        ]
+        running = conn.execute("SELECT COUNT(*) FROM run WHERE status = 'running'").fetchone()[0]
+        limit = parallel_runs(ctx.load_config().executor.parallel_runs)
+        out["queue"] = {"ahead": order.index(aid) if aid in order else 0, "running": int(running), "limit": limit}
+    run = conn.execute(
+        "SELECT id, status, started_at, finished_at FROM run WHERE assignment_id = ? ORDER BY id DESC LIMIT 1", (aid,)
+    ).fetchone()
+    if run is None or (row["state"] == State.QUEUED and run["status"] != "running"):
+        return out  # the next run has not started; the previous one's log would mislead
+    out["run"] = dict(run)
+    steps: list[dict[str, Any]] = []
+    rounds = 0
+    for ev in conn.execute(
+        "SELECT at, type, payload FROM event WHERE (entity = 'run' AND entity_id = ?) "
+        "OR (entity = 'assignment' AND entity_id = ? AND type = 'state_changed' AND at >= ?) ORDER BY id",
+        (run["id"], aid, run["started_at"]),
+    ):
+        p = json.loads(ev["payload"] or "{}")
+        kind, role, text, detail = ev["type"], "main", "", {}
+        if kind == "state_changed":
+            to = str(p.get("to") or "")
+            if to in WORK_STEPS:
+                rounds += to == "SOLVING"
+                role, kind, detail = WORK_STEPS[to], "step", {"state": to, "round": rounds}
+            elif to in RUN_ENDS:
+                kind, detail = "ended", {"state": to}
+            else:
+                continue
+        elif kind == "main_decided":
+            kind, detail = "decided", {"node": p.get("node"), "action": p.get("action")}
+        elif kind == "solver_activity":
+            role, kind, text, detail = "solver", "activity", str(p.get("text") or ""), {"what": p.get("kind")}
+        elif kind == "teacher_reviewed":
+            role, kind, detail = "teacher", "reviewed", {"revise": bool(p.get("revise"))}
+        elif kind == "teacher_failed":
+            role, kind = "teacher", "failed"
+        elif kind == "revision_failed":
+            role = "solver"
+        elif kind not in ("run_started", "run_interrupted", "run_resumed", "run_reread", "run_revising"):
+            continue
+        steps.append({"at": ev["at"], "role": role, "kind": kind, "text": text, "detail": detail})
+    activities = [i for i, st in enumerate(steps) if st["kind"] == "activity"]
+    out["activity_total"] = len(activities)
+    if len(activities) > MAX_ACTIVITY_STEPS:
+        dropped = set(activities[: len(activities) - MAX_ACTIVITY_STEPS])
+        steps = [st for i, st in enumerate(steps) if i not in dropped]
+    out["steps"] = steps
+    return out
 
 
 def chat_messages(conn: sqlite3.Connection, aid: int) -> list[dict[str, Any]]:

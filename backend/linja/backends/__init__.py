@@ -6,6 +6,7 @@ SolverBackend: runs an agent in a working directory. Used by the Solver.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -52,8 +53,14 @@ class ChatBackend(Protocol):
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult: ...
 
 
+# (kind, text): kind is "command", "file", "note" or "plan" (ARCHITECTURE §8 Solver 的进度).
+Activity = Callable[[str, str], None]
+
+
 class SolverBackend(Protocol):
     name: str
     model: str | None
 
-    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> SolverResult: ...
+    def run(
+        self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Activity | None = None
+    ) -> SolverResult: ...

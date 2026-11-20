@@ -1,28 +1,39 @@
-"""Background executor (ARCHITECTURE §5): runs QUEUED assignments one at a time
-inside the server process. The QUEUED state in the database is the queue, so a
-restart loses nothing: queued work is picked up again, and runs that were in
-progress are marked failed and announced (recover_interrupted).
+"""Background executor (ARCHITECTURE §11 后台执行器): lanes that never wait for each other.
 
-The executor shares the cross-process run lock with the CLI, so `linja run` and
-`linja serve` never run two assignments at once.
+* Assignments: up to ``executor.parallel_runs`` threads (1-4), each taking the next
+  QUEUED assignment, or else one Teacher review request.
+* Learning: one thread for learning batches, then weekly packs, then translations.
+
+The database is the queue, so a restart loses nothing. Locks are held by the operating
+system (core/locks.py): one per assignment (shared with `linja run`), one for learning,
+one per Solver folder. A run still marked 'running' whose lock is free was interrupted:
+it is marked failed and announced (recover_interrupted).
 """
 
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 
 from linja import services
+from linja.core import activity
 from linja.core.db import record_event
+from linja.core.locks import LockBusy, assignment_lock, learning_lock, slot_lock, take_solver_slot
 from linja.core.states import State
 from linja.learning import batches, weekly
 from linja.roles import user_review
-from linja.roles.orchestrator import RunLock, RunLockError, recover_interrupted
+from linja.roles.orchestrator import recover_interrupted
 
 log = logging.getLogger(__name__)
 LEARNING_OFFSET = 1_000_000
 TRANSLATION_OFFSET = 2_000_000
 WEEKLY_OFFSET = 3_000_000
+MAX_PARALLEL_RUNS = 4
+
+
+def parallel_runs(value: int) -> int:
+    return max(1, min(MAX_PARALLEL_RUNS, int(value)))
 
 
 class Executor:
@@ -30,76 +41,141 @@ class Executor:
         self.ctx = ctx
         self.interval_s = interval_s
         self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
         self._translation_failed: set[int] = set()
 
+    # ------------------------------------------------------------ one step
+
     def tick(self) -> int | None:
-        """Run at most one unit of work, in priority order: a queued assignment (returns
-        its id), a Teacher review request (minus its id), a learning batch for the Coach
-        (minus 1_000_000 minus its id), a weekly study pack (minus 3_000_000 minus its id),
-        a translation (minus 2_000_000 minus the assignment id). None when idle or locked."""
+        """One unit of work, assignments first (tests, and callers that want one step)."""
+        done = self.tick_runs()
+        return done if done is not None else self.tick_learning()
+
+    def tick_runs(self) -> int | None:
+        """The next queued assignment nobody is running (returns its id), else a Teacher
+        review request (minus its id). None when idle or everything is taken."""
         conn = self.ctx.connect()
         try:
-            try:
-                lock = RunLock(self.ctx.data_dir).__enter__()
-            except RunLockError:
-                return None  # another process (e.g. `linja run`) is working
-            try:
-                recover_interrupted(conn)
-                batches.recover_interrupted(conn)
-                weekly.recover_interrupted(conn)
-                row = conn.execute(
-                    "SELECT a.id FROM assignment a WHERE a.state = ? AND NOT EXISTS "
-                    "(SELECT 1 FROM run r WHERE r.assignment_id = a.id AND r.status = 'running') "
-                    "ORDER BY a.updated_at, a.id LIMIT 1",
-                    (State.QUEUED,),
-                ).fetchone()
-                if row is None:
-                    # No queued run: handle one Teacher review request instead (ARCHITECTURE §10).
-                    cfg = self.ctx.load_config()
-                    done = user_review.process_one(conn, self.ctx.backend(cfg, "teacher"), self.ctx.packs_dir(cfg))
-                    if done:
-                        return -done
-                    batch = batches.next_pending(conn)
-                    if batch is None:
-                        pack = weekly.next_pending(conn)
-                        if pack is not None:
-                            services.run_weekly_pack(self.ctx, conn, int(pack["id"]))
-                            return -WEEKLY_OFFSET - int(pack["id"])
-                        # Lowest priority: Chinese versions of assignment briefs, ahead of time.
-                        if cfg.translate_ahead:
-                            done = services.translate_next(self.ctx, conn, self._translation_failed)
-                            return -TRANSLATION_OFFSET - done if done else None
-                        return None
-                    services.run_learning_batch(self.ctx, conn, int(batch["id"]))
-                    return -LEARNING_OFFSET - int(batch["id"])
-                aid = int(row["id"])
-                outcome = services.make_orchestrator(self.ctx, conn).execute(aid)
-                log.info("assignment %s finished as %s", aid, outcome.state)
-                return aid
-            finally:
-                lock.__exit__(None, None, None)
+            recover_interrupted(conn, self.ctx.data_dir)
+            queued = conn.execute(
+                "SELECT id, due_at, lock_at, submission_types FROM assignment WHERE state = ? ORDER BY updated_at, id",
+                (State.QUEUED,),
+            ).fetchall()
+            for row in queued:
+                if not activity.is_active(row["due_at"], row["lock_at"], row["submission_types"]):
+                    continue  # REQUIREMENTS §4.6.1: the deadline passed while it waited
+                done = self._run_one(conn, int(row["id"]))
+                if done is not None:
+                    return done
+            return self._review_one(conn)
         except Exception as err:
-            log.exception("executor tick failed")
-            try:
-                record_event(conn, "executor_error", error=f"{type(err).__name__}: {err}"[:300])
-            except Exception:
-                log.debug("could not record executor_error", exc_info=True)
+            log.exception("executor: assignment lane failed")
+            self._failed(conn, "runs", err)
             return None
         finally:
             conn.close()
 
-    def _loop(self) -> None:
+    def _run_one(self, conn: sqlite3.Connection, aid: int) -> int | None:
+        lock = assignment_lock(self.ctx.data_dir, aid)
+        try:
+            lock.acquire()
+        except LockBusy:
+            return None  # another thread or process has it
+        try:
+            recover_interrupted(conn, self.ctx.data_dir, held=aid)
+            row = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+            if row is None or row["state"] != State.QUEUED:
+                return None  # finished or recovered between the query and the lock
+            name, slot = take_solver_slot(self.ctx.data_dir)
+            try:
+                outcome = services.make_orchestrator(self.ctx, conn, work_name=name).execute(aid)
+            finally:
+                slot.release()
+            log.info("assignment %s finished as %s", aid, outcome.state)
+            return aid
+        finally:
+            lock.release()
+
+    def _review_one(self, conn: sqlite3.Connection) -> int | None:
+        # One Teacher review request at a time, so two threads never take the same one.
+        try:
+            lock = slot_lock(self.ctx.data_dir, "review").acquire()
+        except LockBusy:
+            return None
+        try:
+            cfg = self.ctx.load_config()
+            done = user_review.process_one(conn, self.ctx.backend(cfg, "teacher"), self.ctx.packs_dir(cfg))
+            return -done if done else None
+        finally:
+            lock.release()
+
+    def tick_learning(self) -> int | None:
+        """A learning batch for the Coach (minus 1_000_000 minus its id), else a weekly
+        study pack (minus 3_000_000 minus its id), else a translation (minus 2_000_000
+        minus the assignment id). None when idle or another process is learning."""
+        conn = self.ctx.connect()
+        try:
+            try:
+                lock = learning_lock(self.ctx.data_dir).acquire()
+            except LockBusy:
+                return None
+            try:
+                batches.recover_interrupted(conn)
+                weekly.recover_interrupted(conn)
+                batch = batches.next_pending(conn)
+                if batch is not None:
+                    services.run_learning_batch(self.ctx, conn, int(batch["id"]))
+                    return -LEARNING_OFFSET - int(batch["id"])
+                pack = weekly.next_pending(conn)
+                if pack is not None:
+                    services.run_weekly_pack(self.ctx, conn, int(pack["id"]))
+                    return -WEEKLY_OFFSET - int(pack["id"])
+                # Lowest priority: Chinese versions of assignment briefs, ahead of time.
+                if self.ctx.load_config().translate_ahead:
+                    done = services.translate_next(self.ctx, conn, self._translation_failed)
+                    return -TRANSLATION_OFFSET - done if done else None
+                return None
+            finally:
+                lock.release()
+        except Exception as err:
+            log.exception("executor: learning lane failed")
+            self._failed(conn, "learning", err)
+            return None
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _failed(conn: sqlite3.Connection, lane: str, err: Exception) -> None:
+        try:
+            record_event(conn, "executor_error", lane=lane, error=f"{type(err).__name__}: {err}"[:300])
+        except Exception:
+            log.debug("could not record executor_error", exc_info=True)
+
+    # ------------------------------------------------------------ threads
+
+    def _run_lane(self, index: int) -> None:
         while not self._stop.is_set():
-            if self.tick() is None:
+            # The setting applies without a restart: threads above it stay idle.
+            wanted = parallel_runs(self.ctx.load_config().executor.parallel_runs)
+            if index >= wanted or self.tick_runs() is None:
+                self._stop.wait(self.interval_s)
+
+    def _learning_lane(self) -> None:
+        while not self._stop.is_set():
+            if self.tick_learning() is None:
                 self._stop.wait(self.interval_s)
 
     def start(self) -> None:
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, name="linja-executor", daemon=True)
-            self._thread.start()
+        if self._threads:
+            return
+        for i in range(MAX_PARALLEL_RUNS):
+            lane = threading.Thread(target=self._run_lane, args=(i,), name=f"linja-runs-{i}", daemon=True)
+            self._threads.append(lane)
+        self._threads.append(threading.Thread(target=self._learning_lane, name="linja-learning", daemon=True))
+        for th in self._threads:
+            th.start()
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout)
+        for th in self._threads:
+            th.join(timeout)

@@ -100,6 +100,7 @@ export type Settings = {
   profile: Profile;
   learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
   pet: { talk: "off" | "sometimes" | "often"; quiz: boolean };
+  executor: { parallel_runs: number };
 };
 
 export type BackendInfo = {
@@ -263,6 +264,20 @@ export type ChatMessage = {
   status: "pending" | "done" | "failed";
   created_at: string;
 };
+/** One line of the work log in the chat (REQUIREMENTS §4.12, ARCHITECTURE §13). */
+export type WorkStep = {
+  at: string;
+  role: "main" | "solver" | "teacher" | "coach";
+  kind: string;
+  text: string;
+  detail: { state?: string; round?: number; action?: string; node?: string; what?: string; revise?: boolean };
+};
+export type RunActivity = {
+  run: { id: number; status: string; started_at: string; finished_at: string | null } | null;
+  steps: WorkStep[];
+  activity_total: number;
+  queue: { ahead: number; running: number; limit: number } | null;
+};
 export type Slide = { id: number; title: string };
 export type CourseChatMessage = {
   id: number;
@@ -392,6 +407,7 @@ export const api = {
   libraryDownloadMany: (courseId: number, category: string, folder?: string) =>
     call<{ queued: number }>("POST", `/api/courses/${courseId}/library/download`, { category, folder }),
   chat: (id: number) => call<ChatMessage[]>("GET", `/api/assignments/${id}/chat`),
+  activity: (id: number) => call<RunActivity>("GET", `/api/assignments/${id}/activity`),
   sendChat: (id: number, text: string) => call<{ reply_id: number }>("POST", `/api/assignments/${id}/chat`, { text }),
   revise: (id: number) => call<{ queued: number }>("POST", `/api/assignments/${id}/revise`),
   openFolder: (kind: "assignment" | "course" | "library", id: number, area = "folder") =>
@@ -406,8 +422,9 @@ export const api = {
   courses: () => call<Course[]>("GET", "/api/courses"),
   courseSlides: (courseId: number) => call<Slide[]>("GET", `/api/courses/${courseId}/slides`),
   courseChat: (courseId: number) => call<CourseChatMessage[]>("GET", `/api/courses/${courseId}/chat`),
-  sendCourseChat: (courseId: number, text: string) =>
-    call<{ reply_id: number }>("POST", `/api/courses/${courseId}/chat`, { text }),
+  // slide_id: the slide open next to the chat; the Coach reads it first (ARCHITECTURE §13).
+  sendCourseChat: (courseId: number, text: string, slideId?: number) =>
+    call<{ reply_id: number }>("POST", `/api/courses/${courseId}/chat`, { text, slide_id: slideId ?? null }),
   library: (courseId: number) => call<Library>("GET", `/api/courses/${courseId}/library`),
   libraryPreview: (fileId: number) =>
     call<{ id: number; title: string; path: string | null; text: string; truncated: boolean }>("GET", `/api/library/${fileId}`),
@@ -495,7 +512,7 @@ const EVENT_TYPES = [
   "weekly_pack_ready",
   "main_decision_rejected",
   "main_decided",
-  "learning_paused",
+  "solver_activity",
   "main_report_failed",
   "auto_retry",
   "assignment_added_locally",
@@ -561,7 +578,7 @@ function ensureSource(): void {
   const handler = () => {
     window.clearTimeout(burst);
     // Coalesce bursts of events into one refresh for everyone.
-    burst = window.setTimeout(() => listeners.forEach((fn) => fn()), 300);
+    burst = window.setTimeout(() => listeners.forEach((fn) => fn()), 120);
   };
   shared.onmessage = handler;
   for (const name of EVENT_TYPES) shared.addEventListener(name, handler);

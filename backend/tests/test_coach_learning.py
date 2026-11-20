@@ -480,7 +480,7 @@ def test_learning_settings_can_be_switched(client: TestClient) -> None:
 
 
 def test_course_chat_answers_opens_slides_and_queues_practice(
-    client: TestClient, ctx: services.Context, tmp_path: Path
+    client: TestClient, ctx: services.Context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     conn = ctx.connect()
     course_id, changed = _course_with_library(conn, tmp_path)
@@ -518,6 +518,21 @@ def test_course_chat_answers_opens_slides_and_queues_practice(
     prompt = seen[-1]
     assert "Merge sort" in prompt and f"{slide}: Lecture 1.pdf" in prompt  # related points and the slide list
     assert "Student: What does merge sort do?" in prompt
+    assert "The slide the student has open" not in prompt
+
+    # "This slide" is the one open next to the chat, even when no word of the question matches it.
+    from linja.library import sync as library_sync
+
+    real_text = library_sync.text_of
+    monkeypatch.setattr(
+        library_sync, "text_of", lambda d, fid: "Merging two sorted halves." if fid == slide else real_text(d, fid)
+    )
+    client.post(f"/api/courses/{course_id}/chat", json={"text": "这一页在讲什么？", "slide_id": slide}, headers=H)
+    prompt = seen[-1]
+    assert "The slide the student has open: Lecture 1.pdf" in prompt and "Merging two sorted halves." in prompt
+    assert prompt.index("The slide the student has open") < prompt.index("Related knowledge points")
+    client.post(f"/api/courses/{course_id}/chat", json={"text": "这一页呢？", "slide_id": 99999}, headers=H)
+    assert "The slide the student has open" not in seen[-1]  # not a slide of this course
 
 
 def test_course_chat_failure_is_shown(client: TestClient, ctx: services.Context, tmp_path: Path) -> None:

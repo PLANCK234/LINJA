@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -235,55 +234,153 @@ def test_parse_usage_sums_turns_and_ignores_noise() -> None:
     assert (u.input_tokens, u.cached_input_tokens, u.output_tokens) == (6, 1, 2)
 
 
-def fake_codex(monkeypatch: pytest.MonkeyPatch, reply: str | None, code: int = 0) -> list[list[str]]:
-    calls: list[list[str]] = []
+FAKE_CODEX = Path(__file__).parent / "fixtures" / "fake_codex.py"
 
-    def invoke(cmd: list[str], prompt: str, timeout_s: int) -> tuple[Any, float]:
-        calls.append(cmd)
-        out = Path(cmd[cmd.index("-o") + 1])
-        if reply is not None:
-            out.write_text(reply, "utf-8")
-        usage = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 9}})
-        return subprocess.CompletedProcess(cmd, code, usage, "boom"), 0.1
 
-    monkeypatch.setattr(cli_codex.CodexBackend, "_invoke", staticmethod(invoke))
-    monkeypatch.setattr(cli_codex.shutil, "which", lambda name: f"/bin/{name}")
-    return calls
+def fake_codex(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **plan: Any) -> Path:
+    """Runs tests/fixtures/fake_codex.py as the CLI, with an empty Codex home of its own."""
+    import sys
+
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    monkeypatch.setenv("FAKE_CODEX_PLAN", str(plan_file))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))  # never the user's own config
+    monkeypatch.setattr(cli_codex.CodexBackend, "_launcher", lambda self: [sys.executable, str(FAKE_CODEX)])
+    return plan_file
+
+
+def argv_of(plan_file: Path) -> list[list[str]]:
+    lines = plan_file.with_suffix(".argv.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(x) for x in lines]
+
+
+def answer(text: str, tokens: int = 9) -> list[dict[str, Any]]:
+    return [
+        {"type": "thread.started", "thread_id": "t"},
+        {"type": "turn.started"},
+        {"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": text}},
+        {"type": "turn.completed", "usage": {"input_tokens": tokens}},
+    ]
+
+
+SCHEMA = {"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}, "additionalProperties": False}
 
 
 def test_codex_chat_command_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    schema = {
-        "type": "object",
-        "required": ["a"],
-        "properties": {"a": {"type": "string"}},
-        "additionalProperties": False,
-    }
-    calls = fake_codex(monkeypatch, '{"a": "ok"}')
-    r = cli_codex.CodexBackend(tmp_path).complete("hi", schema)
+    plan = fake_codex(monkeypatch, tmp_path, events=answer('{"a": "ok"}'))
+    r = cli_codex.CodexBackend(tmp_path / "work").complete("hi", SCHEMA)
     assert r.data == {"a": "ok"} and r.usage.input_tokens == 9
-    cmd = calls[0]
+    cmd = argv_of(plan)[0]
     assert cmd[cmd.index("--sandbox") + 1] == "read-only"
     assert cli_codex.NETWORK_OFF in cmd and "--output-schema" in cmd
     assert "--dangerously-bypass-approvals-and-sandbox" not in cmd
-    assert Path(cmd[cmd.index("-C") + 1]) == tmp_path / "chat"  # fixed dir: one Codex trust entry, not one per run
+    assert Path(cmd[cmd.index("-C") + 1]) == tmp_path / "work" / "chat"  # fixed dir: one Codex trust entry
 
-    fake_codex(monkeypatch, '{"a": 1}')
+    fake_codex(monkeypatch, tmp_path, events=answer('{"a": 1}'))
     with pytest.raises(BackendError, match="validation"):
-        cli_codex.CodexBackend(tmp_path).complete("hi", schema)
-    fake_codex(monkeypatch, "not json")
+        cli_codex.CodexBackend(tmp_path / "work").complete("hi", SCHEMA)
+    fake_codex(monkeypatch, tmp_path, events=answer("not json"))
     with pytest.raises(BackendError, match="not JSON"):
-        cli_codex.CodexBackend(tmp_path).complete("hi", schema)
-    fake_codex(monkeypatch, None, code=1)
-    with pytest.raises(BackendError, match="exited with 1"):
-        cli_codex.CodexBackend(tmp_path).complete("hi")
+        cli_codex.CodexBackend(tmp_path / "work").complete("hi", SCHEMA)
+    failed = [{"type": "turn.failed", "error": {"message": "You've hit your usage limit"}}]
+    fake_codex(monkeypatch, tmp_path, events=failed, exit=1)
+    with pytest.raises(BackendError, match="exited with 1: You've hit your usage limit"):
+        cli_codex.CodexBackend(tmp_path / "work").complete("hi")
 
 
-def test_codex_solver_uses_workspace_write_without_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = fake_codex(monkeypatch, "done")
-    res = cli_codex.CodexBackend(tmp_path).run(tmp_path / "w", "p", 10, tmp_path / "logs")
-    cmd = calls[0]
+def test_calls_switch_off_the_users_own_codex_extras(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ARCHITECTURE §8, §15: untrusted course text never reaches the user's mail, drive,
+    deploy, browser or computer-use tools (docs/spikes/codex-calls.md)."""
+    plan = fake_codex(monkeypatch, tmp_path, events=answer("ok"))
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "config.toml").write_text(
+        'model = "m"\n[mcp_servers.node_repl]\ncommand = "node"\n[mcp_servers.my-db]\ncommand = "db"\n',
+        encoding="utf-8",
+    )
+    backend = cli_codex.CodexBackend(tmp_path / "work")
+    backend.complete("hi")
+    backend.run(tmp_path / "w", "p", 10, tmp_path / "logs")
+    chat, solver = argv_of(plan)
+    for cmd in (chat, solver):
+        pairs = {cmd[i + 1] for i, a in enumerate(cmd) if a == "-c"}
+        assert {"notify=[]", 'web_search="disabled"'} <= pairs
+        for feature in ("apps", "plugins", "computer_use", "browser_use", "in_app_browser", "multi_agent"):
+            assert f"features.{feature}=false" in pairs
+        assert {"mcp_servers.node_repl.enabled=false", "mcp_servers.my-db.enabled=false"} <= pairs
+        assert "--ignore-user-config" not in cmd  # the user's model and effort still apply
+    chat_pairs = {chat[i + 1] for i, a in enumerate(chat) if a == "-c"}
+    solver_pairs = {solver[i + 1] for i, a in enumerate(solver) if a == "-c"}
+    assert "features.shell_tool=false" in chat_pairs  # Main, Teacher, Coach only read
+    assert "features.shell_tool=false" not in solver_pairs  # the Solver runs commands
+
+    # A server name that cannot be a bare config key: leave the user's config out entirely.
+    (home / "config.toml").write_text('[mcp_servers."odd.name"]\ncommand = "x"\n', encoding="utf-8")
+    assert "--ignore-user-config" in cli_codex.trim_args(chat=True)
+    (home / "config.toml").unlink()
+    assert not any(a.startswith("mcp_servers.") for a in cli_codex.trim_args(chat=True))
+
+
+def test_a_chat_answer_does_not_wait_for_the_cli_to_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    fake_codex(monkeypatch, tmp_path, events=answer("ok"), linger=3)
+    backend = cli_codex.CodexBackend(tmp_path / "work")
+    started = time.monotonic()
+    assert backend.complete("hi").text == "ok"
+    assert time.monotonic() - started < 2.5  # the CLI is still lingering
+    # Its folder is not handed to the next call until it has exited.
+    slot, lock = backend._chat_slot()
+    assert slot == "chat-1"
+    lock.release()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        slot, lock = backend._chat_slot()
+        lock.release()
+        if slot == "chat":
+            break
+        time.sleep(0.2)
+    assert slot == "chat"
+
+
+def test_a_silent_cli_times_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    fake_codex(monkeypatch, tmp_path, before=20)
+    started = time.monotonic()
+    with pytest.raises(BackendError, match="timed out"):
+        cli_codex.CodexBackend(tmp_path / "work", chat_timeout_s=1).complete("hi")
+    assert time.monotonic() - started < 10
+
+
+def test_codex_solver_reports_activity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work = tmp_path / "w"
+    ps = "\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -Command 'python -m pytest -q'"
+    events = [
+        {"type": "turn.started"},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "I'll read the handout first."}},
+        {"type": "item.started", "item": {"type": "command_execution", "command": ps, "status": "in_progress"}},
+        {"type": "item.completed", "item": {"type": "command_execution", "command": ps, "status": "completed"}},
+        {
+            "type": "item.completed",
+            "item": {"type": "file_change", "changes": [{"path": str(work / "out" / "report.md"), "kind": "add"}]},
+        },
+        {"type": "turn.completed", "usage": {"input_tokens": 5}},
+    ]
+    plan = fake_codex(monkeypatch, tmp_path, events=events, last_message="done")
+    seen: list[tuple[str, str]] = []
+    res = cli_codex.CodexBackend(tmp_path / "work").run(
+        work, "p", 10, tmp_path / "logs", lambda k, x: seen.append((k, x))
+    )
+    cmd = argv_of(plan)[0]
     assert cmd[cmd.index("--sandbox") + 1] == "workspace-write" and cli_codex.NETWORK_OFF in cmd
-    assert res.exit_code == 0 and (tmp_path / "logs" / "events.jsonl").exists()
+    assert res.exit_code == 0 and res.usage.input_tokens == 5
+    assert (tmp_path / "logs" / "events.jsonl").read_text(encoding="utf-8").count("\n") == len(events)
+    assert seen == [
+        ("note", "I'll read the handout first."),
+        ("command", "python -m pytest -q"),  # without the PowerShell wrapper
+        ("file", "out/report.md"),  # relative to the work folder
+    ]
 
 
 def test_missing_codex_is_a_backend_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

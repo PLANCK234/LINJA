@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 
-const IN_PROGRESS = new Set(["QUEUED", "ANALYZING", "SOLVING", "REVIEWING", "DISTILLING"]);
+// QUEUED is told apart (DESIGN 状态与来源的表达, 2026-11-19): waiting is not working.
+const IN_PROGRESS = new Set(["ANALYZING", "SOLVING", "REVIEWING", "DISTILLING"]);
 
 /** Assignment state as text plus a glyph, never colour alone (DESIGN.md §5 table). */
 export function StateBadge({ state }: { state: string }) {

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import logging
 import shutil
 import sqlite3
 import time
@@ -18,11 +18,12 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, ClassVar
 
 from linja.backends import BackendError, ChatBackend, SolverBackend, Usage
 from linja.core import todos
 from linja.core.db import record_event, utcnow
+from linja.core.locks import LockBusy, assignment_lock
 from linja.core.states import IN_PROGRESS, State, TransitionError, transition
 from linja.i18n import t
 from linja.library.sync import read_index, text_of
@@ -35,6 +36,7 @@ from linja.roles.teacher import TeacherReview
 from linja.workspace import paths
 from linja.workspace.extract import extract_text
 
+log = logging.getLogger(__name__)
 MATERIAL_BUDGET_CHARS = 60_000
 # Package-manager and interpreter caches an agent may leave in out/. They are not
 # deliverables and can be hundreds of MB (M1: a 459 MB uv cache), so versions skip them.
@@ -55,10 +57,6 @@ MAX_LISTED_FILES = 300  # a TeX or Python tool cache can hold thousands of files
 TEXT_DELIVERABLE_SUFFIXES = {".md", ".txt", ".py", ".tex", ".java", ".c", ".cpp", ".js", ".ts", ".ipynb", ".csv"}
 
 
-class RunLockError(Exception):
-    pass
-
-
 @dataclass
 class RunOutcome:
     run_id: int
@@ -76,39 +74,38 @@ class SolveRound:
     failure: str = ""
 
 
-class RunLock:
-    """One run at a time per data directory, across processes. Because the lock is
-    exclusive, any run still marked 'running' when it is acquired was interrupted."""
+def recover_interrupted(conn: sqlite3.Connection, data_dir: Path, held: int | None = None) -> int:
+    """ARCHITECTURE §5, §11: interrupted runs are marked failed and announced, never lost.
 
-    def __init__(self, data_dir: Path) -> None:
-        self.path = data_dir / "run.lock"
-
-    def __enter__(self) -> Self:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError as err:
-            raise RunLockError(str(self.path)) from err
-        with os.fdopen(fd, "w") as f:
-            f.write(str(os.getpid()))
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.path.unlink(missing_ok=True)
-
-
-def recover_interrupted(conn: sqlite3.Connection) -> int:
-    """ARCHITECTURE §5: interrupted runs are marked failed and announced, never lost."""
+    A run still 'running' was interrupted when nobody holds its assignment's lock
+    (core/locks.py: the OS drops the lock with the process that held it). ``held``:
+    the assignment whose lock the caller already holds."""
     rows = conn.execute("SELECT id, assignment_id FROM run WHERE status = 'running'").fetchall()
+    n = 0
     for r in rows:
-        conn.execute(
-            "UPDATE run SET status = 'failed', error = 'interrupted', finished_at = ? WHERE id = ?", (utcnow(), r["id"])
-        )
-        state = conn.execute("SELECT state FROM assignment WHERE id = ?", (r["assignment_id"],)).fetchone()["state"]
-        if State(state) in IN_PROGRESS:
-            transition(conn, r["assignment_id"], State.FAILED, reason="interrupted")
-        record_event(conn, "run_interrupted", "run", r["id"])
-    return len(rows)
+        aid = int(r["assignment_id"])
+        if aid == held:
+            _mark_interrupted(conn, int(r["id"]), aid)
+            n += 1
+            continue
+        try:
+            with assignment_lock(data_dir, aid):
+                _mark_interrupted(conn, int(r["id"]), aid)
+                n += 1
+        except LockBusy:
+            continue  # still running, in this process or another
+    return n
+
+
+def _mark_interrupted(conn: sqlite3.Connection, run_id: int, aid: int) -> None:
+    conn.execute(
+        "UPDATE run SET status = 'failed', error = 'interrupted', finished_at = ? WHERE id = ? AND status = 'running'",
+        (utcnow(), run_id),
+    )
+    state = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()["state"]
+    if State(state) in IN_PROGRESS:
+        transition(conn, aid, State.FAILED, reason="interrupted")
+    record_event(conn, "run_interrupted", "run", run_id)
 
 
 def _bounded(sections: list[tuple[str, str]], budget: int) -> list[tuple[str, str]]:
@@ -263,6 +260,45 @@ def _archive_members(att: Path) -> set[str]:
     return names
 
 
+class SolverActivity:
+    """Solver progress as ``solver_activity`` events for the chat's work log (ARCHITECTURE §8):
+    one event per kind at most every ``every_s`` seconds, and the latest one is never
+    lost (it is written when the next arrives or when the Solver finishes)."""
+
+    LIMITS: ClassVar[dict[str, int]] = {"command": 160, "file": 300, "note": 300}
+
+    def __init__(self, conn: sqlite3.Connection, run_id: int, round_no: int, every_s: float = 2.0) -> None:
+        self.conn = conn
+        self.run_id = run_id
+        self.round_no = round_no
+        self.every_s = every_s
+        self._last: dict[str, float] = {}
+        self._held: dict[str, str] = {}
+
+    def __call__(self, kind: str, text: str) -> None:
+        if kind not in self.LIMITS or not text.strip():
+            return
+        text = " ".join(text.split())[: self.LIMITS[kind]]
+        now = time.monotonic()
+        if now - self._last.get(kind, -1e9) < self.every_s:
+            self._held[kind] = text  # written later, so the newest step always shows
+            return
+        self._held.pop(kind, None)
+        self._write(kind, text, now)
+
+    def flush(self) -> None:
+        for kind, text in list(self._held.items()):
+            self._write(kind, text, time.monotonic())
+        self._held.clear()
+
+    def _write(self, kind: str, text: str, now: float) -> None:
+        self._last[kind] = now
+        try:
+            record_event(self.conn, "solver_activity", "run", self.run_id, kind=kind, text=text, round=self.round_no)
+        except Exception:  # the work log must never break a run; logged below
+            log.warning("could not record Solver activity for run %s", self.run_id, exc_info=True)
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -283,6 +319,7 @@ class Orchestrator:
         on_finished: Callable[[int, int, str, str | None], None] | None = None,
         on_progress: Callable[[int, int, str, dict[str, Any]], None] | None = None,
         decide: Callable[..., main_role.Decision] | None = None,
+        work_name: str = "solver",
     ) -> None:
         self.conn = conn
         self.chat = chat
@@ -306,6 +343,9 @@ class Orchestrator:
         # (run_id, aid, node, allowed, suggested, rounds_left, facts) -> Decision: Main judges each
         # step (REQUIREMENTS §4.12.0). None: LINJA's defaults (CLI, tests).
         self.decide = decide
+        # Fixed scratch folder for this run's Solver (ARCHITECTURE §11: a small pool, one per
+        # parallel run, because Codex records every folder it runs in as a trusted project).
+        self.work_name = work_name
         self.fetch_file = fetch_file
         self.max_run_tokens = max_run_tokens
         self.max_run_minutes = max_run_minutes
@@ -518,7 +558,7 @@ class Orchestrator:
         pack = loader.load(self.packs_dir, str(prev["pack_id"]))
         vdir = Path(prev["vpath"])
         # Rebuild the Solver's view (status.json next to out/) to check it again.
-        work = self.scratch_root / "reread"
+        work = self.scratch_root / f"{self.work_name}-reread"
         paths.safe_rmtree_within(work, self.scratch_root)
         shutil.copytree(vdir, work / "out")
         shutil.copy2(prev_dir / "status.json", work / "status.json")
@@ -912,7 +952,7 @@ class Orchestrator:
         suffix = "" if round_no == 1 else f"-r{round_no}"
         (rdir / f"final_prompt{suffix}.md").write_text(prompt, encoding="utf-8")  # REQUIREMENTS §4.3
 
-        work = self.scratch_root / "solver"
+        work = self.scratch_root / self.work_name
         paths.safe_rmtree_within(work, self.scratch_root)
         shutil.copytree(adir / "source", work / "source")
         self._fetch_library_files(run_id, [int(i) for i in analysis.relevant_materials if str(i).isdigit()])
@@ -928,9 +968,15 @@ class Orchestrator:
         else:
             (work / "out").mkdir()
         self.conn.execute("UPDATE run SET rounds = rounds + 1 WHERE id = ?", (run_id,))
+        activity = SolverActivity(self.conn, run_id, round_no)
         result = self.solver.run(
-            work, prompt, self.solver_timeout_s, rdir if round_no == 1 else rdir / f"round{round_no}"
+            work,
+            prompt,
+            self.solver_timeout_s,
+            rdir if round_no == 1 else rdir / f"round{round_no}",
+            on_activity=activity,
         )
+        activity.flush()
         self.usage.add(result.usage)
         review = review_status(work)
         if (work / "status.json").is_file():

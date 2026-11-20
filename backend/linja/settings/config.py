@@ -175,6 +175,12 @@ class LearningSettings:
 
 
 @dataclass
+class ExecutorSettings:
+    # ARCHITECTURE §11 (owner, 2026-11-19): assignments run side by side; learning has its own lane.
+    parallel_runs: int = 2  # 1-4
+
+
+@dataclass
 class PetSettings:
     # DESIGN §6 说话 (owner, 2026-11-19): the student decides whether and how often.
     talk: str = "sometimes"  # off | sometimes | often
@@ -196,6 +202,7 @@ class Config:
     learning: LearningSettings = field(default_factory=LearningSettings)
     profile: Profile = field(default_factory=Profile)
     pet: PetSettings = field(default_factory=PetSettings)
+    executor: ExecutorSettings = field(default_factory=ExecutorSettings)
 
     @property
     def workspace_path(self) -> Path:
@@ -225,6 +232,7 @@ def load() -> Config:
         learning=LearningSettings(**raw.get("learning", {})),
         profile=Profile(**raw.get("profile", {})),
         pet=PetSettings(**raw.get("pet", {})),
+        executor=ExecutorSettings(**raw.get("executor", {})),
     )
 
 

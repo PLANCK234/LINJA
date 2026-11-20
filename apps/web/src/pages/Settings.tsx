@@ -236,6 +236,34 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
             </div>
           );
         })}
+        {/* ARCHITECTURE §11 (owner, 2026-11-19): assignments side by side; learning always runs alongside. */}
+        <div className="row">
+          <div className="role-row row-main">
+            <span className="stack stack-tight">
+              <strong>{t("roles.parallel")}</strong>
+              <span className="muted small">{t("roles.parallelHint")}</span>
+            </span>
+            <select
+              className="input"
+              aria-label={t("roles.parallel")}
+              value={s.executor.parallel_runs}
+              onChange={(e) =>
+                void api
+                  .updateSettings({ "executor.parallel_runs": Number(e.target.value) })
+                  .then(reload)
+                  .catch((err: unknown) =>
+                    setNote(t("error.generic", { detail: err instanceof Error ? err.message : String(err) })),
+                  )
+              }
+            >
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
       </div>
       <div className="card-row">
         <button className="button button-primary" type="button" onClick={save}>

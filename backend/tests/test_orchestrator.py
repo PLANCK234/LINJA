@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 
 from linja.core import todos
+from linja.core.locks import FileLock, LockBusy, assignment_lock, take_solver_slot
 from linja.core.states import State
-from linja.roles.orchestrator import Orchestrator, RunLock, RunLockError, recover_interrupted
+from linja.roles.orchestrator import Orchestrator, SolverActivity, recover_interrupted
 from tests.conftest import FakeChat, FakeSolver, make_assignment, make_course
 
 DONE = {
@@ -226,17 +227,90 @@ def test_interrupted_runs_are_marked_failed(conn, tmp_path) -> None:
     course = make_course(conn, tmp_path / "ws")
     aid = make_assignment(conn, course, state="SOLVING")
     conn.execute("INSERT INTO run (assignment_id, status, started_at) VALUES (?, 'running', 'x')", (aid,))
-    assert recover_interrupted(conn) == 1
+    with assignment_lock(tmp_path, aid):  # still being run (here, or by `linja run`): left alone
+        assert recover_interrupted(conn, tmp_path) == 0
+        assert recover_interrupted(conn, tmp_path, held=aid) == 1  # the lock holder recovers its own
     assert state(conn, aid) == "FAILED"
     assert conn.execute("SELECT error FROM run").fetchone()["error"] == "interrupted"
-    assert recover_interrupted(conn) == 0
+    assert recover_interrupted(conn, tmp_path) == 0
 
 
-def test_run_lock_is_exclusive(tmp_path) -> None:
-    with RunLock(tmp_path), pytest.raises(RunLockError), RunLock(tmp_path):
+def test_a_run_without_its_lock_was_interrupted(conn, tmp_path) -> None:
+    course = make_course(conn, tmp_path / "ws")
+    aid = make_assignment(conn, course, state="ANALYZING")
+    conn.execute("INSERT INTO run (assignment_id, status, started_at) VALUES (?, 'running', 'x')", (aid,))
+    assert recover_interrupted(conn, tmp_path) == 1
+    assert state(conn, aid) == "FAILED"
+
+
+def test_locks_are_exclusive_and_survive_leftover_files(tmp_path) -> None:
+    lock = tmp_path / "locks" / "x.lock"
+    with FileLock(lock), pytest.raises(LockBusy), FileLock(lock):  # also between handles of one process
         pass
-    with RunLock(tmp_path):  # released after the first block
+    with FileLock(lock):  # released after the first block
         pass
+    # 2026-11-19: a killed backend left the old lock file behind and every executor stalled.
+    # A file without a living holder means nothing now.
+    lock.write_text("51812", encoding="utf-8")
+    with FileLock(lock):
+        pass
+
+
+def test_a_killed_holder_releases_the_lock(tmp_path) -> None:
+    import subprocess
+    import sys
+
+    lock = tmp_path / "held.lock"
+    code = (
+        "import sys, time; from pathlib import Path; from linja.core.locks import FileLock; "
+        f"FileLock(Path({str(lock)!r})).acquire(); print('held', flush=True); time.sleep(60)"
+    )
+    holder = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+        with pytest.raises(LockBusy):
+            FileLock(lock).acquire()
+    finally:
+        holder.kill()
+        holder.wait()
+    with FileLock(lock):
+        pass
+
+
+def test_parallel_runs_take_different_solver_folders(tmp_path) -> None:
+    first, a = take_solver_slot(tmp_path)
+    second, b = take_solver_slot(tmp_path)
+    assert (first, second) == ("solver", "solver-1")
+    a.release()
+    assert take_solver_slot(tmp_path)[0] == "solver"  # handed back
+    b.release()
+
+
+def test_solver_activity_is_throttled_but_keeps_the_newest(conn, tmp_path) -> None:
+    course = make_course(conn, tmp_path / "ws")
+    aid = make_assignment(conn, course)
+    run_id = conn.execute(
+        "INSERT INTO run (assignment_id, status, started_at) VALUES (?, 'running', 'x')", (aid,)
+    ).lastrowid
+    act = SolverActivity(conn, run_id, 1, every_s=60)
+    act("command", "python a.py")
+    act("command", "python b.py")  # within the interval: held back
+    act("command", "python c.py")  # replaces b
+    act("file", "out/report.md")  # another kind is not throttled by commands
+    act("secret", "x")  # unknown kinds are ignored
+    act.flush()
+    rows = [
+        json.loads(r[0]) for r in conn.execute("SELECT payload FROM event WHERE type = 'solver_activity' ORDER BY id")
+    ]
+    assert [(r["kind"], r["text"]) for r in rows] == [
+        ("command", "python a.py"),
+        ("file", "out/report.md"),
+        ("command", "python c.py"),
+    ]
+    act("note", "word " * 200)
+    act.flush()
+    last = json.loads(conn.execute("SELECT payload FROM event ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert len(last["text"]) <= 300
 
 
 def test_missing_pack_fails_cleanly(conn, tmp_path) -> None:
@@ -332,7 +406,7 @@ def test_backend_error_reason_reaches_the_run_record(conn, tmp_path, packs_dir) 
     aid, _ = setup(conn, tmp_path)
 
     class QuotaSolver(FakeSolver):
-        def run(self, workdir, prompt, timeout_s, log_dir):  # type: ignore[no-untyped-def]
+        def run(self, workdir, prompt, timeout_s, log_dir, on_activity=None):  # type: ignore[no-untyped-def]
             res = super().run(workdir, prompt, timeout_s, log_dir)
             res.error = "You've hit your usage limit."
             return res
@@ -388,7 +462,7 @@ class RevisingSolver(FakeSolver):
         self.calls = 0
         self.started_with: list[list[str]] = []
 
-    def run(self, workdir, prompt, timeout_s, log_dir):  # type: ignore[no-untyped-def]
+    def run(self, workdir, prompt, timeout_s, log_dir, on_activity=None):  # type: ignore[no-untyped-def]
         self.started_with.append(sorted(p.name for p in (workdir / "out").iterdir()))
         self.status = self.statuses[min(self.calls, len(self.statuses) - 1)]
         self.calls += 1
@@ -444,7 +518,7 @@ def test_crashed_revision_keeps_previous_version(conn, tmp_path, packs_dir) -> N
     solver = RevisingSolver([DONE, None])
     original = solver.run
 
-    def run(workdir, prompt, timeout_s, log_dir):  # type: ignore[no-untyped-def]
+    def run(workdir, prompt, timeout_s, log_dir, on_activity=None):  # type: ignore[no-untyped-def]
         res = original(workdir, prompt, timeout_s, log_dir)
         if solver.calls == 2:
             res.exit_code, res.error = 1, "usage limit"

@@ -208,7 +208,9 @@ def test_a_report_that_could_not_be_read_is_reread_not_resolved(client: TestClie
     class BomSolver:
         name, model = "fake", None
 
-        def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> SolverResult:
+        def run(
+            self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Any = None
+        ) -> SolverResult:
             calls.append("solve")
             (workdir / "out" / "a.md").write_text("answer", encoding="utf-8")
             status = {"status": "PARTIAL", "summary": "needs ID", "deliverables": [{"path": "out/a.md"}],
@@ -402,7 +404,7 @@ class _FlakySolver:
     def __init__(self, fail: int) -> None:
         self.fail, self.calls = fail, 0
 
-    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> Any:
+    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Any = None) -> Any:
         from linja.backends import SolverResult
 
         self.calls += 1
@@ -473,11 +475,15 @@ def test_chat_calls_never_share_a_folder(tmp_path: Path) -> None:
 
     seen: list[str] = []
     gate = threading.Barrier(3)
+    backend = cli_codex.CodexBackend(tmp_path)
 
     def use() -> None:
-        with cli_codex._chat_slot() as slot:
+        slot, lock = backend._chat_slot()  # locked across threads and processes
+        try:
             seen.append(slot)
             gate.wait(timeout=5)
+        finally:
+            lock.release()
 
     threads = [threading.Thread(target=use) for _ in range(3)]
     for th in threads:

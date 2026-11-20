@@ -18,6 +18,11 @@ export function localDate(iso: string): string {
   return new Date(iso).toLocaleDateString("zh-CN", { year: "numeric", month: "numeric", day: "numeric" });
 }
 
+/** Hours and minutes only, for the work log (DESIGN 作业详情 工作记录). */
+export function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+}
+
 export function localTime(iso: string | null | undefined): string {
   if (!iso) return t("detail.noDue");
   const d = new Date(iso);

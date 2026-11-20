@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from linja.backends import BackendError, ChatResult, SolverResult, Usage
+from linja.backends import Activity, BackendError, ChatResult, SolverResult, Usage
 from linja.backends.schema_check import validate
 
 # (url, headers, body, timeout) -> (status, body)
@@ -158,10 +158,12 @@ class OpenAICompatBackend:
 
     # ---------------------------------------------------------------- solver
 
-    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> SolverResult:
+    def run(
+        self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Activity | None = None
+    ) -> SolverResult:
         log_dir.mkdir(parents=True, exist_ok=True)
         started = time.monotonic()
-        tools = ToolBox(workdir)
+        tools = ToolBox(workdir, on_activity)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SOLVER_SYSTEM},
             {"role": "user", "content": prompt},
@@ -185,6 +187,8 @@ class OpenAICompatBackend:
                     echo["reasoning_content"] = msg["reasoning_content"]  # DeepSeek wants it back in the turn
                 if calls:
                     echo["tool_calls"] = calls
+                if calls and msg.get("content"):
+                    tools.tell("note", str(msg["content"]))  # what it says it is about to do
                 messages.append(echo)
                 log.write(json.dumps({"step": step, "content": (msg.get("content") or "")[:2000],
                                       "tool_calls": [c.get("function", {}).get("name") for c in calls]},
@@ -236,8 +240,18 @@ TOOL_SPECS: list[dict[str, Any]] = [
 class ToolBox:
     """The Solver's hands, confined to one folder (ARCHITECTURE §8, §15)."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, on_activity: Activity | None = None) -> None:
         self.root = root.resolve()
+        self.on_activity = on_activity
+
+    def tell(self, kind: str, text: str) -> None:
+        """A work-log line (ARCHITECTURE §8 Solver 的进度); never fails the tool."""
+        if self.on_activity is None:
+            return
+        try:
+            self.on_activity(kind, text)
+        except Exception:  # noqa: BLE001 - the work log must never stop the Solver
+            return
 
     def _inside(self, rel: str) -> Path:
         path = (self.root / (rel or ".")).resolve()
@@ -300,6 +314,7 @@ class ToolBox:
             raise PermissionError(f"{first[0]}/ is read-only")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+        self.tell("file", path.relative_to(self.root).as_posix())
         return f"wrote {path.relative_to(self.root).as_posix()} ({len(content)} characters)"
 
     def run_command(self, command: str, timeout_s: int) -> str:
@@ -313,6 +328,7 @@ class ToolBox:
         exe = shutil.which(argv[0])
         if exe is None:
             raise FileNotFoundError(f"{argv[0]} is not installed")
+        self.tell("command", command)
         try:
             proc = subprocess.run(
                 [exe, *argv[1:]],
@@ -324,6 +340,8 @@ class ToolBox:
                 timeout=max(1, min(timeout_s, MAX_COMMAND_S)),
                 check=False,
                 stdin=subprocess.DEVNULL,
+                # No console window flashing up when LINJA runs under the desktop shell.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except subprocess.TimeoutExpired:
             return f"timed out after {min(timeout_s, MAX_COMMAND_S)} s"

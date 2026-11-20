@@ -1,57 +1,70 @@
 """Codex CLI adapter (ARCHITECTURE §8, ``cli_*``). Thin: build the command, pass the
-prompt on stdin, enforce a timeout, collect usage.
+prompt on stdin, read the ``--json`` event stream as it arrives, enforce a timeout,
+collect usage.
 
 Flags verified in M0 against ``codex exec --help`` (codex-cli 0.155.1) and the
 official docs (docs/spikes/m0-cli-agent.md):
 
-* ``--sandbox read-only`` for Main/Teacher, ``workspace-write`` for the Solver.
+* ``--sandbox read-only`` for Main/Teacher/Coach, ``workspace-write`` for the Solver.
 * ``-c sandbox_workspace_write.network_access=false`` always. On Windows the
   sandbox did not block every process from the network in M0, so this is a
   best effort and prompt-data isolation (§9) remains the main defence.
 * ``--output-schema`` for structured output; LINJA validates the result again.
 * Usage comes from ``turn.completed.usage`` in the ``--json`` event stream.
 
+2026-11-19 (docs/spikes/codex-calls.md): every call switches off what the user added
+to their own Codex setup (connected apps, plugins, MCP servers, computer use, browser,
+web search, the ``notify`` program) while keeping their model, reasoning effort and
+sandbox settings. Chat calls also lose the shell: they only read the prompt. A chat
+answer is returned as soon as ``turn.completed`` arrives; the CLI takes 1-3 s more to
+exit, and its folder is handed to the next call only after that.
+
 Codex records every working directory it runs in as a trusted project in the
-user's ``~/.codex/config.toml``. All calls therefore use two fixed scratch
-directories (``<data>/work/chat`` and ``<data>/work/solver``) instead of one per run.
+user's ``~/.codex/config.toml``. All calls therefore use a few fixed scratch
+directories (``chat``, ``chat-1``... and the Solver's pool) instead of one per run.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import queue
+import re
 import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+import tomllib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from linja.backends import BackendError, ChatResult, SolverResult, Usage
+from linja.backends import Activity, BackendError, ChatResult, SolverResult, Usage
 from linja.backends.schema_check import validate
+from linja.core.locks import FileLock, LockBusy
 from linja.workspace.paths import safe_rmtree_within
 
 NETWORK_OFF = "sandbox_workspace_write.network_access=false"
 MAX_PROMPT_CHARS = 900_000  # Codex rejects inputs over 1,048,576 characters (seen on a real run)
-
-# Chat calls run concurrently (the Solver answering the student while the Coach
-# translates). Each needs its own folder; a small fixed pool keeps the set of
-# folders Codex records as trusted projects small (see the module docstring).
-_SLOTS = [threading.Lock() for _ in range(4)]
-
-
-@contextmanager
-def _chat_slot() -> Iterator[str]:
-    while True:
-        for i, lock in enumerate(_SLOTS):
-            if lock.acquire(blocking=False):
-                try:
-                    yield "chat" if i == 0 else f"chat-{i}"
-                finally:
-                    lock.release()
-                return
-        time.sleep(0.2)  # all busy: wait for one
+# Chat calls run concurrently (course chat, assignment chat, Main and Teacher of parallel
+# runs, the Coach's batch). Enough folders that a chat never waits for one in practice.
+CHAT_SLOTS = 8
+# docs/spikes/codex-calls.md. Written as config overrides, not --disable: an unknown key
+# is ignored, so a CLI that renames or drops a feature does not break every call.
+OFF_ALWAYS = (
+    "apps",
+    "plugins",  # the computer-use REPL comes from a plugin even with computer_use off
+    "multi_agent",
+    "computer_use",
+    "browser_use",
+    "browser_use_external",
+    "in_app_browser",
+    "image_generation",
+)
+OFF_CHAT = ("shell_tool", "unified_exec")
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+_POWERSHELL = re.compile(r'^"?[^"]*?powershell(?:\.exe)?"?\s+-Command\s+(.+)$', re.IGNORECASE | re.DOTALL)
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console popping up under the desktop shell
 
 
 def parse_usage(jsonl: str) -> Usage:
@@ -93,6 +106,189 @@ def last_error(jsonl: str) -> str:
     return found
 
 
+def codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def user_mcp_servers(home: Path | None = None) -> list[str] | None:
+    """Names of the MCP servers in the user's Codex config (read, never written), so
+    LINJA's calls can switch each one off. None when a name cannot be written as a bare
+    config key; the caller then leaves the user's config out entirely."""
+    try:
+        data = tomllib.loads(((home or codex_home()) / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return []  # no config, or one Codex itself cannot read either
+    servers = data.get("mcp_servers")
+    if not isinstance(servers, dict):
+        return []
+    names = sorted(str(k) for k in servers)
+    return names if all(_BARE_KEY.match(n) for n in names) else None
+
+
+def trim_args(chat: bool, home: Path | None = None) -> list[str]:
+    """What a LINJA call must not inherit from the user's own Codex setup (ARCHITECTURE §8, §15)."""
+    args = ["-c", "notify=[]", "-c", 'web_search="disabled"']
+    for name in OFF_ALWAYS + (OFF_CHAT if chat else ()):
+        args += ["-c", f"features.{name}=false"]
+    servers = user_mcp_servers(home)
+    if servers is None:
+        # Cannot name them one by one: give up the user's model and effort rather than
+        # hand untrusted course text to their tools.
+        args.append("--ignore-user-config")
+    else:
+        for name in servers:
+            args += ["-c", f"mcp_servers.{name}.enabled=false"]
+    return args
+
+
+def shown_command(command: str) -> str:
+    """The command as the Solver wrote it, without the PowerShell wrapper Codex adds on Windows."""
+    m = _POWERSHELL.match(command.strip())
+    if m is None:
+        return command
+    inner = m.group(1).strip()
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "'\"":
+        inner = inner[1:-1]
+    return inner
+
+
+def activity_of(ev: dict[str, Any], workdir: Path) -> list[tuple[str, str]]:
+    """Work-log lines in one event (ARCHITECTURE §8 Solver 的进度). Field names from the
+    M1 runs' events.jsonl."""
+    item = ev.get("item")
+    if not isinstance(item, dict):
+        return []
+    kind, phase = item.get("type"), ev.get("type")
+    if phase == "item.started" and kind == "command_execution":
+        return [("command", shown_command(str(item.get("command") or "")))]
+    if phase == "item.completed" and kind == "file_change" and isinstance(item.get("changes"), list):
+        files = [_relative(str(c["path"]), workdir) for c in item["changes"] if isinstance(c, dict) and c.get("path")]
+        return [("file", ", ".join(files))] if files else []
+    if phase == "item.completed" and kind == "agent_message":
+        return [("note", str(item.get("text") or ""))]
+    return []
+
+
+def _relative(path: str, workdir: Path) -> str:
+    try:
+        return Path(path).resolve().relative_to(workdir.resolve()).as_posix()
+    except (ValueError, OSError):
+        return Path(path).name
+
+
+class _Session:
+    """One ``codex exec`` whose JSONL is read as it arrives. A reader thread owns the
+    pipe, so a stuck or killed process (or a child still holding the pipe) never
+    blocks the caller past its deadline."""
+
+    def __init__(self, cmd: list[str], prompt: str, timeout_s: int) -> None:
+        self.started = time.monotonic()
+        self.deadline = self.started + timeout_s
+        self.timed_out = False
+        self.lines: list[str] = []
+        self._err: list[str] = []
+        self._q: queue.Queue[str | None] = queue.Queue()
+        self.proc = subprocess.Popen(
+            [*cmd, "-"],  # prompt via stdin: no command-line length or quoting limits
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=CREATE_NO_WINDOW,
+        )
+        for target, arg in ((self._feed, prompt), (self._read_out, None), (self._read_err, None)):
+            threading.Thread(target=target, args=(arg,) if arg is not None else (), daemon=True).start()
+
+    def _feed(self, prompt: str) -> None:
+        assert self.proc.stdin is not None
+        try:
+            self.proc.stdin.write(prompt)
+            self.proc.stdin.close()
+        except OSError:
+            pass  # the process ended early; its exit code and stream say why
+
+    def _read_out(self) -> None:
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            self._q.put(line)
+        self._q.put(None)
+
+    def _read_err(self) -> None:
+        assert self.proc.stderr is not None
+        for line in self.proc.stderr:
+            self._err.append(line)
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self.started
+
+    @property
+    def stdout(self) -> str:
+        return "".join(self.lines)
+
+    @property
+    def stderr(self) -> str:
+        return "".join(self._err)
+
+    def events(self) -> Iterator[dict[str, Any]]:
+        """Events until the stream ends or the deadline passes (then the process is killed)."""
+        while True:
+            left = self.deadline - time.monotonic()
+            try:
+                line = self._q.get(timeout=max(left, 0.0)) if left > 0 else None
+            except queue.Empty:
+                line = None
+                left = 0
+            if line is None:
+                if left <= 0:
+                    self.timed_out = True
+                    self._kill()
+                return
+            self.lines.append(line)
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(ev, dict):
+                yield ev
+
+    def finish(self, grace_s: float = 30.0) -> int | None:
+        """Wait for the exit (killing it after ``grace_s``); None when it timed out."""
+        try:
+            code = self.proc.wait(timeout=grace_s)
+        except subprocess.TimeoutExpired:
+            self._kill()
+            code = None
+        while True:  # whatever the reader still had queued
+            try:
+                line = self._q.get(timeout=0.5)
+            except queue.Empty:
+                break
+            if line is None:
+                break
+            self.lines.append(line)
+        return None if self.timed_out else code
+
+    def finish_later(self, then: Callable[[], None]) -> None:
+        """Let the process exit on its own time, then run ``then`` (hand the folder back)."""
+
+        def reap() -> None:
+            try:
+                self.finish()
+            finally:
+                then()
+
+        threading.Thread(target=reap, name="linja-codex-reaper", daemon=True).start()
+
+    def _kill(self) -> None:
+        try:
+            self.proc.kill()
+        except OSError:
+            pass  # already gone
+
+
 def login_status(executable: str = "codex", timeout_s: int = 30) -> dict[str, object]:
     """REQUIREMENTS §7 / ARCHITECTURE §8: detect the CLI and confirm it is logged in.
     Uses `codex login status` (verified in M1) instead of a model call, so detection
@@ -109,6 +305,7 @@ def login_status(executable: str = "codex", timeout_s: int = 30) -> dict[str, ob
             encoding="utf-8",
             errors="replace",
             timeout=timeout_s,
+            creationflags=CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired) as err:
         return {"name": "codex", "installed": True, "logged_in": False, "detail": type(err).__name__}
@@ -132,61 +329,75 @@ class CodexBackend:
         self.chat_timeout_s = chat_timeout_s
         self.executable = executable
 
-    def _exe(self) -> str:
+    def _launcher(self) -> list[str]:
         exe = shutil.which(self.executable)
         if exe is None:
             raise BackendError(f"'{self.executable}' not found on PATH")
-        return exe
+        return [exe]
 
-    def _base(self, workdir: Path, sandbox: str) -> list[str]:
-        cmd = [self._exe(), "exec", "--skip-git-repo-check", "--ephemeral", "--json", "--sandbox", sandbox]
-        cmd += ["-c", NETWORK_OFF, "-C", str(workdir)]
+    def _base(self, workdir: Path, sandbox: str, chat: bool) -> list[str]:
+        cmd = [*self._launcher(), "exec", "--skip-git-repo-check", "--ephemeral", "--json", "--sandbox", sandbox]
+        cmd += ["-c", NETWORK_OFF, *trim_args(chat), "-C", str(workdir)]
         if self.model:
             cmd += ["-m", self.model]
         return cmd
 
-    @staticmethod
-    def _invoke(cmd: list[str], prompt: str, timeout_s: int) -> tuple[subprocess.CompletedProcess[str] | None, float]:
-        started = time.monotonic()
-        try:
-            proc = subprocess.run(
-                [*cmd, "-"],  # prompt via stdin: no command-line length or quoting limits
-                check=False,  # a non-zero exit is reported by the caller, not raised here
-                input=prompt,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_s,
-            )
-        except subprocess.TimeoutExpired:
-            return None, time.monotonic() - started
-        return proc, time.monotonic() - started
+    def _chat_slot(self) -> tuple[str, FileLock]:
+        """A free chat folder, locked across threads and processes (core/locks.py)."""
+        while True:
+            for i in range(CHAT_SLOTS):
+                name = "chat" if i == 0 else f"chat-{i}"
+                try:
+                    return name, FileLock(self.scratch_root / f"{name}.lock").acquire()
+                except LockBusy:
+                    continue
+            time.sleep(0.1)  # all busy: wait for one
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
         if len(prompt) > MAX_PROMPT_CHARS:
             # Fail clearly instead of letting the CLI reject it (seen: 4.9M characters).
             raise BackendError(f"prompt too large ({len(prompt)} characters, limit {MAX_PROMPT_CHARS})")
-        with _chat_slot() as slot:
-            return self._complete_in(self.scratch_root / slot, prompt, schema)
+        slot, lock = self._chat_slot()
+        handed_over = False
+        try:
+            workdir = self.scratch_root / slot
+            safe_rmtree_within(workdir, self.scratch_root)
+            workdir.mkdir(parents=True)
+            out_file = workdir / "last_message.txt"
+            cmd = [*self._base(workdir, "read-only", chat=True), "-o", str(out_file)]
+            if schema is not None:
+                schema_file = workdir / "schema.json"
+                schema_file.write_text(json.dumps(schema), encoding="utf-8")
+                cmd += ["--output-schema", str(schema_file)]
+            session = _Session(cmd, prompt, self.chat_timeout_s)
+            message: str | None = None
+            for ev in session.events():
+                kind = ev.get("type")
+                item = ev.get("item")
+                if kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
+                    message = str(item.get("text") or "")
+                elif kind == "turn.completed" and message is not None:
+                    # The answer is complete; do not wait the extra seconds for the CLI to exit.
+                    handed_over = True
+                    session.finish_later(lock.release)
+                    return self._result(message.strip(), session.stdout, schema)
+                elif kind == "turn.failed":
+                    break
+            code = session.finish()
+            if session.timed_out:
+                raise BackendError(f"codex timed out after {self.chat_timeout_s}s")
+            if code != 0 or (message is None and not out_file.exists()):
+                detail = last_error(session.stdout) or session.stderr.strip()[-400:]
+                raise BackendError(f"codex exited with {code}: {detail}")
+            text = message if message is not None else out_file.read_text(encoding="utf-8")
+            return self._result(text.strip(), session.stdout, schema)
+        finally:
+            if not handed_over:
+                lock.release()
 
-    def _complete_in(self, workdir: Path, prompt: str, schema: dict[str, Any] | None) -> ChatResult:
-        safe_rmtree_within(workdir, self.scratch_root)
-        workdir.mkdir(parents=True)
-        out_file = workdir / "last_message.txt"
-        cmd = [*self._base(workdir, "read-only"), "-o", str(out_file)]
-        if schema is not None:
-            schema_file = workdir / "schema.json"
-            schema_file.write_text(json.dumps(schema), encoding="utf-8")
-            cmd += ["--output-schema", str(schema_file)]
-        proc, _ = self._invoke(cmd, prompt, self.chat_timeout_s)
-        if proc is None:
-            raise BackendError(f"codex timed out after {self.chat_timeout_s}s")
-        if proc.returncode != 0 or not out_file.exists():
-            detail = last_error(proc.stdout) or proc.stderr.strip()[-400:]
-            raise BackendError(f"codex exited with {proc.returncode}: {detail}")
-        text = out_file.read_text(encoding="utf-8").strip()
-        usage = parse_usage(proc.stdout)
+    @staticmethod
+    def _result(text: str, events: str, schema: dict[str, Any] | None) -> ChatResult:
+        usage = parse_usage(events)
         if schema is None:
             return ChatResult(text, None, usage)
         try:
@@ -198,13 +409,25 @@ class CodexBackend:
             raise BackendError("structured output failed validation: " + "; ".join(errors[:5]))
         return ChatResult(text, data, usage)
 
-    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> SolverResult:
+    def run(
+        self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Activity | None = None
+    ) -> SolverResult:
         log_dir.mkdir(parents=True, exist_ok=True)
-        cmd = [*self._base(workdir, "workspace-write"), "-o", str(log_dir / "last_message.txt")]
-        proc, elapsed = self._invoke(cmd, prompt, timeout_s)
-        if proc is None:
-            return SolverResult(None, True, elapsed)
-        (log_dir / "events.jsonl").write_text(proc.stdout, encoding="utf-8")
-        (log_dir / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
-        error = last_error(proc.stdout) if proc.returncode != 0 else ""
-        return SolverResult(proc.returncode, False, elapsed, parse_usage(proc.stdout), error)
+        cmd = [*self._base(workdir, "workspace-write", chat=False), "-o", str(log_dir / "last_message.txt")]
+        session = _Session(cmd, prompt, timeout_s)
+        for ev in session.events():
+            if on_activity is None:
+                continue
+            for kind, text in activity_of(ev, workdir):
+                try:
+                    on_activity(kind, text)
+                except Exception:  # noqa: BLE001, S112 - the work log must never stop the Solver
+                    continue
+        code = session.finish()
+        (log_dir / "events.jsonl").write_text(session.stdout, encoding="utf-8")
+        (log_dir / "stderr.txt").write_text(session.stderr, encoding="utf-8")
+        usage = parse_usage(session.stdout)
+        if session.timed_out:
+            return SolverResult(None, True, session.elapsed, usage)
+        error = last_error(session.stdout) if code != 0 else ""
+        return SolverResult(code, False, session.elapsed, usage, error)

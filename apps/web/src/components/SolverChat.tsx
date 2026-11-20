@@ -1,14 +1,26 @@
 import { Rich } from "./Rich";
-import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type ChatMessage } from "../api";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { AgentFace } from "./AgentFace";
+import { QueueLine, WorkSteps, WorkSummary, timeline, useTicking } from "./WorkLog";
 
 /** Talk to the Solver (REQUIREMENTS §4.12): questions, the AI-use statement in the
  * student's own words, changes; then one click to revise the latest version. */
 export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }) {
   const { data, reload } = useData(() => api.chat(id), [id]);
+  // Main's workflow, live (REQUIREMENTS §4.12, owner 2026-11-19).
+  const { data: act } = useData(() => api.activity(id), [id]);
+  const [logOpen, setLogOpen] = useState(false);
+  useEffect(() => {
+    setLogOpen(false); // another assignment starts folded
+  }, [id]);
+  const live = act?.run?.status === "running";
+  const now = useTicking(live);
+  const items = useMemo(() => timeline(data ?? [], act, logOpen), [data, act, logOpen]);
+  const firstStepsAt = items.find((i) => i.type === "steps")?.at;
+  const omitted = act ? act.activity_total - act.steps.filter((x) => x.kind === "activity").length : 0;
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -17,7 +29,7 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
     // A block, not an expression: scrollIntoView returns a Promise in recent Chromium, and
     // React would take a returned value for a cleanup function.
     void end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [data?.length]);
+  }, [data?.length, act?.steps.length]);
 
   const send = () => {
     const body = text.trim();
@@ -43,55 +55,26 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
             <p className="muted">{t("chat.empty")}</p>
           </div>
         )}
-        {(data ?? []).map((m) =>
-          m.speaker === "main" && m.kind === "instruction" ? (
-            // What Main told the Solver to do (REQUIREMENTS §4.12).
-            <div key={m.id} className="msg msg-order">
-              <span className="msg-who">{t("chat.toSolver")}</span>
-              <Rich text={m.body} />
-            </div>
-          ) : m.speaker === "main" ? (
-            <div key={m.id} className={`msg msg-main is-${m.status}`}>
-              <AgentFace role="main" mood={m.status === "pending" ? "working" : "idle"} size={32} />
-              <div>
-                <span className="msg-who">{t("chat.main")}</span>
-                {m.status === "pending" ? (
-                  <span className="bubble bubble-main bubble-inline" aria-label={t("chat.thinking")}>
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                ) : m.status === "failed" ? (
-                  <p>{t("chat.failed", { detail: m.body })}</p>
-                ) : (
-                  <Rich text={m.body} />
-                )}
-                <span className="msg-time">{localTime(m.created_at)}</span>
-              </div>
-            </div>
-          ) : m.speaker === "user" ? (
-            <div key={m.id} className="msg msg-user">
-              <p>{m.body}</p>
-              <span className="msg-time">{localTime(m.created_at)}</span>
-            </div>
+        {items.map((item) =>
+          item.type === "message" ? (
+            <Message key={`m-${item.message.id}`} m={item.message} />
+          ) : item.type === "summary" ? (
+            act && <WorkSummary key={`s-${item.at}`} act={act} onOpen={() => setLogOpen(true)} />
           ) : (
-            <div key={m.id} className={`msg msg-solver is-${m.status}`}>
-              <AgentFace role="solver" mood={m.status === "pending" ? "working" : "idle"} size={32} />
-              <div>
-                {m.status === "pending" ? (
-                  <span className="bubble bubble-solver bubble-inline" aria-label={t("chat.thinking")}>
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                ) : m.status === "failed" ? (
-                  <p>{t("chat.failed", { detail: m.body })}</p>
-                ) : (
-                  <Rich text={m.body} />
-                )}
-              </div>
-            </div>
+            <WorkSteps
+              key={`w-${item.at}`}
+              steps={item.steps}
+              live={live && item.last}
+              now={now}
+              omitted={item.at === firstStepsAt ? omitted : 0}
+            />
           ),
+        )}
+        {act?.queue && <QueueLine queue={act.queue} />}
+        {logOpen && !live && act?.run && act.steps.length > 0 && (
+          <button className="work-more" type="button" onClick={() => setLogOpen(false)}>
+            {t("work.collapseLog")}
+          </button>
         )}
         <div ref={end} />
       </div>
@@ -119,6 +102,57 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
           </button>
         </div>
         {note && <p role="status">{note}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Message({ m }: { m: ChatMessage }) {
+  return m.speaker === "main" && m.kind === "instruction" ? (
+    // What Main told the Solver to do (REQUIREMENTS §4.12).
+    <div className="msg msg-order">
+      <span className="msg-who">{t("chat.toSolver")}</span>
+      <Rich text={m.body} />
+    </div>
+  ) : m.speaker === "main" ? (
+    <div className={`msg msg-main is-${m.status}`}>
+      <AgentFace role="main" mood={m.status === "pending" ? "working" : "idle"} size={32} />
+      <div>
+        <span className="msg-who">{t("chat.main")}</span>
+        {m.status === "pending" ? (
+          <span className="bubble bubble-main bubble-inline" aria-label={t("chat.thinking")}>
+            <i />
+            <i />
+            <i />
+          </span>
+        ) : m.status === "failed" ? (
+          <p>{t("chat.failed", { detail: m.body })}</p>
+        ) : (
+          <Rich text={m.body} />
+        )}
+        <span className="msg-time">{localTime(m.created_at)}</span>
+      </div>
+    </div>
+  ) : m.speaker === "user" ? (
+    <div className="msg msg-user">
+      <p>{m.body}</p>
+      <span className="msg-time">{localTime(m.created_at)}</span>
+    </div>
+  ) : (
+    <div className={`msg msg-solver is-${m.status}`}>
+      <AgentFace role="solver" mood={m.status === "pending" ? "working" : "idle"} size={32} />
+      <div>
+        {m.status === "pending" ? (
+          <span className="bubble bubble-solver bubble-inline" aria-label={t("chat.thinking")}>
+            <i />
+            <i />
+            <i />
+          </span>
+        ) : m.status === "failed" ? (
+          <p>{t("chat.failed", { detail: m.body })}</p>
+        ) : (
+          <Rich text={m.body} />
+        )}
       </div>
     </div>
   );

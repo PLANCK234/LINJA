@@ -71,6 +71,10 @@ class ChatBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class CourseChatBody(ChatBody):
+    slide_id: int | None = None  # the slide open next to the chat, read first (ARCHITECTURE §13)
+
+
 class DownloadBody(BaseModel):
     category: str
     folder: str | None = None
@@ -376,9 +380,9 @@ def create_app(
         return _call(lambda: services.course_chat_messages(c, course_id))  # type: ignore[no-any-return]
 
     @app.post("/api/courses/{course_id}/chat", status_code=202, dependencies=[Auth])
-    def course_chat_post(course_id: int, body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+    def course_chat_post(course_id: int, body: CourseChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         reply_id = _call(lambda: services.course_chat_post(c, course_id, body.text))
-        services.start_course_chat_reply(ctx, course_id, reply_id)
+        services.start_course_chat_reply(ctx, course_id, reply_id, body.slide_id)
         return {"reply_id": reply_id}
 
     @app.get("/api/courses/{course_id}/slides", dependencies=[Auth])
@@ -417,6 +421,10 @@ def create_app(
         if host not in LOCAL_CLIENTS | ctx.local_clients:
             raise HTTPException(403, "folders can only be opened on this computer")
         return _call(lambda: services.open_folder(ctx, c, body.kind, body.id, body.area))  # type: ignore[no-any-return]
+
+    @app.get("/api/assignments/{aid}/activity", dependencies=[Auth])
+    def run_activity(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.run_activity(ctx, c, aid))  # type: ignore[no-any-return]
 
     @app.get("/api/assignments/{aid}/chat", dependencies=[Auth])
     def chat_list(aid: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
@@ -544,6 +552,7 @@ def create_app(
         finally:
             c0.close()
         sent = 0
+        idle = 0
         c = ctx.connect()
         try:
             while True:
@@ -564,8 +573,13 @@ def create_app(
                 if await request.is_disconnected():
                     return
                 if not rows:
-                    yield ServerSentEvent(comment="keep-alive")
-                    await asyncio.sleep(0.4)  # status changes should reach the page at once
+                    idle += 1
+                    if idle % 10 == 1:
+                        yield ServerSentEvent(comment="keep-alive")
+                    # A chat reply should show the moment it is written (REQUIREMENTS §4.10.0 回答要快).
+                    await asyncio.sleep(0.2)
+                else:
+                    idle = 0
         finally:
             c.close()
 

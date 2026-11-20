@@ -15,10 +15,11 @@ from pathlib import Path
 
 from linja.backends.cli_codex import CodexBackend
 from linja.core import db, todos
+from linja.core.locks import LockBusy, assignment_lock, take_solver_slot
 from linja.core.states import STARTABLE, State, TransitionError
 from linja.i18n import t
 from linja.packs import loader
-from linja.roles.orchestrator import Orchestrator, RunLock, RunLockError, recover_interrupted
+from linja.roles.orchestrator import Orchestrator, recover_interrupted
 from linja.scheduler.sync import SyncAuthError
 from linja.settings import config as cfgmod
 from linja.settings import secrets
@@ -208,8 +209,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         return canvas.download(canvas.get_file(ref), dest)
 
     try:
-        with RunLock(cfgmod.data_dir()):
-            n = recover_interrupted(conn)
+        with assignment_lock(cfgmod.data_dir(), args.assignment):
+            n = recover_interrupted(conn, cfgmod.data_dir(), held=args.assignment)
             if n:
                 _out(t("cli.recovered", n=n))
             row = conn.execute("SELECT state FROM assignment WHERE id = ?", (args.assignment,)).fetchone()
@@ -217,6 +218,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 _err(t("cli.cannot_start", state=t("state." + row["state"])))
                 return 2
             _out(t("cli.run_start"))
+            work_name, slot = take_solver_slot(cfgmod.data_dir())
             orch = Orchestrator(
                 conn,
                 backend,
@@ -227,11 +229,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                 fetch_file if canvas is not None else None,
                 cfg.backend.max_run_tokens,
                 cfg.backend.max_run_minutes,
+                work_name=work_name,
             )
-            if not args.fresh and orch.resumable(args.assignment) is not None:
-                _out(t("cli.run_resume"))
-            outcome = orch.run(args.assignment, fresh=args.fresh)
-    except RunLockError as err:
+            with slot:
+                if not args.fresh and orch.resumable(args.assignment) is not None:
+                    _out(t("cli.run_resume"))
+                outcome = orch.run(args.assignment, fresh=args.fresh)
+    except LockBusy as err:
         _err(t("cli.locked", path=str(err)))
         return 1
     except TransitionError as err:

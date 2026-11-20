@@ -216,9 +216,12 @@ class FakeSolver:
         self.prompts: list[str] = []
         self.seen_source: list[str] = []
 
-    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> SolverResult:
+    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Any = None) -> SolverResult:
         self.prompts.append(prompt)
         self.seen_source = sorted(p.name for p in (workdir / "source").iterdir())
+        if on_activity is not None:  # what a CLI agent's event stream would show (ARCHITECTURE §8)
+            on_activity("note", "Reading the assignment first.")
+            on_activity("command", "python check.py")
         for rel, content in self.files.items():
             p = workdir / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -257,8 +260,8 @@ class FakeBackend:
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> Any:
         return self.chat.complete(prompt, schema)
 
-    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path) -> Any:
-        return self.solver.run(workdir, prompt, timeout_s, log_dir)
+    def run(self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Any = None) -> Any:
+        return self.solver.run(workdir, prompt, timeout_s, log_dir, on_activity)
 
 
 @pytest.fixture

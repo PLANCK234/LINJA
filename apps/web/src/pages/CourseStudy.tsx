@@ -127,6 +127,10 @@ function SlidePicker({ slides, onOpen }: { slides: Slide[]; onOpen: (s: Slide) =
 
 function CoachChat({ id, activeSlide, onOpen }: { id: number; activeSlide: Slide | null; onOpen: (s: Slide) => void }) {
   const { data, reload } = useData(() => api.courseChat(id), [id]);
+  // Shown at once while the request is on its way (REQUIREMENTS §4.10.0 回答要快).
+  const [sent, setSent] = useState<CourseChatMessage[]>([]);
+  const sentAfter = useRef(0);
+  const shown = useMemo(() => [...(data ?? []), ...sent], [data, sent]);
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -142,20 +146,37 @@ function CoachChat({ id, activeSlide, onOpen }: { id: number; activeSlide: Slide
     seen.current = newest;
   }, [data]);
 
+  // The stored copy replaces the one shown ahead of time.
+  useEffect(() => {
+    const first = sent[0];
+    if (first && data?.some((m) => m.speaker === "user" && m.id > sentAfter.current && m.body === first.body))
+      setSent([]);
+  }, [data, sent]);
+
   useEffect(() => {
     void end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [data?.length]);
+  }, [shown.length]);
 
   const send = (body: string) => {
     const msg = body.trim();
     if (!msg) return;
     setText("");
+    const at = new Date().toISOString();
+    sentAfter.current = (data ?? []).reduce((m, x) => Math.max(m, x.id), 0);
+    setSent([
+      { id: -1, speaker: "user", kind: "message", body: msg, status: "done", created_at: at },
+      { id: -2, speaker: "coach", kind: "message", body: "", status: "pending", created_at: at },
+    ]);
     void api
-      .sendCourseChat(id, msg)
+      .sendCourseChat(id, msg, activeSlide?.id)
       .then(reload)
-      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+      .catch((e: unknown) => {
+        setSent([]);
+        setText(msg); // nothing lost: the question goes back into the box
+        setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+      });
   };
-  const waiting = useMemo(() => (data ?? []).some((m) => m.status === "pending"), [data]);
+  const waiting = useMemo(() => shown.some((m) => m.status === "pending"), [shown]);
   const quick = [
     t("study.ask.chapter"),
     activeSlide ? t("study.ask.slide", { title: activeSlide.title }) : t("study.ask.slideNone"),
@@ -165,13 +186,13 @@ function CoachChat({ id, activeSlide, onOpen }: { id: number; activeSlide: Slide
   return (
     <div className="chat study-log">
       <div className="chat-log" aria-live="polite">
-        {(data ?? []).length === 0 && (
+        {shown.length === 0 && (
           <div className="chat-empty">
             <AgentFace role="coach" mood="idle" size={48} />
             <p className="muted">{t("study.empty")}</p>
           </div>
         )}
-        {(data ?? []).map((m) => (
+        {shown.map((m) => (
           <Message key={m.id} m={m} onOpen={onOpen} />
         ))}
         <div ref={end} />
