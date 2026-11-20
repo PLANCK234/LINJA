@@ -6,8 +6,8 @@ import { useData } from "../useData";
 import { AgentFace } from "./AgentFace";
 import { QueueLine, WorkSteps, WorkSummary, timeline, useTicking } from "./WorkLog";
 
-/** Talk to the Solver (REQUIREMENTS §4.12): questions, the AI-use statement in the
- * student's own words, changes; then one click to revise the latest version. */
+/** Talk to Main (REQUIREMENTS §4.12): questions, the AI-use statement in the student's
+ * own words, changes Main hands to the Solver; then one click to revise the latest version. */
 export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }) {
   const { data, reload } = useData(() => api.chat(id), [id]);
   // Main's workflow, live (REQUIREMENTS §4.12, owner 2026-11-19).
