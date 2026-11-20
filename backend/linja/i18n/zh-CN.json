@@ -31,7 +31,7 @@
   "todo.ai_policy": "课程对 AI 使用有规定，原文如下。是否使用、是否声明，由你决定。",
   "todo.attachment_missing": "附件没有下载成功：{name}。请到 Canvas 查看。",
   "todo.blocked": "这份作业需要你来做：{reason}",
-  "todo.connection_expired": "Canvas 登录已失效。请重新登录：运行 linja login。",
+  "todo.connection_expired": "Canvas 登录已失效，暂时无法同步。请在设置的 Canvas 一栏点“在浏览器窗口中登录”，或在托盘菜单里点“连接 Canvas…”重新登录；用命令行时运行 linja login。",
   "todo.external_platform": "题目在 Canvas 之外的平台，请到外部链接完成：{links}",
   "todo.human_only": "只能由你完成：{item}。原因：{reason}",
   "todo.needs_user": "需要你来做：{item}。原因：{reason}",

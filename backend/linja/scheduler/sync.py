@@ -327,7 +327,11 @@ def sync_all(
                     report.library_changed[int(course["id"])] = lrep.changed
     except CanvasError as err:
         if err.kind is ErrorKind.AUTH:
-            todos.add(conn, todos.NewTodo(todos.Kind.CONNECTION, "blocking", t("todo.connection_expired")), dedupe=True)
+            # One open "log in again" item at a time, whatever its wording was when it was added.
+            if not conn.execute(
+                "SELECT 1 FROM todo WHERE kind = ? AND status = 'open'", (todos.Kind.CONNECTION,)
+            ).fetchone():
+                todos.add(conn, todos.NewTodo(todos.Kind.CONNECTION, "blocking", t("todo.connection_expired")))
             record_event(conn, "sync_auth_failed", detail=str(err))
             raise SyncAuthError(str(err)) from err
         raise

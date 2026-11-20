@@ -182,6 +182,11 @@ def test_auth_failure_raises_connection_todo_then_clears(conn, tmp_path) -> None
         run_sync(conn, tmp_path, client)
     open_conn = [r for r in todos.open_todos(conn) if r["kind"] == "connection"]
     assert len(open_conn) == 1 and open_conn[0]["level"] == "blocking"
+    # An item added under older wording is not repeated next to the new one.
+    conn.execute("UPDATE todo SET body = 'Canvas login expired (old wording)' WHERE kind = 'connection'")
+    with pytest.raises(SyncAuthError):
+        run_sync(conn, tmp_path, client)
+    assert len([r for r in todos.open_todos(conn) if r["kind"] == "connection"]) == 1
     client.auth_fail = False
     run_sync(conn, tmp_path, client)
     assert [r for r in todos.open_todos(conn) if r["kind"] == "connection"] == []
