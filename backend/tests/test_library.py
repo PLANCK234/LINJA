@@ -7,6 +7,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from linja.backends import ChatResult, Usage
 from linja.library import catalog
 from linja.library.sync import download_one, read_index, text_of
@@ -44,16 +46,46 @@ def _files(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
 
 
 def test_rules_cover_only_what_is_certain() -> None:
-    """Owner, 2026-11-19: files are Main's call; code only places LINJA's own texts."""
+    """LINJA's own texts are the syllabus; files are judged by name (2026-11-21), and
+    what the name leaves open goes to Main."""
     assert catalog.classify_by_rule("announcement", "Week 3 room change") == "syllabus"
     assert catalog.classify_by_rule("syllabus", "x") == "syllabus"
-    assert catalog.classify_by_rule("file", "Grading Rubric.pdf") is None
-    assert catalog.classify_by_rule("file", "Lec03.pptx") is None
+    assert catalog.classify_by_rule("file", "Notes.pdf") is None
+    assert catalog.classify_by_rule("page", "Week 3 Lecture") is None  # a page title is not a file name
     assert catalog.fallback_category("Lec03.pptx") == "slides" and catalog.fallback_category("a.pdf") == "slides"
     assert catalog.fallback_category("global_bound.py") == "other"
     assert catalog.subfolder("other", "file", "Code Examples/CHSH_SDP").parts == ("Code Examples", "CHSH_SDP")
     assert catalog.subfolder("other", "file", "../../etc").parts == ("etc",)  # never climbs out
     assert catalog.subfolder("syllabus", "announcement", "").parts == ("公告",)
+
+
+@pytest.mark.parametrize(
+    ("title", "location", "category"),
+    [
+        # REQUIREMENTS §4.9 名字说了算 (owner, 2026-11-21); names like the ones seen on real courses.
+        ("DEMO101-week10.pdf", " Lecture Chapter 10", "slides"),
+        ("lecture-week03.pdf", "", "slides"),
+        ("Week11-Slides-v2(1117).pdf", "Slides", "slides"),
+        ("1_intro.pdf", "Week 1 Introduction", "slides"),
+        ("DEMO PDC Module2Session4 Policies.pdf", "Module 2", "slides"),
+        ("第三讲 排序.pdf", "", "slides"),
+        ("Machine Learning I.pptx", "Slides", "slides"),
+        ("lab_week08_slides.pdf", "Lab 8", "other"),
+        ("Laboratory_Slides_2_teaching.pdf", "02_Laboratories/02_Week_02", "other"),
+        ("week05-worked-solutions.pdf", "In-class tests", "other"),
+        ("DEMO_Lab4_handout.pdf", "02_Laboratories/04_Week_04", "other"),
+        ("final project guideline.pdf", "Final project", "other"),
+        ("lab_week01_student.zip", "Lab 1", "other"),
+        ("starter.py", "Code", "other"),
+        ("G01_presentation.mp4", "Midterm_Videos", "other"),
+        ("DEMO_syllabus_update.pdf", "课程首页", "syllabus"),
+        ("课程大纲.docx", "", "syllabus"),
+        ("Intro and Lab1.ppt", "Slides", None),  # says lab, sits with the slides: Main decides
+        ("Notes.pdf", "", None),
+    ],
+)
+def test_files_are_sorted_by_name(title: str, location: str, category: str | None) -> None:
+    assert catalog.classify_by_name("file", title, location) == category
 
 
 def test_first_sync_downloads_and_sorts_everything(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -253,6 +285,29 @@ def test_old_categories_migrate_without_touching_edited_files(conn: sqlite3.Conn
     assert rows["Course Syllabus.pdf"]["category"] == "syllabus"
     assert (old / "Course Syllabus.pdf").read_bytes() == b"student annotations"
     assert old.is_dir()  # not empty, so not removed
+
+
+def test_existing_files_are_sorted_again_by_name_offline(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """A library sorted wrongly before (or by the old rules) is corrected without Canvas."""
+    from linja.library.sync import tidy_library
+
+    client = FakeClient()
+    _sync(conn, tmp_path, client)
+    lecture = _files(conn)["Lecture 1.pdf"]
+    wrong = _course_dir(conn) / "资料" / "其他资源"
+    wrong.mkdir(parents=True, exist_ok=True)
+    moved = wrong / "Lecture 1.pdf"
+    Path(lecture["path"]).replace(moved)
+    conn.execute(
+        "UPDATE course_file SET category = 'other', classified_by = 'main', path = ? WHERE id = ?",
+        (str(moved), lecture["id"]),
+    )
+    course = conn.execute("SELECT * FROM course").fetchone()
+    assert tidy_library(conn, course) >= 1
+    row = _files(conn)["Lecture 1.pdf"]
+    assert row["category"] == "slides" and row["classified_by"] == "rule"
+    assert Path(row["path"]).parent.name == "课件" and Path(row["path"]).is_file()
+    assert tidy_library(conn, course) == 0  # nothing left to correct
 
 
 def test_download_on_request_lands_in_place_and_is_indexed(conn: sqlite3.Connection, tmp_path: Path) -> None:

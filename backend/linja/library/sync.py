@@ -395,6 +395,47 @@ def migrate_categories(conn: sqlite3.Connection, course_id: int, lib: Path) -> i
     return moved
 
 
+def reclassify_by_name(conn: sqlite3.Connection, course_id: int, lib: Path) -> int:
+    """Apply the name rules to files already in the library (REQUIREMENTS §4.9 名字说了算).
+    Earlier rule or Main results that a file's name contradicts are corrected; a file is
+    moved only if its bytes are unchanged since LINJA wrote it. Returns how many changed."""
+    from linja.library.catalog import classify_by_name
+
+    changed = 0
+    old_dirs: set[Path] = set()
+    for r in conn.execute("SELECT * FROM course_file WHERE course_id = ?", (course_id,)).fetchall():
+        cat = classify_by_name(r["kind"], r["title"], r["location"] or "")
+        if cat is None or cat == r["category"]:
+            continue
+        path = r["path"]
+        src = Path(path) if path else None
+        if src is not None and src.is_file() and _hash_bytes(src.read_bytes()) == r["content_hash"]:
+            old_dirs.add(src.parent)
+            path = str(_place(lib, cat, src, subfolder(cat, r["kind"], r["location"])))
+        conn.execute(
+            "UPDATE course_file SET category = ?, path = ?, classified_by = 'rule', updated_at = ? WHERE id = ?",
+            (cat, path, utcnow(), r["id"]),
+        )
+        changed += 1
+    for d in sorted(old_dirs, key=lambda p: len(p.parts), reverse=True):
+        try:
+            d.rmdir()  # only if empty: never removes anything a student put there
+        except OSError:
+            pass
+    return changed
+
+
+def tidy_library(conn: sqlite3.Connection, course: sqlite3.Row) -> int:
+    """Old categories into the current three, then the name rules; no Canvas needed."""
+    cdir = Path(course["dir"])
+    lib = library_root(cdir)
+    n = migrate_categories(conn, int(course["id"]), lib) + reclassify_by_name(conn, int(course["id"]), lib)
+    if n:
+        write_index(conn, cdir, int(course["id"]))
+        record_event(conn, "library_changed", "course", course["id"], files=n)
+    return n
+
+
 def _write_text_cache(cdir: Path, file_id: int, text: str) -> int:
     tdir = cdir / "_course" / "text"
     tdir.mkdir(parents=True, exist_ok=True)
@@ -426,6 +467,7 @@ def sync_library(
     staging.mkdir(parents=True)
 
     migrate_categories(conn, int(course["id"]), lib)
+    reclassify_by_name(conn, int(course["id"]), lib)  # REQUIREMENTS §4.9 名字说了算
     col = _Collector(client, str(course["external_id"]), report, max_file_mb * 1024 * 1024)
     col.collect(course_raw, assignments, now)
 

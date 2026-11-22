@@ -15,6 +15,8 @@ from pathlib import PurePath
 from linja.i18n import t
 from linja.workspace.paths import safe_filename
 
+# Bumped when the name rules change, so existing libraries are sorted again once.
+RULES_VERSION = 2
 CATEGORIES = ("syllabus", "slides", "other")  # owner, 2026-11-19: Main sorts files into these
 
 SLIDE_EXT = {".pdf", ".ppt", ".pptx", ".key", ".odp"}
@@ -27,11 +29,61 @@ def folder_name(category: str) -> str:
     return t(f"library.category.{category}")
 
 
+# REQUIREMENTS §4.9 名字说了算 (owner, 2026-11-21): most files say what they are in their
+# name or folder. Words are matched on a normalised form ("lab_week10" -> "lab week",
+# "Module2Session1" -> "module session"); Chinese is matched on the raw text.
+_SYLLABUS = re.compile(r"\b(syllabus|outline)\b|大纲|课程介绍")
+_OTHER = re.compile(
+    r"\b(labs?|laborator(y|ies)|tutorials?|homeworks?|hw|assignments?|projects?|exams?|midterms?|quiz(zes)?|"
+    r"solutions?|answers?|worksheets?|guidelines?|templates?|reviews?|rubrics?|handouts?|videos?|recordings?)\b"
+    r"|作业|实验|项目|考试|答案|模板|样题|习题|复习"
+)
+_SLIDES = re.compile(
+    r"\b(lectures?|lec|lect|slides?|week|wk|chapter|ch|sessions?|modules?|topics?|units?|ppt)\b"
+    r"|课件|讲义|课堂|第.{1,3}[讲周章课节]"
+)
+_NUMBERED = re.compile(r"^\d{1,2}[\s_\-.]+[a-z]", re.IGNORECASE)  # "1_intro.pdf", "02-basics.pdf"
+
+
+def _words(text: str) -> str:
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)  # camelCase
+    return re.sub(r"[^a-z一-鿿]+", " ", spaced.lower())
+
+
+_OTHER_PLACE = re.compile(r"\btests?\b")  # a folder of in-class tests; as a title word it is too common
+
+
+def classify_by_name(kind: str, title: str, location: str = "") -> str | None:
+    """The category a file's name and folder make certain, or None for Main to judge.
+    Canvas pages are not judged by name: their titles are headings, not file names."""
+    by_kind = _BY_KIND.get(kind)
+    if by_kind:
+        return by_kind
+    if kind != "file":
+        return None
+    stem = PurePath(title).stem
+    name, where = _words(stem), _words(location)
+    if _SYLLABUS.search(name):
+        return "syllabus"
+    if PurePath(title).suffix.lower() not in SLIDE_EXT:
+        return "other"  # code, archives, notebooks, documents, media
+    other_here = bool(_OTHER.search(where) or _OTHER_PLACE.search(where))
+    if _OTHER.search(name):
+        # "Intro and Lab1.ppt" in a Slides folder could be either: Main decides.
+        return "other" if other_here or not _SLIDES.search(where) else None
+    if _SLIDES.search(name) or _NUMBERED.match(stem):
+        return "slides"
+    if other_here:
+        return "other"
+    if _SLIDES.search(where):
+        return "slides"
+    return None
+
+
 def classify_by_rule(kind: str, title: str, location: str = "") -> str | None:
-    """Only what is certain without judgement: the text LINJA saves itself (syllabus,
-    home page, announcements) belongs to the syllabus. Every file is Main's call
-    (REQUIREMENTS §4.9, 2026-11-19)."""
-    return _BY_KIND.get(kind)
+    """What is certain without judgement: the text LINJA saves itself, and what a file's
+    name or folder says (REQUIREMENTS §4.9). The rest is Main's call."""
+    return classify_by_name(kind, title, location)
 
 
 def fallback_category(title: str) -> str:

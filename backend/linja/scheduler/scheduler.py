@@ -100,8 +100,31 @@ class Scheduler:
             done += self._fallback(conn, now)
             done += self._watch_drafts(conn, now)
             done += self._weekly(conn, now)
+            done += self._tidy_libraries(conn, now)
         finally:
             conn.close()
+        return done
+
+    def _tidy_libraries(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
+        """Each course's files sorted by the current name rules, once per rules version
+        (REQUIREMENTS §4.9 名字说了算). Offline: an expired Canvas login must not keep a
+        library in its old categories."""
+        from linja.library.catalog import RULES_VERSION
+        from linja.library.sync import tidy_library
+
+        done = []
+        for course in conn.execute("SELECT * FROM course").fetchall():
+            key = f"library-rules:{RULES_VERSION}:{course['id']}"
+            if marked(conn, key):
+                continue
+            try:
+                n = tidy_library(conn, course)
+            except OSError as err:  # a locked file: try again next tick
+                record_event(conn, "library_tidy_failed", "course", course["id"], error=str(err)[:200])
+                continue
+            mark(conn, key, now)
+            if n:
+                done.append(f"tidy:{course['id']}:{n}")
         return done
 
     def _sync(self, conn: sqlite3.Connection, now: datetime) -> list[str]:

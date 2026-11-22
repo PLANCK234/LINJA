@@ -534,6 +534,7 @@ const EVENT_TYPES = [
   "learning_requested",
   "learning_started",
   "library_changed",
+  "library_tidy_failed",
   "mine_changed",
   "mine_seeded",
   "mine_snapshot",
