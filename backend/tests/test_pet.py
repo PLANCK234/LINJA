@@ -180,9 +180,30 @@ def test_talk_pace_is_a_setting(client: TestClient) -> None:
 
 
 def test_the_pet_character_is_a_setting(client: TestClient) -> None:
-    """DESIGN §6 (owner, 2026-11-21): 墨团 or 可可; the page draws whichever the backend says."""
-    assert client.get("/api/pet", headers=H).json()["character"] == "mochi"
-    r = client.patch("/api/settings", json={"pet.character": "coco"}, headers=H)
-    assert r.status_code == 200 and r.json()["pet"]["character"] == "coco"
-    assert client.get("/api/pet", headers=H).json()["character"] == "coco"
-    assert client.patch("/api/settings", json={"pet.character": "claude"}, headers=H).status_code == 422
+    """DESIGN §6 (owner, 2026-11-22): 莓莓 or 汐汐; the page draws whichever the backend says."""
+    assert client.get("/api/pet", headers=H).json()["character"] == "berry"
+    r = client.patch("/api/settings", json={"pet.character": "tide"}, headers=H)
+    assert r.status_code == 200 and r.json()["pet"]["character"] == "tide"
+    assert client.get("/api/pet", headers=H).json()["character"] == "tide"
+    assert client.patch("/api/settings", json={"pet.character": "coco"}, headers=H).status_code == 422
+
+
+def test_the_pet_sound_is_a_setting_and_quiet_in_focus_mode(client: TestClient) -> None:
+    """DESIGN §6 声音: on by default at a middle volume; off in focus mode."""
+    pet = client.get("/api/pet", headers=H).json()
+    assert pet["sound"] is True and pet["volume"] == 60
+    assert client.get("/api/pet?focus=true", headers=H).json()["sound"] is False
+    client.post("/api/pet/quiet", headers=H)
+    assert client.get("/api/pet", headers=H).json()["sound"] is False
+    r = client.patch("/api/settings", json={"pet.sound": False, "pet.volume": 40}, headers=H)
+    assert r.status_code == 200 and r.json()["pet"]["sound"] is False and r.json()["pet"]["volume"] == 40
+    assert client.get("/api/pet", headers=H).json()["sound"] is False
+    assert client.patch("/api/settings", json={"pet.volume": 55}, headers=H).status_code == 422
+
+
+def test_a_config_naming_a_retired_pet_gets_the_default_one() -> None:
+    """墨团 and 可可 were removed on 2026-11-22; an old config must still load."""
+    from linja.settings import config as cfgmod
+
+    assert cfgmod._pet_settings({"character": "mochi"}).character == "berry"
+    assert cfgmod._pet_settings({"character": "tide"}).character == "tide"

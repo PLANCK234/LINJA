@@ -80,20 +80,59 @@
   --highlighter: rgb(255 214 64 / 0.55); /* DESIGN 作业说明卡片 */
   --pdf-height: 78vh;
   --study-chat-width: 420px;
-  /* 墨团, the desk pet (DESIGN §6): ink and white; pink only for blush, nose and hearts. */
-  --pet-ink: #232326;
-  --pet-rim: #55555b; /* keeps the outline visible on dark wallpapers */
-  --pet-white: #ffffff;
-  --pet-eye: #0b0b0c;
-  --pet-blush: #f7a8b8;
-  --pet-nose: #ef8aa0;
-  --pet-ear-inner: #e8b6c3;
-  --pet-heart: #f2706b;
-  --pet-sweat: #9ccaf0;
-  --pet-spark: #f5c542;
-  --pet-pencil: #f2a33a;
-  --pet-shadow: rgb(0 0 0 / 0.16);
-  --pet-size: 160px;
+  /* The desk pet (DESIGN §6 形象, 2026-11-22): shared parts, then 莓莓 and 汐汐. */
+  --pet-size: 176px;
+  --girl-white: #ffffff;
+  --girl-skin: #fff1ea;
+  --girl-skin-lo: #ffd8cb;
+  --girl-shade: rgb(150 80 100 / 0.14);
+  --girl-pupil: #2a1b2e;
+  --girl-blush: rgb(255 120 150 / 0.45);
+  --girl-mouth: #c9465f;
+  --girl-heart: #ff6f91;
+  --girl-spark: #ffd166;
+  --girl-sweat: #9ccaf0;
+  --girl-bubble: rgb(200 230 255 / 0.55);
+  --girl-pencil: #f2a33a;
+  --girl-shadow: rgb(0 0 0 / 0.16);
+  --girl-confetti-1: #ff8fb1;
+  --girl-confetti-2: #7cc8f7;
+  --girl-confetti-3: #ffd166;
+  --girl-confetti-4: #9be3c2;
+  --berry-line: #b45a72;
+  --berry-hair-hi: #ffc6d9;
+  --berry-hair-lo: #f27aa0;
+  --berry-iris-lo: #c2185b;
+  --berry-iris-hi: #ff9cc0;
+  --berry-hat-hi: #ffffff;
+  --berry-hat-lo: #bfe0fb;
+  --berry-rim: #9ccff5;
+  --berry-cloth-hi: #ffffff;
+  --berry-cloth-lo: #ffe3ec;
+  --berry-sleeve: #ffeef4;
+  --berry-stripe: #ffa3c0;
+  --berry-bow: #fff6f9;
+  --berry-dot: #ff9fbd;
+  --berry-shoe: #a9d4f5;
+  --tide-line: #46597f;
+  --tide-hair-hi: #ffffff;
+  --tide-hair-lo: #c5d0e4;
+  --tide-iris-lo: #127d86;
+  --tide-iris-hi: #7fe3dc;
+  --tide-hat-hi: #eef1f5;
+  --tide-hat-lo: #a9b3c1;
+  --tide-band: #2d4373;
+  --tide-visor: #22335a;
+  --tide-badge: #e8a645;
+  --tide-cloth-hi: #ffffff;
+  --tide-cloth-lo: #dce8f8;
+  --tide-sleeve: #f4f8ff;
+  --tide-panel: #8a7766;
+  --tide-pearl: #f6f3ee;
+  --tide-leg: #dfe6f0;
+  --tide-water-hi: rgb(150 200 255 / 0.75);
+  --tide-water-lo: rgb(90 150 230 / 0.5);
+  --tide-ring: rgb(255 255 255 / 0.85);
   /* Edges (DESIGN §4.1 边框的小巧思): lit from above like paper; one step darker on hover. */
   --gradient-edge: linear-gradient(180deg, #efefed 0%, #d6d6d3 100%);
   --gradient-edge-hover: linear-gradient(180deg, #d9d9d6 0%, #a8a8a4 100%);
@@ -101,17 +140,6 @@
   --color-scroll-hover: rgb(0 0 0 / 0.38);
   --scrollbar-size: 10px;
   --color-scrim: rgb(0 0 0 / 0.18); /* behind a side sheet */
-  /* 可可 (DESIGN §6): warm clay hair, ribbon and irises; cream dress; dark brown lines. */
-  --coco-hair: #c8643f;
-  --coco-hair-dark: #9b4a2b;
-  --coco-skin: #ffe9de;
-  --coco-dress: #fbf5ea;
-  --coco-fold: #e6dccb;
-  --coco-line: #3b2a24;
-  --coco-iris: #d98a3d;
-  --coco-ribbon: #d8734c;
-  --coco-shoe: #4a3a33;
-  --coco-mouth: #c55a4f;
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1); /* small overshoot for presses and wins (DESIGN §7) */
   --duration-loop: 2.4s;
   --progress-height: 3px;

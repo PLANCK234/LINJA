@@ -465,7 +465,9 @@ EDITABLE = {
     "learning.external": ("learning.external", bool),
     "pet.talk": ("pet.talk", {"off", "sometimes", "often"}),
     "pet.quiz": ("pet.quiz", bool),
-    "pet.character": ("pet.character", {"mochi", "coco"}),  # DESIGN §6: 墨团 or 可可
+    "pet.character": ("pet.character", {"berry", "tide"}),  # DESIGN §6: 莓莓 or 汐汐
+    "pet.sound": ("pet.sound", bool),
+    "pet.volume": ("pet.volume", {20, 40, 60, 80, 100}),
     # ARCHITECTURE §11: how many assignments run side by side (the AI quota goes faster).
     "executor.parallel_runs": ("executor.parallel_runs", {1, 2, 3, 4}),
 }
@@ -508,7 +510,13 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "external": cfg.learning.external,
             "runtimes": _runtimes(),
         },
-        "pet": {"talk": cfg.pet.talk, "quiz": cfg.pet.quiz, "character": cfg.pet.character},
+        "pet": {
+            "talk": cfg.pet.talk,
+            "quiz": cfg.pet.quiz,
+            "character": cfg.pet.character,
+            "sound": cfg.pet.sound,
+            "volume": cfg.pet.volume,
+        },
         "executor": {"parallel_runs": cfg.executor.parallel_runs},
     }
 
@@ -1509,6 +1517,9 @@ def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, A
     cfg = ctx.load_config()
     state.talk_every_s = 0 if focus else pet.TALK_EVERY.get(cfg.pet.talk, 0)
     state.character = cfg.pet.character
+    # DESIGN §6 声音: silent in focus mode and after "安静一会儿".
+    state.sound = cfg.pet.sound and not focus and not pet.is_quiet(conn)
+    state.volume = cfg.pet.volume
     return state.to_dict()
 
 

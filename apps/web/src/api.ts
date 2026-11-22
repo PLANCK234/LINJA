@@ -75,7 +75,9 @@ export type PetState = {
   target: string;
   bubble: { text: string; actions: { label: string; href: string }[]; sticky: boolean } | null;
   talk_every_s: number;
-  character: "mochi" | "coco"; // DESIGN §6: which drawing
+  character: "berry" | "tide"; // DESIGN §6: which drawing
+  sound: boolean; // off in focus mode and after "安静一会儿"
+  volume: number;
 };
 export type PetLine = {
   kind: "tip" | "nudge" | "quiz";
@@ -100,7 +102,7 @@ export type Settings = {
   packs: string[];
   profile: Profile;
   learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
-  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: "mochi" | "coco" };
+  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: "berry" | "tide"; sound: boolean; volume: number };
   executor: { parallel_runs: number };
 };
 

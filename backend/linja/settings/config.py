@@ -185,7 +185,21 @@ class PetSettings:
     # DESIGN §6 说话 (owner, 2026-11-19): the student decides whether and how often.
     talk: str = "sometimes"  # off | sometimes | often
     quiz: bool = True
-    character: str = "mochi"  # DESIGN §6 (owner, 2026-11-21): mochi (墨团) | coco (可可)
+    character: str = "berry"  # DESIGN §6 (owner, 2026-11-22): berry (莓莓) | tide (汐汐)
+    sound: bool = True  # short sound effects, made in the page (DESIGN §6 声音)
+    volume: int = 60  # 20 | 40 | 60 | 80 | 100
+
+
+PET_CHARACTERS = ("berry", "tide")
+
+
+def _pet_settings(raw: dict[str, Any]) -> PetSettings:
+    """墨团 and 可可 were replaced on 2026-11-22 (DESIGN §6); a config that still names
+    them gets the default look instead of a page that draws nothing."""
+    pet = PetSettings(**raw)
+    if pet.character not in PET_CHARACTERS:
+        pet.character = PetSettings.character
+    return pet
 
 
 @dataclass
@@ -232,7 +246,7 @@ def load() -> Config:
         library=LibrarySettings(**raw.get("library", {})),
         learning=LearningSettings(**raw.get("learning", {})),
         profile=Profile(**raw.get("profile", {})),
-        pet=PetSettings(**raw.get("pet", {})),
+        pet=_pet_settings(raw.get("pet", {})),
         executor=ExecutorSettings(**raw.get("executor", {})),
     )
 

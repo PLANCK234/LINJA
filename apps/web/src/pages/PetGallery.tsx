@@ -1,40 +1,50 @@
-import { PetCat, type CatPose, type CatZone } from "../components/PetCat";
-import { PetCoco } from "../components/PetCoco";
+import { PetGirl, type Character, type PetMicro, type PetPose, type PetZone } from "../components/PetGirl";
 
-/* Development only (#/dev/pet, only in the Vite dev server): every pose and
- * mouse reaction of 墨团 and 可可 side by side, for reviewing the design (DESIGN §6). */
+/* Development only (#/dev/pet, only in the Vite dev server): every pose, small action
+ * and mouse reaction of 莓莓 and 汐汐 side by side, for reviewing the design (DESIGN §6). */
 
-const POSES: CatPose[] = ["idle", "sleep", "write", "read", "paper", "watch", "hop", "nod", "question", "wave", "think"];
-const ZONES: CatZone[] = ["head", "face", "belly", "tail", "paw"];
+const POSES: PetPose[] = [
+  "idle", "sleep", "write", "read", "paper", "watch", "hop", "nod", "question", "wave", "think",
+  "coy", "pout", "pat", "cheer", "shy",
+];
+const ZONES: PetZone[] = ["head", "face", "belly", "hair", "hand"];
+const MICROS: PetMicro[] = ["hum", "yawn", "special"];
 
 export function PetGallery() {
+  // #/dev/pet?only=tide shows one character.
+  const only = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("only");
   return (
     <>
-      <Sheet Figure={PetCat} />
-      <Sheet Figure={PetCoco} />
+      {only !== "tide" && <Sheet character="berry" />}
+      {only !== "berry" && <Sheet character="tide" />}
     </>
   );
 }
 
-function Sheet({ Figure }: { Figure: typeof PetCat }) {
-  const PetCat = Figure; // the sheet below draws whichever figure it is given
+function Sheet({ character }: { character: Character }) {
   return (
     <div className="pet-gallery">
       {POSES.map((p) => (
         <figure key={p}>
-          <PetCat pose={p} micro={null} zone={null} look={{ x: 0.4, y: -0.2 }} onZone={() => undefined} />
+          <PetGirl character={character} pose={p} look={{ x: 0.4, y: -0.2 }} />
           <figcaption className="mono small">{p}</figcaption>
         </figure>
       ))}
       {ZONES.map((z) => (
         <figure key={z}>
-          <PetCat pose="idle" micro={null} zone={z} look={{ x: 0, y: 0 }} onZone={() => undefined} />
+          <PetGirl character={character} pose="idle" zone={z} />
           <figcaption className="mono small">zone {z}</figcaption>
         </figure>
       ))}
+      {MICROS.map((m) => (
+        <figure key={m}>
+          <PetGirl character={character} pose="idle" micro={m} />
+          <figcaption className="mono small">{m}</figcaption>
+        </figure>
+      ))}
       <figure>
-        <PetCat pose="idle" micro="yawn" zone={null} look={{ x: 0, y: 0 }} onZone={() => undefined} />
-        <figcaption className="mono small">yawn</figcaption>
+        <PetGirl character={character} pose="idle" badge="sound-off" />
+        <figcaption className="mono small">muted</figcaption>
       </figure>
     </div>
   );

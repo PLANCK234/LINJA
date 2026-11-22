@@ -41,7 +41,9 @@ class PetState:
     target: str = "#/"  # where clicking the pet should go
     bubble: Bubble | None = None
     talk_every_s: int = 0  # how often the pet asks /api/pet/line; 0: it does not talk
-    character: str = "mochi"  # which drawing the page uses (DESIGN §6): mochi | coco
+    character: str = "berry"  # which drawing the page uses (DESIGN §6): berry | tide
+    sound: bool = True  # whether the page plays its short sound effects
+    volume: int = 60
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -197,6 +199,12 @@ def be_quiet(conn: sqlite3.Connection, now: datetime | None = None) -> None:
     _mark(conn, "pet:quiet_until", (now or datetime.now(UTC)) + QUIET_FOR)
 
 
+def is_quiet(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
+    """Within the two hours after "安静一会儿" (no lines and no sound, DESIGN §6)."""
+    quiet = _marked(conn, "pet:quiet_until")
+    return quiet is not None and (now or datetime.now(UTC)) < quiet
+
+
 def gist(body: str, limit: int = 90) -> str:
     """The first sentence of a knowledge point, without its bold labels and maths markers."""
     text = _LABEL.sub("", body.replace("$$", " ").replace("$", ""))
@@ -344,8 +352,7 @@ def next_line(
         return None
     if pet_state(conn, focus, now).bubble is not None:
         return None  # a state bubble is more important; the pet does not talk over it
-    quiet = _marked(conn, "pet:quiet_until")
-    if quiet is not None and now < quiet:
+    if is_quiet(conn, now):
         return None
     last = _marked(conn, "pet:line")
     if last is not None and now - last < timedelta(seconds=every * 0.8):
