@@ -94,6 +94,12 @@
   --pet-pencil: #f2a33a;
   --pet-shadow: rgb(0 0 0 / 0.16);
   --pet-size: 160px;
+  /* Edges (DESIGN §4.1 边框的小巧思): lit from above like paper; one step darker on hover. */
+  --gradient-edge: linear-gradient(180deg, #efefed 0%, #d6d6d3 100%);
+  --gradient-edge-hover: linear-gradient(180deg, #d9d9d6 0%, #a8a8a4 100%);
+  --color-scroll: rgb(0 0 0 / 0.18);
+  --color-scroll-hover: rgb(0 0 0 / 0.38);
+  --scrollbar-size: 10px;
   /* 可可 (DESIGN §6): warm clay hair, ribbon and irises; cream dress; dark brown lines. */
   --coco-hair: #c8643f;
   --coco-hair-dark: #9b4a2b;
@@ -139,6 +145,10 @@
     --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
     --agent-gear: #d4d4d4;
     --highlighter: rgb(180 140 0 / 0.45);
+    --gradient-edge: linear-gradient(180deg, #303030 0%, #1e1e1e 100%);
+    --gradient-edge-hover: linear-gradient(180deg, #5a5a5a 0%, #2e2e2e 100%);
+    --color-scroll: rgb(255 255 255 / 0.18);
+    --color-scroll-hover: rgb(255 255 255 / 0.36);
   }
 }
 
