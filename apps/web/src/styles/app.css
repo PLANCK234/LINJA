@@ -535,8 +535,8 @@ a.button {
 }
 
 /* ---- 莓莓 and 汐汐 (DESIGN §6 形象, 2026-11-22) ----
-   Each character maps the shared part names to her own colours. The page turns the whole
-   picture towards the mouse (inline 3D transform) and shifts the layers (2.5D). */
+   The owner's pictures in two layers (body, head). The page turns the whole picture towards
+   the mouse (inline 3D transform) and shifts the layers (2.5D); the head pivots at the neck. */
 .girl {
   display: block;
   width: 100%;
@@ -547,159 +547,50 @@ a.button {
 
 .girl-berry {
   --g-line: var(--berry-line);
-  --g-hair-hi: var(--berry-hair-hi);
-  --g-hair-lo: var(--berry-hair-lo);
-  --g-iris-lo: var(--berry-iris-lo);
-  --g-iris-hi: var(--berry-iris-hi);
-  --g-hat-hi: var(--berry-hat-hi);
-  --g-hat-lo: var(--berry-hat-lo);
-  --g-cloth-hi: var(--berry-cloth-hi);
-  --g-cloth-lo: var(--berry-cloth-lo);
-  --g-sleeve: var(--berry-sleeve);
 }
 
 .girl-tide {
   --g-line: var(--tide-line);
-  --g-hair-hi: var(--tide-hair-hi);
-  --g-hair-lo: var(--tide-hair-lo);
-  --g-iris-lo: var(--tide-iris-lo);
-  --g-iris-hi: var(--tide-iris-hi);
-  --g-hat-hi: var(--tide-hat-hi);
-  --g-hat-lo: var(--tide-hat-lo);
-  --g-cloth-hi: var(--tide-cloth-hi);
-  --g-cloth-lo: var(--tide-cloth-lo);
-  --g-sleeve: var(--tide-sleeve);
 }
 
-.st-hair-hi { stop-color: var(--g-hair-hi); }
-.st-hair-lo { stop-color: var(--g-hair-lo); }
-.st-skin { stop-color: var(--girl-skin); }
-.st-skin-lo { stop-color: var(--girl-skin-lo); }
-.st-iris-lo { stop-color: var(--g-iris-lo); }
-.st-iris-hi { stop-color: var(--g-iris-hi); }
-.st-hat-hi { stop-color: var(--g-hat-hi); }
-.st-hat-lo { stop-color: var(--g-hat-lo); }
-.st-cloth-hi { stop-color: var(--g-cloth-hi); }
-.st-cloth-lo { stop-color: var(--g-cloth-lo); }
-.st-water-hi { stop-color: var(--tide-water-hi); }
-.st-water-lo { stop-color: var(--tide-water-lo); }
-
-/* Parts filled by a gradient get it from the fill attribute; CSS only draws their lines. */
-.girl-hair,
-.girl-hat-cloth {
-  stroke: var(--g-line);
-  stroke-width: 1.6;
-  stroke-linejoin: round;
+/* Expressions: the three head pictures are stacked; only one shows, switched at once. */
+.girl-face {
+  opacity: 0;
 }
 
-.girl-skin {
-  stroke: var(--g-line);
-  stroke-width: 1.4;
+.girl-face.is-on {
+  opacity: 1;
 }
 
-.girl-palm {
-  fill: var(--girl-skin);
-  stroke-width: 1.2;
+.st-blush {
+  stop-color: var(--girl-blush);
 }
 
-.girl-cloth {
-  stroke: var(--g-line);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-}
-
-.girl-cloth-flat {
-  fill: var(--g-cloth-hi);
-}
-
-.girl-cloth-edge {
-  fill: none;
-  stroke: var(--g-line);
-  stroke-width: 1.2;
-  stroke-linecap: round;
-  opacity: 0.55;
-}
-
-.girl-hair-shine,
-.tide-hat-shine {
-  fill: none;
-  stroke: var(--girl-white);
-  stroke-width: 3;
-  stroke-linecap: round;
-  opacity: 0.6;
-}
-
-.girl-shade {
-  fill: var(--girl-shade);
-}
-
-.girl-eye-white,
-.girl-shine {
-  fill: var(--girl-white);
-}
-
-.girl-pupil {
-  fill: var(--girl-pupil);
-}
-
-.girl-lash {
-  fill: none;
-  stroke: var(--girl-pupil);
-  stroke-width: 2.6;
-  stroke-linecap: round;
-}
-
-.girl-brow {
-  fill: none;
-  stroke: var(--g-line);
-  stroke-width: 1.6;
-  stroke-linecap: round;
+.st-blush-edge {
+  stop-color: var(--girl-blush-clear);
 }
 
 .girl-blush {
-  fill: var(--girl-blush);
-  transform-box: fill-box;
-  transform-origin: center;
-  transition:
-    opacity var(--duration-ui) var(--ease),
-    transform var(--duration-ui) var(--ease);
+  opacity: 0;
+  transition: opacity calc(var(--duration-ui) * 2) var(--ease);
+}
+
+.pose-shy .girl-blush,
+.pose-coy .girl-blush,
+.pose-pat .girl-blush,
+.zone-face .girl-blush {
+  opacity: 1;
 }
 
 .girl-mouth {
   fill: none;
   stroke: var(--girl-mouth);
-  stroke-width: 1.8;
+  stroke-width: 1.6;
   stroke-linecap: round;
 }
 
 .girl-mouth-open {
   fill: var(--girl-mouth);
-}
-
-.girl-sleeve {
-  fill: none;
-  stroke: var(--g-sleeve);
-  stroke-width: 10;
-  stroke-linecap: round;
-}
-
-.girl-sleeve-edge {
-  fill: none;
-  stroke: var(--g-line);
-  stroke-width: 12.6;
-  stroke-linecap: round;
-}
-
-.girl-sock {
-  fill: var(--girl-white);
-  stroke: var(--g-line);
-  stroke-width: 1.2;
-}
-
-.girl-leg {
-  fill: var(--tide-leg);
-  stroke: var(--g-line);
-  stroke-width: 1.2;
 }
 
 .girl-shadow {
@@ -715,80 +606,9 @@ a.button {
   cursor: pointer;
 }
 
-/* 莓莓's own parts. */
-.berry-stripe {
-  fill: none;
-  stroke: var(--berry-stripe);
-  stroke-width: 4.5;
-}
-
-.berry-shoe {
-  fill: var(--berry-shoe);
-  stroke: var(--g-line);
-  stroke-width: 1.4;
-}
-
-.berry-bow-cloth {
-  fill: var(--berry-bow);
-  stroke: var(--g-line);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-}
-
-.berry-dot {
-  fill: var(--berry-dot);
-}
-
-.berry-beret-rim {
-  fill: none;
-  stroke: var(--berry-rim);
-  stroke-width: 5;
-  stroke-linecap: round;
-}
-
-.fx-heart.berry-knot,
-.fx-heart.berry-clip {
-  fill: var(--berry-dot);
-  stroke: var(--g-line);
-  stroke-width: 1.2;
-}
-
-/* 汐汐's own parts. */
-.tide-panel {
-  fill: var(--tide-panel);
-  stroke: var(--g-line);
-  stroke-width: 1.2;
-}
-
-.tide-pearl {
-  fill: var(--tide-pearl);
-  stroke: var(--g-line);
-  stroke-width: 0.8;
-}
-
-.tide-bow,
-.tide-band {
-  fill: var(--tide-band);
-}
-
-.tide-visor {
-  fill: var(--tide-visor);
-}
-
-.tide-badge {
-  fill: var(--tide-badge);
-  stroke: var(--g-line);
-  stroke-width: 1;
-}
-
-.tide-anchor {
-  fill: none;
-  stroke: var(--girl-white);
-  stroke-width: 1.4;
-  stroke-linecap: round;
-}
-
+/* 汐汐's pool. */
 .tide-pool {
+  fill: var(--tide-water-lo);
   stroke: var(--tide-ring);
   stroke-width: 1;
 }
@@ -913,15 +733,13 @@ a.button {
 /* ---- motion: always ---- */
 .girl-all,
 .girl-body,
-.girl-head,
-.girl-front-hair,
-.girl-hat,
-.girl-back-hair,
-.girl-skirt,
-.girl-eye,
-.girl-hand,
-.girl-lock {
+.girl-head {
   transform-box: fill-box;
+}
+
+.girl-head-pivot {
+  transform-box: view-box; /* its origin (the neck) is set inline, in the 200 x 220 space */
+  transition: transform calc(var(--duration-ui) * 2) var(--ease);
 }
 
 .girl-all {
@@ -933,43 +751,23 @@ a.button {
   animation: girl-breathe 2.8s ease-in-out infinite;
 }
 
-/* Face, bangs and hat bob together with the breath. */
-.girl-head,
-.girl-front-hair,
-.girl-hat {
+.girl-head {
   transform-origin: 50% 100%;
   animation: girl-bob 2.8s ease-in-out infinite;
 }
 
-.girl-back-hair,
-.girl-lock {
-  transform-origin: 50% 0;
-  animation: girl-hair 4.2s ease-in-out infinite;
-}
-
-.girl-eye {
-  transform-origin: center;
-}
-
 /* ---- small actions (DESIGN §6 待机) ---- */
-.micro-blink .girl-eye {
-  animation: girl-blink 0.38s ease-in-out;
-}
-
-.micro-tilt .girl-hat {
-  transform-origin: 50% 100%;
+.micro-tilt .girl-head-pivot {
   animation: girl-tilt 1.8s ease-in-out;
 }
 
-.micro-sway .girl-back-hair,
-.micro-sway .girl-lock,
-.zone-hair .girl-back-hair,
-.zone-hair .girl-lock {
-  animation: girl-flick 0.9s ease-in-out 2;
+.micro-sway .girl-all,
+.zone-hair .girl-all {
+  animation: girl-sway 0.9s ease-in-out 2;
 }
 
-.micro-hum .girl-all,
-.micro-look .girl-all {
+.micro-hum .girl-head-pivot,
+.micro-look .girl-head-pivot {
   animation: girl-sway 1.8s ease-in-out;
 }
 
@@ -1008,33 +806,31 @@ a.button {
   animation-duration: 4.4s;
 }
 
-.pose-sleep .girl-head,
-.pose-sleep .girl-front-hair,
-.pose-sleep .girl-hat {
+.pose-sleep .girl-head-pivot {
   animation: girl-doze 4.4s ease-in-out infinite;
 }
 
 .pose-hop .girl-all,
-.pose-cheer .girl-all {
+.pose-cheer .girl-all,
+.zone-hand .girl-all {
   animation: girl-hop 0.66s var(--ease-pop) 3;
 }
 
-.pose-nod .girl-head,
-.pose-nod .girl-front-hair,
-.pose-nod .girl-hat {
+.zone-hand .girl-all {
+  animation-iteration-count: 1;
+}
+
+.pose-nod .girl-head-pivot {
   animation: girl-nod 0.7s ease-in-out 2;
 }
 
-.pose-question .girl-all,
-.pose-think .girl-all {
-  transform: rotate(-4deg);
-  transition: transform calc(var(--duration-ui) * 2) var(--ease);
+.pose-question .girl-head-pivot,
+.pose-think .girl-head-pivot {
+  transform: rotate(-8deg);
 }
 
-.pose-wave .girl-hand-r {
-  transform-box: view-box;
-  transform-origin: 124px 152px;
-  animation: girl-wave 0.5s ease-in-out infinite alternate;
+.pose-wave .girl-all {
+  animation: girl-sway 0.8s ease-in-out 2;
 }
 
 .pose-coy .girl-all {
@@ -1053,27 +849,20 @@ a.button {
   animation: girl-drip 1.6s ease-in infinite;
 }
 
-.pose-shy .girl-blush,
-.zone-face .girl-blush,
-.pose-coy .girl-blush {
-  transform: scale(1.35);
+.pose-shy .girl-head-pivot {
+  transform: rotate(6deg) translateY(2px);
 }
 
-.pose-shy .girl-head,
-.pose-shy .girl-front-hair {
-  transform: translateY(3px);
+.pose-read .girl-head-pivot,
+.pose-write .girl-head-pivot {
+  transform: rotate(4deg) translateY(2px);
 }
 
-.girl-tide.pose-shy .girl-hat {
-  transform: translateY(5px);
-}
-
-.zone-belly .girl-skirt {
-  transform-origin: 50% 0;
+.zone-belly .girl-body {
+  transform-origin: 50% 100%;
   animation: girl-wiggle 0.5s ease-in-out 2;
 }
 
-.pose-write .girl-hand-r,
 .pose-write .prop-pencil {
   animation: girl-scribble 0.5s ease-in-out infinite alternate;
 }
@@ -1151,7 +940,7 @@ a.button {
     transform: scale(1, 1);
   }
   50% {
-    transform: scale(1.015, 1.03);
+    transform: scale(1.01, 1.02);
   }
 }
 
@@ -1161,40 +950,7 @@ a.button {
     transform: translateY(0);
   }
   50% {
-    transform: translateY(-1.5px);
-  }
-}
-
-@keyframes girl-hair {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  50% {
-    transform: rotate(1.2deg);
-  }
-}
-
-@keyframes girl-flick {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  30% {
-    transform: rotate(-3deg);
-  }
-  70% {
-    transform: rotate(3deg);
-  }
-}
-
-@keyframes girl-blink {
-  0%,
-  100% {
-    transform: scaleY(1);
-  }
-  50% {
-    transform: scaleY(0.08);
+    transform: translateY(-1.2px);
   }
 }
 
@@ -1205,7 +961,7 @@ a.button {
   }
   35%,
   65% {
-    transform: rotate(-7deg) translateX(-2px);
+    transform: rotate(-7deg);
   }
 }
 
@@ -1229,17 +985,17 @@ a.button {
   }
   45%,
   60% {
-    transform: scale(0.97, 1.07);
+    transform: scale(0.98, 1.05);
   }
 }
 
 @keyframes girl-doze {
   0%,
   100% {
-    transform: rotate(0deg) translateY(0);
+    transform: rotate(2deg) translateY(1px);
   }
   50% {
-    transform: rotate(4deg) translateY(2px);
+    transform: rotate(7deg) translateY(3px);
   }
 }
 
@@ -1249,7 +1005,7 @@ a.button {
     transform: translateY(0) scale(1, 1);
   }
   15% {
-    transform: translateY(0) scale(1.06, 0.92);
+    transform: translateY(0) scale(1.05, 0.93);
   }
   50% {
     transform: translateY(-16px) scale(0.97, 1.04);
@@ -1262,19 +1018,10 @@ a.button {
 @keyframes girl-nod {
   0%,
   100% {
-    transform: translateY(0);
+    transform: rotate(0deg);
   }
   50% {
-    transform: translateY(4px);
-  }
-}
-
-@keyframes girl-wave {
-  from {
-    transform: rotate(-10deg);
-  }
-  to {
-    transform: rotate(12deg);
+    transform: rotate(5deg) translateY(3px);
   }
 }
 
@@ -1304,13 +1051,13 @@ a.button {
 @keyframes girl-wiggle {
   0%,
   100% {
-    transform: rotate(0deg);
+    transform: skewX(0deg);
   }
   33% {
-    transform: rotate(-4deg);
+    transform: skewX(-3deg);
   }
   66% {
-    transform: rotate(4deg);
+    transform: skewX(3deg);
   }
 }
 
