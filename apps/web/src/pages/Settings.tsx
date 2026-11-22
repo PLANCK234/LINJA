@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
+import { PetCat } from "../components/PetCat";
+import { PetCoco } from "../components/PetCoco";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
@@ -354,6 +356,7 @@ function LearningSection({ s, reload }: { s: Settings; reload: () => void }) {
 /** "桌宠" (DESIGN §6 说话): whether and how often 墨团 talks, and whether it quizzes. */
 function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
   const [note, setNote] = useState<string | null>(null);
+  const name = t(`petSettings.character.${s.pet.character ?? "mochi"}`);
   const save = (changes: Record<string, unknown>) =>
     void api
       .updateSettings(changes)
@@ -366,7 +369,31 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
     <section className="section" aria-labelledby="pet-settings">
       <h2 id="pet-settings">{t("petSettings.title")}</h2>
       <div className="card stack stack-tight">
-        <div className="segmented" role="radiogroup" aria-label={t("petSettings.talk")}>
+        <div className="pet-pick" role="radiogroup" aria-label={t("petSettings.character")}>
+          {(["mochi", "coco"] as const).map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              className="pet-pick-item"
+              aria-checked={s.pet.character === c}
+              onClick={() => save({ "pet.character": c })}
+            >
+              <span className="pet-pick-figure" aria-hidden="true">
+                {c === "coco" ? (
+                  <PetCoco pose="wave" micro={null} zone={null} look={{ x: 0, y: 0 }} onZone={() => undefined} />
+                ) : (
+                  <PetCat pose="wave" micro={null} zone={null} look={{ x: 0, y: 0 }} onZone={() => undefined} />
+                )}
+              </span>
+              <span className="stack stack-tight">
+                <strong>{t(`petSettings.character.${c}`)}</strong>
+                <span className="muted small">{t(`petSettings.character.${c}Hint`)}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="segmented" role="radiogroup" aria-label={t("petSettings.talk", { name })}>
           {(["off", "sometimes", "often"] as const).map((v) => (
             <button key={v} type="button" role="radio" aria-checked={s.pet.talk === v} onClick={() => save({ "pet.talk": v })}>
               {t(`petSettings.talk.${v}`)}
@@ -377,7 +404,7 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
         <label className="check-row">
           <input type="checkbox" checked={s.pet.quiz} onChange={() => save({ "pet.quiz": !s.pet.quiz })} />
           <span className="stack stack-tight">
-            <span>{t("petSettings.quiz")}</span>
+            <span>{t("petSettings.quiz", { name })}</span>
             <span className="muted small">{t("petSettings.quizHint")}</span>
           </span>
         </label>

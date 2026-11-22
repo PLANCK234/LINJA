@@ -41,6 +41,7 @@ class PetState:
     target: str = "#/"  # where clicking the pet should go
     bubble: Bubble | None = None
     talk_every_s: int = 0  # how often the pet asks /api/pet/line; 0: it does not talk
+    character: str = "mochi"  # which drawing the page uses (DESIGN §6): mochi | coco
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

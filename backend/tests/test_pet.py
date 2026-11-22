@@ -177,3 +177,12 @@ def test_talk_pace_is_a_setting(client: TestClient) -> None:
     assert client.get("/api/pet", headers=H).json()["talk_every_s"] == 0
     assert client.get("/api/pet/line", headers=H).json() is None
     assert client.patch("/api/settings", json={"pet.talk": "always"}, headers=H).status_code == 422
+
+
+def test_the_pet_character_is_a_setting(client: TestClient) -> None:
+    """DESIGN §6 (owner, 2026-11-21): 墨团 or 可可; the page draws whichever the backend says."""
+    assert client.get("/api/pet", headers=H).json()["character"] == "mochi"
+    r = client.patch("/api/settings", json={"pet.character": "coco"}, headers=H)
+    assert r.status_code == 200 and r.json()["pet"]["character"] == "coco"
+    assert client.get("/api/pet", headers=H).json()["character"] == "coco"
+    assert client.patch("/api/settings", json={"pet.character": "claude"}, headers=H).status_code == 422

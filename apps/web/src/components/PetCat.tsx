@@ -9,7 +9,7 @@ export type CatMicro = "blink" | "ear" | "wag" | "look" | "yawn" | "stretch" | n
 
 const TAIL = "M150 172 C 194 172, 202 132, 182 116";
 
-function Spark({ x, y, s = 1, className = "" }: { x: number; y: number; s?: number; className?: string }) {
+export function Spark({ x, y, s = 1, className = "" }: { x: number; y: number; s?: number; className?: string }) {
   const r = 7 * s;
   return (
     <path
@@ -19,7 +19,7 @@ function Spark({ x, y, s = 1, className = "" }: { x: number; y: number; s?: numb
   );
 }
 
-function Heart({ x, y, className = "" }: { x: number; y: number; className?: string }) {
+export function Heart({ x, y, className = "" }: { x: number; y: number; className?: string }) {
   return (
     <path
       className={`fx-heart ${className}`}
@@ -28,7 +28,7 @@ function Heart({ x, y, className = "" }: { x: number; y: number; className?: str
   );
 }
 
-function Zed({ x, y, s, className }: { x: number; y: number; s: number; className: string }) {
+export function Zed({ x, y, s, className }: { x: number; y: number; s: number; className: string }) {
   return <path className={`fx-zed ${className}`} d={`M${x} ${y} h${8 * s} l${-8 * s} ${8 * s} h${8 * s}`} />;
 }
 

@@ -4,12 +4,16 @@ import { GlobalStage } from "../components/AgentStage";
 import { TodoItem } from "../components/TodoItem";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
+import { useFlip } from "../useFlip";
 import { Feedback } from "./Feedback";
 
 /** "Today": what needs me, what is due soon, what did the AI finish (DESIGN.md §5).
  * No charts, no usage stats. */
 export function TodayPage() {
   const { data, error, authError, reload } = useData(api.today, []);
+  // Rows slide when one is done or a new one arrives (DESIGN §7 丝滑).
+  const todoList = useFlip<HTMLUListElement>(data?.needs_you.map((x) => x.id).join());
+  const dueList = useFlip<HTMLDivElement>(data?.due_soon.map((x) => `${x.id}:${x.state}`).join());
   if (!data) return <Feedback error={error} authError={authError} />;
 
   const nextDue = data.due_soon[0];
@@ -32,7 +36,7 @@ export function TodayPage() {
         {data.needs_you.length === 0 ? (
           <p className="muted">{t("today.empty.needsYou")}</p>
         ) : (
-          <ul className="group">
+          <ul className="group flip-list" ref={todoList}>
             {data.needs_you.map((todo) => (
               <TodoItem key={todo.id} todo={todo} onDone={done} />
             ))}
@@ -47,9 +51,9 @@ export function TodayPage() {
         {data.due_soon.length === 0 ? (
           <p className="muted">{t("today.empty.dueSoon")}</p>
         ) : (
-          <div className="group">
+          <div className="group flip-list" ref={dueList}>
             {data.due_soon.map((a) => (
-              <a key={a.id} className="row" href={`#/assignments/${a.id}`}>
+              <a key={a.id} data-flip={a.id} className="row" href={`#/assignments/${a.id}`}>
                 <div className="row-main">
                   <span>{a.title}</span>
                   <span className="row-meta">

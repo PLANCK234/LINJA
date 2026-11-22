@@ -18,7 +18,7 @@ export function TodoItem({
   const where = todo.assignment_title ? `${todo.course_code ?? ""} ${todo.assignment_title}` : t("todo.global");
   const blocking = todo.level === "blocking";
   return (
-    <li className="row row-todo">
+    <li className="row row-todo" data-flip={todo.id}>
       <button
         className={`check ${blocking ? "check-blocking" : "check-info"}`}
         type="button"

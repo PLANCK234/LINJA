@@ -75,6 +75,7 @@ export type PetState = {
   target: string;
   bubble: { text: string; actions: { label: string; href: string }[]; sticky: boolean } | null;
   talk_every_s: number;
+  character: "mochi" | "coco"; // DESIGN §6: which drawing
 };
 export type PetLine = {
   kind: "tip" | "nudge" | "quiz";
@@ -99,7 +100,7 @@ export type Settings = {
   packs: string[];
   profile: Profile;
   learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
-  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean };
+  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: "mochi" | "coco" };
   executor: { parallel_runs: number };
 };
 
@@ -571,15 +572,28 @@ const EVENT_TYPES = [
 const listeners = new Set<() => void>();
 let shared: EventSource | null = null;
 let burst: number | undefined;
+let missed = false; // events arrived while the window was hidden
 
 function ensureSource(): void {
   if (shared) return;
   shared = new EventSource(`/api/events?token=${encodeURIComponent(token())}&after=-1`);
   const handler = () => {
+    // A hidden window (tray, minimised) refreshes nothing; it catches up once when shown
+    // again (DESIGN §7 丝滑). A Solver run sends an event every few seconds.
+    if (document.hidden) {
+      missed = true;
+      return;
+    }
     window.clearTimeout(burst);
     // Coalesce bursts of events into one refresh for everyone.
     burst = window.setTimeout(() => listeners.forEach((fn) => fn()), 120);
   };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && missed) {
+      missed = false;
+      listeners.forEach((fn) => fn());
+    }
+  });
   shared.onmessage = handler;
   for (const name of EVENT_TYPES) shared.addEventListener(name, handler);
 }

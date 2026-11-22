@@ -137,12 +137,12 @@
   "pet.quiz.right": "答对了。",
   "pet.quiz.wrong": "不对哦，答案是 {answer}。这道题进了错题本。",
   "petSettings.title": "桌宠",
-  "petSettings.talk": "墨团说话的频率",
+  "petSettings.talk": "{name}说话的频率",
   "petSettings.talk.off": "不说话",
   "petSettings.talk.sometimes": "偶尔",
   "petSettings.talk.often": "常说",
   "petSettings.talkHint": "偶尔约 45 分钟一次，常说约 15 分钟一次。说的是知识点小贴士、学习提醒和小测验；有更要紧的事或专注模式下不插嘴。",
-  "petSettings.quiz": "让墨团偶尔考我一道题",
+  "petSettings.quiz": "让{name}偶尔考我一道题",
   "petSettings.quizHint": "判断题或选择题，在气泡里点一下就能答，计入练习和错题本。",
   "welcome.step": "第 {n} 步，共 {total} 步",
   "welcome.next": "下一步",
@@ -490,5 +490,10 @@
   "work.run_revising": "在最新一版上按对话修改",
   "work.older": "更早的 {n} 步没有显示",
   "work.collapseLog": "收起工作记录",
-  "error.authShell": "正在重新连接 LINJA…如果一直停在这里，从托盘菜单点“打开 LINJA”。"
+  "error.authShell": "正在重新连接 LINJA…如果一直停在这里，从托盘菜单点“打开 LINJA”。",
+  "petSettings.character": "桌宠形象",
+  "petSettings.character.mochi": "墨团",
+  "petSettings.character.mochiHint": "圆滚滚的黑白小猫",
+  "petSettings.character.coco": "可可",
+  "petSettings.character.cocoHint": "暖陶土色头发的 Q 版少女"
 }

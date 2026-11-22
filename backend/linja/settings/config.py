@@ -185,6 +185,7 @@ class PetSettings:
     # DESIGN §6 说话 (owner, 2026-11-19): the student decides whether and how often.
     talk: str = "sometimes"  # off | sometimes | often
     quiz: bool = True
+    character: str = "mochi"  # DESIGN §6 (owner, 2026-11-21): mochi (墨团) | coco (可可)
 
 
 @dataclass

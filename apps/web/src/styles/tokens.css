@@ -94,6 +94,17 @@
   --pet-pencil: #f2a33a;
   --pet-shadow: rgb(0 0 0 / 0.16);
   --pet-size: 160px;
+  /* 可可 (DESIGN §6): warm clay hair, ribbon and irises; cream dress; dark brown lines. */
+  --coco-hair: #c8643f;
+  --coco-hair-dark: #9b4a2b;
+  --coco-skin: #ffe9de;
+  --coco-dress: #fbf5ea;
+  --coco-fold: #e6dccb;
+  --coco-line: #3b2a24;
+  --coco-iris: #d98a3d;
+  --coco-ribbon: #d8734c;
+  --coco-shoe: #4a3a33;
+  --coco-mouth: #c55a4f;
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1); /* small overshoot for presses and wins (DESIGN §7) */
   --duration-loop: 2.4s;
   --progress-height: 3px;

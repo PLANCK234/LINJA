@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type PetLine, type PetState } from "../api";
 import { PetCat, type CatMicro, type CatPose, type CatZone } from "../components/PetCat";
+import { PetCoco } from "../components/PetCoco";
 import { Rich } from "../components/Rich";
 import { t } from "../i18n";
 import { useData } from "../useData";
@@ -227,7 +228,8 @@ export function PetPage() {
         draggable={false}
         aria-label={t(`pet.state.${data.state}`)}
       >
-        <PetCat
+        <Figure
+          character={data.character}
           pose={pose}
           micro={micro}
           zone={zone}
@@ -298,4 +300,9 @@ function LineBubble({
       )}
     </div>
   );
+}
+
+/** 墨团 or 可可 (DESIGN §6): the same poses and zones, drawn differently. */
+function Figure({ character, ...props }: { character: "mochi" | "coco" } & Parameters<typeof PetCat>[0]) {
+  return character === "coco" ? <PetCoco {...props} /> : <PetCat {...props} />;
 }
