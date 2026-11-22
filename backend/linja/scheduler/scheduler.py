@@ -109,6 +109,7 @@ class Scheduler:
         """Each course's files sorted by the current name rules, once per rules version
         (REQUIREMENTS §4.9 名字说了算). Offline: an expired Canvas login must not keep a
         library in its old categories."""
+        from linja.learning.batches import retire_extra_questions
         from linja.library.catalog import RULES_VERSION
         from linja.library.sync import tidy_library
 
@@ -119,6 +120,8 @@ class Scheduler:
                 continue
             try:
                 n = tidy_library(conn, course)
+                # Then the questions those files and earlier batches left over the caps.
+                n += retire_extra_questions(conn, int(course["id"]))
             except OSError as err:  # a locked file: try again next tick
                 record_event(conn, "library_tidy_failed", "course", course["id"], error=str(err)[:200])
                 continue

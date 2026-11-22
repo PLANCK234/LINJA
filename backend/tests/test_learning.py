@@ -110,10 +110,12 @@ def _course_with_library(conn: sqlite3.Connection, tmp_path: Path) -> tuple[int,
 
 
 def test_question_targets_adapt() -> None:
+    """2026-11-21: 2 or 3 per point, one more when it matters, never above the cap."""
     assert batches.question_target(1, 0.0, False) == 2
-    assert batches.question_target(3, 0.0, False) == 4
-    assert batches.question_target(3, 0.5, False) == 5
-    assert batches.question_target(2, 0.0, True) == 4
+    assert batches.question_target(3, 0.0, False) == 3
+    assert batches.question_target(3, 0.5, False) == 4
+    assert batches.question_target(2, 0.0, True) == 3
+    assert batches.question_target(3, 0.5, True, scale=1.5) == batches.MAX_QUESTIONS_PER_POINT
 
 
 def test_batch_builds_points_and_adaptive_questions(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -129,7 +131,7 @@ def test_batch_builds_points_and_adaptive_questions(conn: sqlite3.Connection, tm
             "GROUP BY kp.id"
         ).fetchall()
     )
-    assert counts == {"Merge sort": 4, "Stability": 2}  # importance 3 -> 4, importance 1 -> 2
+    assert counts == {"Merge sort": 3, "Stability": 2}  # importance 3 -> 3, importance 1 -> 2 (2026-11-21)
     page = conn.execute("SELECT learned_hash, content_hash FROM course_file WHERE title = 'Week 1 overview'").fetchone()
     assert page["learned_hash"] == page["content_hash"]
     kdir = Path(conn.execute("SELECT dir FROM course").fetchone()[0]) / "知识库"

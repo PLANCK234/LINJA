@@ -190,6 +190,8 @@ def test_friction_points_get_low_effort_questions(conn: sqlite3.Connection, tmp_
         return real(prompt, schema)
 
     chat.complete = spy  # type: ignore[method-assign]
+    # Room under the per-point cap (MAX_QUESTIONS_PER_POINT), so the batch asks for more.
+    conn.execute("UPDATE question SET retired = 1 WHERE id != ?", (short,))
     batches.run_batch(conn, batches.request(conn, course_id, "user", []), chat)
     asked = [p for p in prompts_seen if "count:" in p]
     assert asked and "mostly true_false and fill" in asked[0]
@@ -413,7 +415,7 @@ def test_main_plans_the_batch_under_guard_rails(conn: sqlite3.Connection, tmp_pa
     counts = [n for _, n in conn.execute(
         "SELECT kp.title, COUNT(q.id) FROM knowledge_point kp JOIN question q ON q.knowledge_point_id = kp.id "
         "WHERE kp.title = 'Merge sort' GROUP BY kp.id")]  # fmt: skip
-    assert counts == [6]  # importance 3 -> 4, times the clamped factor 1.5
+    assert counts == [4]  # importance 3 -> 3, times the clamped factor 1.5, capped at 4 per point
 
 
 def test_without_main_everything_is_processed(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -606,3 +608,75 @@ def test_coursework_from_main_is_neither_stored_nor_shown(conn: sqlite3.Connecti
     )
     shown = practice.upcoming_exams(conn, datetime(2098, 12, 30, tzinfo=UTC), course_id, days=30)
     assert [e["title"] for e in shown] == ["期中考试"]
+
+
+def test_each_lecture_has_bounded_points_and_questions(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """REQUIREMENTS §4.10 每一讲都出题 (owner, 2026-11-21): one file must not take the batch,
+    and asking again and again never piles questions onto the same point."""
+    course_id, changed = _course_with_library(conn, tmp_path)
+    many = [
+        {"chapter": "Sorting", "title": f"Point {i}", "body": "x", "importance": 3 if i < 3 else 1, "source": "x"}
+        for i in range(10)
+    ]
+    chat = FakeCoach(points=many)
+    batches.run_batch(conn, batches.request(conn, course_id, "materials_changed", changed), chat)
+    per_file = [r[0] for r in conn.execute("SELECT COUNT(*) FROM knowledge_point GROUP BY source_file_id")]
+    assert per_file and max(per_file) <= batches.MAX_POINTS_PER_FILE
+    kept = {r[0] for r in conn.execute("SELECT title FROM knowledge_point")}
+    assert {"Point 0", "Point 1", "Point 2"} <= kept  # the most important survive the cap
+    for _ in range(3):
+        batches.run_batch(conn, batches.request(conn, course_id, "user", []), chat)
+    worst = max(
+        r[0] for r in conn.execute("SELECT COUNT(*) FROM question WHERE retired = 0 GROUP BY knowledge_point_id")
+    )
+    assert worst <= batches.MAX_QUESTIONS_PER_POINT
+    # Only slides are learned from: nothing from the syllabus or other resources.
+    sources = {
+        r[0]
+        for r in conn.execute(
+            "SELECT f.category FROM knowledge_point kp JOIN course_file f ON f.id = kp.source_file_id"
+        )
+    }
+    assert sources <= batches.LEARN_CATEGORIES
+
+
+def test_extra_questions_retire_but_open_mistakes_stay(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    course_id, changed = _course_with_library(conn, tmp_path)
+    batches.run_batch(conn, batches.request(conn, course_id, "materials_changed", changed), FakeCoach())
+    point = conn.execute("SELECT id FROM knowledge_point WHERE title = 'Merge sort'").fetchone()[0]
+
+    def add(pid: int, stem: str) -> int:
+        return int(
+            conn.execute(
+                "INSERT INTO question (course_id, knowledge_point_id, kind, stem, answer, created_at) "
+                "VALUES (?, ?, 'fill', ?, 'x', 'x')",
+                (course_id, pid, stem),
+            ).lastrowid
+        )
+
+    extra = [add(point, f"Extra {i} ____") for i in range(6)]
+    conn.execute(
+        "INSERT INTO review_item (question_id, stage, due_at, streak, graduated, cause, analysis, updated_at) "
+        "VALUES (?, 0, '2099-01-01T00:00:00Z', 0, 0, 'misconception', '', 'x')",
+        (extra[-1],),
+    )
+    # A point taken from a file that is not slides (sorted before the 2026-11-21 rules).
+    other_file = conn.execute("SELECT id FROM course_file WHERE kind = 'file' LIMIT 1").fetchone()[0]
+    conn.execute("UPDATE course_file SET category = 'other' WHERE id = ?", (other_file,))
+    admin = int(
+        conn.execute(
+            "INSERT INTO knowledge_point (course_id, chapter, title, body, importance, source_file_id, source_hint, "
+            "created_at, updated_at) VALUES (?, 'Admin', 'Grading', 'x', 1, ?, '', 'x', 'x')",
+            (course_id, other_file),
+        ).lastrowid
+    )
+    admin_q = add(admin, "Grading weight ____")
+
+    assert batches.retire_extra_questions(conn, course_id) > 0
+    active = {
+        r[0] for r in conn.execute("SELECT id FROM question WHERE knowledge_point_id = ? AND retired = 0", (point,))
+    }
+    assert len(active) == batches.MAX_QUESTIONS_PER_POINT
+    assert extra[-1] in active  # still in the open mistake book
+    assert conn.execute("SELECT retired FROM question WHERE id = ?", (admin_q,)).fetchone()[0] == 1
+    assert batches.retire_extra_questions(conn, course_id) == 0
