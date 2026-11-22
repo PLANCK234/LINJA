@@ -516,5 +516,7 @@
   "courses.note.download": "已开始下载 {code} 的资料，下载好的文件会出现在资料库里。",
   "courses.note.learn": "已交给 Coach 整理 {code}，整理好后知识库和题目会更新。",
   "courses.note.hidden": "已隐藏 {code}，在右下角的历史课程里可以恢复。",
-  "courses.note.pinned": "已把 {code} 加入当前课程。"
+  "courses.note.pinned": "已把 {code} 加入当前课程。",
+  "pet.quiz.expand": "放大看完整题目",
+  "pet.quiz.collapse": "收起"
 }

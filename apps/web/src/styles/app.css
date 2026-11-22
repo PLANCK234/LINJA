@@ -3551,3 +3551,64 @@ div.course-card.is-dragging {
 .msg > div {
   min-width: 0;
 }
+
+/* ---- a quiz in the pet bubble can open to the whole pet window (2026-11-22) ---- */
+.pet-expand {
+  position: absolute;
+  top: var(--space-1);
+  right: calc(var(--space-2) + var(--space-5));
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-tag);
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.pet-expand svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.pet-expand:hover,
+.pet-expand[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+
+.pet-line:has(.pet-expand) {
+  padding-right: calc(var(--space-6) + var(--space-5));
+}
+
+/* Collapsed: a long question fades out instead of being cut mid-line. */
+.pet-stem.is-clipped {
+  mask-image: linear-gradient(180deg, black 70%, transparent);
+  cursor: zoom-in;
+}
+
+.pet > .pet-bubble.is-wide {
+  left: var(--space-2);
+  right: var(--space-2);
+  top: var(--space-2);
+  bottom: var(--space-2);
+  max-width: none;
+  max-height: none;
+  z-index: 3;
+}
+
+.pet-bubble.is-wide .pet-stem {
+  max-height: none;
+  mask-image: none;
+  font-size: var(--font-size-md);
+}
+
+.pet-options .button {
+  white-space: normal;
+  height: auto;
+}

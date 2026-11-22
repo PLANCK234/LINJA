@@ -258,17 +258,34 @@ function LineBubble({
   onClose: () => void;
 }) {
   const quiz = line.quiz;
+  // A question longer than the bubble opens to the whole pet window (owner, 2026-11-22:
+  // a cut-off question cannot be answered).
+  const [wide, setWide] = useState(false);
   return (
-    <div className={`pet-bubble pet-line pet-line-${line.kind}`} role="status">
+    <div className={`pet-bubble pet-line pet-line-${line.kind}${wide ? " is-wide" : ""}`} role="status">
       <button className="pet-close" type="button" aria-label={t("pet.dismiss")} onClick={onClose}>
         ×
       </button>
+      {quiz && (
+        <button
+          className="pet-expand"
+          type="button"
+          aria-label={t(wide ? "pet.quiz.collapse" : "pet.quiz.expand")}
+          title={t(wide ? "pet.quiz.collapse" : "pet.quiz.expand")}
+          aria-expanded={wide}
+          onClick={() => setWide((w) => !w)}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M3 3.5h10a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H8l-3 2.5V11H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
+          </svg>
+        </button>
+      )}
       {quiz ? (
         <>
           <span className="muted small">
             <RichInline text={line.text} />
           </span>
-          <Rich className="pet-stem" text={quiz.stem} />
+          <QuizStem text={quiz.stem} wide={wide} onOpen={() => setWide(true)} />
           {answered ? (
             <p className={answered.correct ? "pet-right" : "pet-wrong"}>
               {answered.correct
@@ -309,4 +326,25 @@ function LineBubble({
 /** 墨团 or 可可 (DESIGN §6): the same poses and zones, drawn differently. */
 function Figure({ character, ...props }: { character: "mochi" | "coco" } & Parameters<typeof PetCat>[0]) {
   return character === "coco" ? <PetCoco {...props} /> : <PetCat {...props} />;
+}
+
+/** The question in the bubble. When it does not fit, it fades out and a click opens the
+ * whole question (the expand button does the same). */
+function QuizStem({ text, wide, onOpen }: { text: string; wide: boolean; onOpen: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    setClipped(!wide && !!el && el.scrollHeight > el.clientHeight + 1);
+  }, [text, wide]);
+  return (
+    <div
+      ref={ref}
+      className={`pet-stem${clipped ? " is-clipped" : ""}`}
+      onClick={clipped ? onOpen : undefined}
+      title={clipped ? t("pet.quiz.expand") : undefined}
+    >
+      <Rich text={text} />
+    </div>
+  );
 }
