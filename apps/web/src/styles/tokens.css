@@ -81,7 +81,7 @@
   --pdf-height: 78vh;
   --study-chat-width: 420px;
   /* The desk pet (DESIGN §6 形象, 2026-11-22): shared parts, then 莓莓 and 汐汐. */
-  --pet-size: 176px;
+  --pet-size: 212px; /* 1.2x the first size (owner, 2026-11-22) */
   --girl-white: #ffffff;
   --girl-skin: #fff1ea;
   --girl-skin-lo: #ffd8cb;

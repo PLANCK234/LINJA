@@ -294,7 +294,7 @@ pub fn show_pet(app: &AppHandle) {
         // Browser data lives with LINJA's data (LINJA_HOME), not in the system profile.
         .data_directory(webview_data_dir())
         .title("LINJA")
-        .inner_size(320.0, 400.0) // room for a bubble above the cat (DESIGN §6)
+        .inner_size(360.0, 460.0) // the 1.2x pet plus room for a bubble above it (DESIGN §6)
         .transparent(true)
         .decorations(false)
         .shadow(false)
