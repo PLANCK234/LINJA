@@ -100,6 +100,7 @@
   --color-scroll: rgb(0 0 0 / 0.18);
   --color-scroll-hover: rgb(0 0 0 / 0.38);
   --scrollbar-size: 10px;
+  --color-scrim: rgb(0 0 0 / 0.18); /* behind a side sheet */
   /* 可可 (DESIGN §6): warm clay hair, ribbon and irises; cream dress; dark brown lines. */
   --coco-hair: #c8643f;
   --coco-hair-dark: #9b4a2b;
@@ -149,6 +150,7 @@
     --gradient-edge-hover: linear-gradient(180deg, #5a5a5a 0%, #2e2e2e 100%);
     --color-scroll: rgb(255 255 255 / 0.18);
     --color-scroll-hover: rgb(255 255 255 / 0.36);
+    --color-scrim: rgb(0 0 0 / 0.5);
   }
 }
 

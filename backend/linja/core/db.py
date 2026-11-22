@@ -416,8 +416,18 @@ CREATE TABLE course_chat (
 CREATE INDEX idx_course_chat ON course_chat(course_id)
 """
 
+# v10: the course list (DESIGN 课程列表的交互, 2026-11-21): current or past term, hidden, added back
+# from history, and the student's own order.
+SCHEMA_V10 = """
+ALTER TABLE course ADD COLUMN current INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE course ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE course ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE course ADD COLUMN sort_order INTEGER
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
+    SCHEMA_V10,
 ]  # fmt: skip
 
 

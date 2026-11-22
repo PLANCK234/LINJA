@@ -1,63 +1,77 @@
 import { Rich } from "../components/Rich";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, inShell, type Course, type Exam, type Knowledge, type Library, type Question, type WeeklyPack } from "../api";
+import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
 import { OpenFolder } from "../components/OpenFolder";
 import { openFile } from "../viewer";
 import { localDate, localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
-/** Course cards: library, knowledge base and what is due for review (DESIGN "课程"). */
+/** Course cards by term (DESIGN "课程", 课程列表的交互): click opens the course window,
+ * a long press reorders, right click shows the actions, history holds earlier terms. */
 export function CoursesPage() {
-  const { data, error, authError } = useData(api.courses, []);
+  const { data, error, authError, reload } = useData(api.courses, []);
+  const [menu, setMenu] = useState<{ course: Course; x: number; y: number } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
   if (!data) return <Feedback error={error} authError={authError} />;
+  const groups = byTerm(data);
+  const saveOrder = (term: string, ids: number[]) => {
+    // The whole list in its new order: this term reordered, the others as they were.
+    const all = groups.flatMap((g) => (g.term === term ? ids : g.items.map((c) => c.id)));
+    void api.orderCourses(all).then(reload);
+  };
+  const openMenu = (course: Course, x: number, y: number) => setMenu({ course, x, y });
   return (
     <div>
       <h1>{t("courses.title")}</h1>
       <p className="summary">{t("courses.summary")}</p>
+      {note && (
+        <p className="notice" role="status">
+          {note}
+        </p>
+      )}
       {data.length === 0 ? (
         <p className="muted section">{t("courses.empty")}</p>
       ) : (
-        <div className="course-grid section">
-          {data.map((c) => (
-            <CourseCard key={c.id} c={c} />
-          ))}
-        </div>
+        groups.map((g) => (
+          <section key={g.term} className="section stack stack-tight" aria-label={g.term || t("courses.noTerm")}>
+            <h2 className="term-head">{g.term || t("courses.noTerm")}</h2>
+            <SortableCourses courses={g.items} onOrder={(ids) => saveOrder(g.term, ids)} onMenu={openMenu} />
+          </section>
+        ))
+      )}
+      {/* Overlays live on <body>: the page's entrance animation (a transform) would otherwise
+          make "position: fixed" relative to the page instead of the window. */}
+      {createPortal(
+        <>
+          <button className="history-fab button" type="button" onClick={() => setHistoryOpen(true)}>
+            {t("courses.history")}
+          </button>
+          {historyOpen && <HistoryPanel onClose={closeHistory} onMenu={openMenu} onChanged={reload} />}
+          {menu && (
+            <CourseMenu
+              course={menu.course}
+              x={menu.x}
+              y={menu.y}
+              onClose={closeMenu}
+              onDone={(n) => {
+                setNote(n);
+                reload();
+              }}
+            />
+          )}
+        </>,
+        document.body,
       )}
     </div>
   );
 }
 
-function CourseCard({ c }: { c: Course }) {
-  return (
-    <a className="card course-card" href={`#/courses/${c.id}`}>
-      <span className="muted small">{c.term}</span>
-      <h2>{c.code}</h2>
-      <span className="muted">{c.name}</span>
-      <div className="stats">
-        <Stat value={c.files} label={t("courses.stat.files")} />
-        <Stat value={c.points} label={t("courses.stat.points")} />
-        <Stat value={c.questions} label={t("courses.stat.questions")} />
-        <Stat value={c.reviews_due} label={t("courses.stat.reviews")} />
-      </div>
-      {c.learning === "running" || c.learning === "pending" ? (
-        <span className="status">
-          <span className="dot dot-filled dot-breathing" aria-hidden="true" />
-          {t("courses.learning")}
-        </span>
-      ) : null}
-    </a>
-  );
-}
-
-function Stat({ value, label }: { value: number; label: string }) {
-  return (
-    <span className="stat">
-      <span className="stat-value">{value}</span>
-      <span className="muted small">{label}</span>
-    </span>
-  );
-}
 
 const TABS = ["library", "knowledge", "practice", "mistakes"] as const;
 type Tab = (typeof TABS)[number];

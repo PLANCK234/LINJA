@@ -949,20 +949,49 @@ def _learning_planner(ctx: Context, conn: sqlite3.Connection, cfg: cfgmod.Config
     return plan
 
 
-def courses(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Course cards (DESIGN "课程"): library size, knowledge points, questions due."""
+_CURRENT = "(c.current = 1 OR c.pinned = 1) AND c.hidden = 0"
+
+
+def courses(conn: sqlite3.Connection, history: bool = False) -> list[dict[str, Any]]:
+    """Course cards (DESIGN "课程", 课程列表的交互): library size, knowledge points, questions
+    due. ``history``: the other courses, earlier terms and hidden ones."""
+    where = f"NOT ({_CURRENT})" if history else _CURRENT
     rows = conn.execute(
-        "SELECT c.id, c.name, c.code, c.term, "
+        "SELECT c.id, c.name, c.code, c.term, c.current, c.hidden, c.pinned, "
         "(SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id AND f.path IS NOT NULL) AS files, "
         "(SELECT COUNT(*) FROM knowledge_point k WHERE k.course_id = c.id) AS points, "
         "(SELECT COUNT(*) FROM question q WHERE q.course_id = c.id AND q.retired = 0) AS questions, "
         "(SELECT COUNT(*) FROM review_item ri JOIN question q ON q.id = ri.question_id "
         " WHERE q.course_id = c.id AND ri.graduated = 0 AND ri.due_at <= ?) AS reviews_due, "
         "(SELECT status FROM learning_batch b WHERE b.course_id = c.id ORDER BY b.id DESC LIMIT 1) AS learning "
-        "FROM course c ORDER BY c.term DESC, c.code",
+        f"FROM course c WHERE {where} "
+        "ORDER BY c.sort_order IS NULL, c.sort_order, c.term DESC, c.code",
         (activity.now_iso(),),
     )
     return [dict(r) for r in rows]
+
+
+def order_courses(conn: sqlite3.Connection, ids: list[int]) -> list[dict[str, Any]]:
+    """The student's own order (DESIGN 课程列表的交互: drag to reorder)."""
+    known = {int(r[0]) for r in conn.execute("SELECT id FROM course")}
+    if not ids or len(set(ids)) != len(ids) or not set(ids) <= known:
+        raise ValueError("ids must be distinct existing course ids")
+    for n, cid in enumerate(ids):
+        conn.execute("UPDATE course SET sort_order = ? WHERE id = ?", (n, cid))
+    db.record_event(conn, "courses_reordered", count=len(ids))
+    return courses(conn)
+
+
+def set_course_flag(conn: sqlite3.Connection, course_id: int, flag: str, value: bool) -> dict[str, Any]:
+    """Hide a course, or add a history course to the current list (``pinned``)."""
+    if flag not in ("hidden", "pinned"):
+        raise ValueError(f"unknown flag {flag!r}")
+    _course(conn, course_id)
+    conn.execute(f"UPDATE course SET {flag} = ? WHERE id = ?", (int(value), course_id))
+    if flag == "pinned" and value:
+        conn.execute("UPDATE course SET hidden = 0 WHERE id = ?", (course_id,))  # added back: shown
+    db.record_event(conn, "course_list_changed", "course", course_id, flag=flag, value=value)
+    return {"current": courses(conn), "history": courses(conn, history=True)}
 
 
 def _course(conn: sqlite3.Connection, course_id: int) -> sqlite3.Row:

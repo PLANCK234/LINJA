@@ -117,8 +117,57 @@ pub fn show_dashboard(app: &AppHandle, route: &str) {
         )
         .on_navigation(intercept_open(app.clone()))
         .build();
-    if let Err(err) = built {
-        notify::send(app, &format!("{err}"));
+    match built {
+        Ok(window) => blend_new_window(&window),
+        Err(err) => notify::send(app, &format!("{err}")),
+    }
+}
+
+/// DESIGN §4.1 (owner, 2026-11-21): the system title bar keeps its controls, but takes the
+/// page's colours, so a white bar no longer sits on the off-white page. Windows 11 DWM
+/// attributes; older Windows ignores them. Values checked in the windows 0.62 bindings
+/// (Graphics::Dwm): DWMWA_BORDER_COLOR 34, DWMWA_CAPTION_COLOR 35, DWMWA_TEXT_COLOR 36.
+pub fn blend_title_bar(window: &tauri::Window) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        set_title_bar_colours(hwnd.0, matches!(window.theme(), Ok(tauri::Theme::Dark)));
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
+fn blend_new_window(window: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        set_title_bar_colours(hwnd.0, matches!(window.theme(), Ok(tauri::Theme::Dark)));
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
+#[cfg(windows)]
+fn set_title_bar_colours(hwnd: *mut core::ffi::c_void, dark: bool) {
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            attribute: u32,
+            value: *const core::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+    // COLORREF is 0x00BBGGRR. DESIGN §2: page background, text, divider.
+    let colours: [(u32, u32); 3] = if dark {
+        [(35, 0x000A_0A0A), (36, 0x00FA_FAFA), (34, 0x0026_2626)]
+    } else {
+        [(35, 0x00F4_F5F5), (36, 0x000A_0A0A), (34, 0x00E5_E5E5)]
+    };
+    for (attribute, colour) in colours {
+        // SAFETY: a live window handle and a 4-byte COLORREF that outlives the call; a
+        // failure (older Windows) only leaves the system colours in place.
+        unsafe {
+            DwmSetWindowAttribute(hwnd, attribute, (&colour as *const u32).cast(), 4);
+        }
     }
 }
 
@@ -156,8 +205,9 @@ pub fn show_course(app: &AppHandle, course_id: u64) {
         .min_inner_size(420.0, 520.0)
         .on_navigation(intercept_open(app.clone()))
         .build();
-    if let Err(err) = built {
-        notify::send(app, &format!("{err}"));
+    match built {
+        Ok(window) => blend_new_window(&window),
+        Err(err) => notify::send(app, &format!("{err}")),
     }
 }
 

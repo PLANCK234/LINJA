@@ -67,6 +67,14 @@ class PracticeBody(BaseModel):
     time_limit_min: int = Field(default=0, ge=0, le=600)
 
 
+class CourseOrderBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class FlagBody(BaseModel):
+    value: bool
+
+
 class ChatBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
@@ -327,6 +335,23 @@ def create_app(
     @app.get("/api/courses", dependencies=[Auth])
     def courses(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
         return services.courses(c)
+
+    # The course list (ARCHITECTURE §13 课程列表): history, order, hide, add back.
+    @app.get("/api/courses/history", dependencies=[Auth])
+    def course_history(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.courses(c, history=True)
+
+    @app.post("/api/courses/order", dependencies=[Auth])
+    def course_order(body: CourseOrderBody, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.order_courses(c, body.ids))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/hidden", dependencies=[Auth])
+    def course_hidden(course_id: int, body: FlagBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.set_course_flag(c, course_id, "hidden", body.value))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/pinned", dependencies=[Auth])
+    def course_pinned(course_id: int, body: FlagBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.set_course_flag(c, course_id, "pinned", body.value))  # type: ignore[no-any-return]
 
     @app.get("/api/courses/{course_id}/library", dependencies=[Auth])
     def course_library(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:

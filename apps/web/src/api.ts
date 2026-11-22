@@ -141,6 +141,9 @@ export type Course = {
   questions: number;
   reviews_due: number;
   learning: string | null;
+  current: number; // 1: this term (DESIGN 课程列表的交互)
+  hidden: number;
+  pinned: number; // an earlier-term course added back to the list
 };
 
 export type LibraryFile = {
@@ -421,6 +424,12 @@ export const api = {
     return URL.createObjectURL(await res.blob());
   },
   courses: () => call<Course[]>("GET", "/api/courses"),
+  courseHistory: () => call<Course[]>("GET", "/api/courses/history"),
+  orderCourses: (ids: number[]) => call<Course[]>("POST", "/api/courses/order", { ids }),
+  setCourseHidden: (id: number, value: boolean) =>
+    call<{ current: Course[]; history: Course[] }>("POST", `/api/courses/${id}/hidden`, { value }),
+  setCoursePinned: (id: number, value: boolean) =>
+    call<{ current: Course[]; history: Course[] }>("POST", `/api/courses/${id}/pinned`, { value }),
   courseSlides: (courseId: number) => call<Slide[]>("GET", `/api/courses/${courseId}/slides`),
   courseChat: (courseId: number) => call<CourseChatMessage[]>("GET", `/api/courses/${courseId}/chat`),
   // slide_id: the slide open next to the chat; the Coach reads it first (ARCHITECTURE §13).
@@ -535,6 +544,8 @@ const EVENT_TYPES = [
   "learning_started",
   "library_changed",
   "library_tidy_failed",
+  "courses_reordered",
+  "course_list_changed",
   "questions_retired",
   "mine_changed",
   "mine_seeded",

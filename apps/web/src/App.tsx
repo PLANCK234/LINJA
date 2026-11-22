@@ -76,7 +76,6 @@ export function App() {
     <div className="shell">
       <nav className="nav" aria-label="LINJA">
         <span className="nav-brand">
-          <img className="nav-logo" src="/app-icon.png" alt="" />
           LINJA
         </span>
         {NAV.map((n) => (

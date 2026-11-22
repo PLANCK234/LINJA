@@ -81,7 +81,7 @@ def render_assignment_md(a: dict[str, Any], course_code: str, text: str) -> str:
     return "\n".join(lines)
 
 
-def _upsert_course(conn: sqlite3.Connection, c: dict[str, Any], root: Path) -> sqlite3.Row:
+def _upsert_course(conn: sqlite3.Connection, c: dict[str, Any], root: Path, current: bool = True) -> sqlite3.Row:
     ext_id = str(c["id"])
     term = (c.get("term") or {}).get("name") or ""
     code = c.get("course_code") or c.get("name") or ext_id
@@ -90,14 +90,46 @@ def _upsert_course(conn: sqlite3.Connection, c: dict[str, Any], root: Path) -> s
     # documents start_at on the course and, with include[]=term, on the term.
     start_at = _utc(c.get("start_at") or (c.get("term") or {}).get("start_at"))
     conn.execute(
-        "INSERT INTO course (source, external_id, name, code, term, dir, start_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "INSERT INTO course (source, external_id, name, code, term, dir, start_at, current) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (source, external_id) DO UPDATE SET name = excluded.name, code = excluded.code, "
-        "term = excluded.term, start_at = excluded.start_at",
-        (SOURCE, ext_id, c.get("name") or code, code, term, str(cdir), start_at),
+        "term = excluded.term, start_at = excluded.start_at, current = excluded.current",
+        (SOURCE, ext_id, c.get("name") or code, code, term, str(cdir), start_at, int(current)),
     )
     row = conn.execute("SELECT * FROM course WHERE source = ? AND external_id = ?", (SOURCE, ext_id)).fetchone()
     assert row is not None
     return row
+
+
+def _sync_past_courses(
+    conn: sqlite3.Connection,
+    client: CanvasClient,
+    workspace: Path,
+    active: set[str],
+    lib: LibraryOptions,
+    report: SyncReport,
+) -> None:
+    """History courses (ARCHITECTURE §13 课程列表): listed only; no assignments; their
+    library syncs once the student adds one back to the current list. A failure here
+    never fails the sync (except an expired login, which the caller reports)."""
+    try:
+        past = client.list_past_courses()
+    except CanvasError as err:
+        if err.kind is ErrorKind.AUTH:
+            raise
+        report.problems.append(f"history courses: {err}")
+        return
+    for c in past:
+        if str(c["id"]) in active:
+            continue
+        course = _upsert_course(conn, c, workspace, current=False)
+        if not course["pinned"] or not lib.enabled:
+            continue
+        lrep = sync_library(conn, client, course, c, [], lib.max_file_mb, lib.classify)
+        report.materials += lrep.downloaded + lrep.new_versions
+        report.problems += [f"{course['code']}: {p}" for p in lrep.problems]
+        if lrep.changed:
+            report.library_changed[int(course["id"])] = lrep.changed
 
 
 def _utc(value: Any) -> str | None:
@@ -325,6 +357,8 @@ def sync_all(
                 report.problems += [f"{course['code']}: {p}" for p in lrep.problems]
                 if lrep.changed:
                     report.library_changed[int(course["id"])] = lrep.changed
+        if not course_filter:
+            _sync_past_courses(conn, client, workspace, {str(c["id"]) for c in courses}, lib, report)
     except CanvasError as err:
         if err.kind is ErrorKind.AUTH:
             # One open "log in again" item at a time, whatever its wording was when it was added.

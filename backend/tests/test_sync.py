@@ -56,6 +56,9 @@ class FakeClient:
             raise CanvasError(ErrorKind.AUTH, "HTTP 401")
         return [{"id": 11, "name": "Intro", "course_code": "CS101 (L01)", "term": {"name": "2026 Fall"}}]
 
+    def list_past_courses(self) -> list[dict[str, Any]]:
+        return list(getattr(self, "past_courses", []))
+
     def course_with_syllabus(self, cid: str) -> dict[str, Any]:
         return {"syllabus_body": "<p>Generative AI must be disclosed.</p>"}
 
@@ -197,3 +200,50 @@ def test_auth_failure_inside_optional_endpoint_still_aborts(conn, tmp_path) -> N
     client.fail_files_with = CanvasError(ErrorKind.AUTH, "HTTP 401")
     with pytest.raises(SyncAuthError):
         run_sync(conn, tmp_path, client)
+
+
+def test_history_courses_are_listed_and_can_come_back(conn, tmp_path) -> None:
+    """DESIGN 课程列表的交互 (owner, 2026-11-21): earlier terms in history; add one back,
+    hide one, reorder the list."""
+    from linja import services
+    from linja.scheduler.sync import LibraryOptions
+
+    client = FakeClient()
+    client.past_courses = [  # type: ignore[attr-defined]
+        {"id": 7, "name": "Old Course", "course_code": "OLD100 (L01)", "term": {"name": "2025 Spring"}}
+    ]
+    sync_all(conn, client, tmp_path / "ws", "ask", library=LibraryOptions(enabled=False))  # type: ignore[arg-type]
+    current = [c["code"] for c in services.courses(conn)]
+    history = [c["code"] for c in services.courses(conn, history=True)]
+    assert current == ["CS101 (L01)"] and history == ["OLD100 (L01)"]
+    old = services.courses(conn, history=True)[0]["id"]
+    # Past courses bring no assignments.
+    assert conn.execute("SELECT COUNT(*) FROM assignment WHERE course_id = ?", (old,)).fetchone()[0] == 0
+
+    lists = services.set_course_flag(conn, old, "pinned", True)
+    assert [c["code"] for c in lists["current"]] == ["CS101 (L01)", "OLD100 (L01)"] and lists["history"] == []
+    cs101 = lists["current"][0]["id"]
+    assert [c["code"] for c in services.order_courses(conn, [old, cs101])] == ["OLD100 (L01)", "CS101 (L01)"]
+    lists = services.set_course_flag(conn, cs101, "hidden", True)
+    assert [c["code"] for c in lists["current"]] == ["OLD100 (L01)"]
+    assert [c["code"] for c in lists["history"]] == ["CS101 (L01)"]
+    # Still an earlier-term course after the next sync: being added back sticks.
+    sync_all(conn, client, tmp_path / "ws", "ask", library=LibraryOptions(enabled=False))  # type: ignore[arg-type]
+    assert "OLD100 (L01)" in [c["code"] for c in services.courses(conn)]
+    with pytest.raises(ValueError):
+        services.order_courses(conn, [old, old])
+    with pytest.raises(ValueError):
+        services.set_course_flag(conn, old, "current", True)
+
+
+def test_history_listing_failure_does_not_fail_the_sync(conn, tmp_path) -> None:
+    from linja.scheduler.sync import LibraryOptions
+
+    client = FakeClient()
+
+    def broken() -> list[dict[str, Any]]:
+        raise CanvasError(ErrorKind.PROTOCOL, "HTTP 500")
+
+    client.list_past_courses = broken  # type: ignore[method-assign]
+    rep = sync_all(conn, client, tmp_path / "ws", "ask", library=LibraryOptions(enabled=False))  # type: ignore[arg-type]
+    assert rep.courses == 1 and any("history courses" in p for p in rep.problems)

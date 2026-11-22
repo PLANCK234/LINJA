@@ -214,6 +214,12 @@ class CanvasClient:
     def list_courses(self) -> list[dict[str, Any]]:
         return self.get_paginated(f"{API}/courses", {"enrollment_state": "active", "include[]": ["term"]})
 
+    def list_past_courses(self) -> list[dict[str, Any]]:
+        """Courses whose enrollment has ended (history courses, ARCHITECTURE §13). Canvas docs:
+        enrollment_state "only return courses where the user has an enrollment with the given
+        state"; allowed values active, invited_or_pending, completed."""
+        return self.get_paginated(f"{API}/courses", {"enrollment_state": "completed", "include[]": ["term"]})
+
     def list_assignments(self, course_id: str) -> list[dict[str, Any]]:
         return self.get_paginated(f"{API}/courses/{int(course_id)}/assignments")
 

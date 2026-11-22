@@ -227,6 +227,10 @@ pub fn run() {
                     refresh_menu(window.app_handle());
                 }
             }
+            // The title bar follows the system's light or dark mode (DESIGN §4.1).
+            WindowEvent::ThemeChanged(_) if window.label() != windows::PET => {
+                windows::blend_title_bar(window)
+            }
             WindowEvent::Moved(pos) if window.label() == windows::PET => {
                 windows::save_pet_position(*pos)
             }
