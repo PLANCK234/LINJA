@@ -351,7 +351,18 @@ def create_app(
 
     @app.post("/api/courses/{course_id}/pinned", dependencies=[Auth])
     def course_pinned(course_id: int, body: FlagBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        return _call(lambda: services.set_course_flag(c, course_id, "pinned", body.value))  # type: ignore[no-any-return]
+        lists = _call(lambda: services.set_course_flag(c, course_id, "pinned", body.value))
+        row = c.execute("SELECT current FROM course WHERE id = ?", (course_id,)).fetchone()
+        if body.value and row is not None and not row["current"]:
+            try:
+                services.list_history_library(ctx, course_id)  # its material list, no downloads
+            except services.NotConfigured:
+                pass  # no Canvas yet: the next sync lists it
+        return lists  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/library/download-all", status_code=202, dependencies=[Auth])
+    def library_download_all(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.library_download_all(ctx, c, course_id))  # type: ignore[no-any-return]
 
     @app.get("/api/courses/{course_id}/library", dependencies=[Auth])
     def course_library(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:

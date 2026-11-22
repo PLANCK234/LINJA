@@ -16,7 +16,7 @@ from linja.i18n import t
 from linja.workspace.paths import safe_filename
 
 # Bumped when the name rules change, so existing libraries are sorted again once.
-RULES_VERSION = 2
+RULES_VERSION = 3  # 3: 30 questions per file (2026-11-22)
 CATEGORIES = ("syllabus", "slides", "other")  # owner, 2026-11-19: Main sorts files into these
 
 SLIDE_EXT = {".pdf", ".ppt", ".pptx", ".key", ".odp"}

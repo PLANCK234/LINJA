@@ -624,12 +624,34 @@ def test_each_lecture_has_bounded_points_and_questions(conn: sqlite3.Connection,
     assert per_file and max(per_file) <= batches.MAX_POINTS_PER_FILE
     kept = {r[0] for r in conn.execute("SELECT title FROM knowledge_point")}
     assert {"Point 0", "Point 1", "Point 2"} <= kept  # the most important survive the cap
-    for _ in range(3):
-        batches.run_batch(conn, batches.request(conn, course_id, "user", []), chat)
+    for _ in range(3):  # automatic batches never pile up past the caps
+        conn.execute("UPDATE course_file SET learned_hash = NULL")
+        batches.run_batch(conn, batches.request(conn, course_id, "materials_changed", changed), chat)
     worst = max(
         r[0] for r in conn.execute("SELECT COUNT(*) FROM question WHERE retired = 0 GROUP BY knowledge_point_id")
     )
     assert worst <= batches.MAX_QUESTIONS_PER_POINT
+    per_file = max(
+        r[0]
+        for r in conn.execute(
+            "SELECT COUNT(*) FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
+            "WHERE q.retired = 0 GROUP BY k.source_file_id"
+        )
+    )
+    assert per_file <= batches.MAX_QUESTIONS_PER_FILE
+    # The student asks for more: that batch may go past the caps, a few per point, and
+    # what it adds is never retired.
+    before = conn.execute("SELECT COUNT(*) FROM question WHERE retired = 0").fetchone()[0]
+    asked = batches.request(conn, course_id, "user", [])
+    batches.run_batch(conn, asked, chat)
+    added = [
+        r[0]
+        for r in conn.execute("SELECT COUNT(*) FROM question WHERE batch_id = ? GROUP BY knowledge_point_id", (asked,))
+    ]
+    assert added and max(added) <= batches.ASKED_PER_POINT
+    batches.retire_extra_questions(conn, course_id)
+    assert conn.execute("SELECT COUNT(*) FROM question WHERE batch_id = ? AND retired = 1", (asked,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM question WHERE retired = 0").fetchone()[0] > before
     # Only slides are learned from: nothing from the syllabus or other resources.
     sources = {
         r[0]

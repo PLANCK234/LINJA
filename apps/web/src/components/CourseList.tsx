@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, inShell, type Course } from "../api";
 import { t } from "../i18n";
+import { useData } from "../useData";
 import { useFlip } from "../useFlip";
 
 /* The course list (DESIGN 课程列表的交互, owner 2026-11-21): grouped by term, a click opens
@@ -8,12 +9,18 @@ import { useFlip } from "../useFlip";
  * earlier terms live in the history panel. */
 
 const HOLD_MS = 300;
-const MOVE_TOLERANCE = 6; // px a press may wander and still be a click
+const MOVE_TOLERANCE = 4; // px a press may wander and still be a click; beyond it, a drag
 
 export function openCourseWindow(id: number): void {
   // The shell opens its own window for linja:// links (ARCHITECTURE §14); a browser gets a tab.
   if (inShell()) window.location.href = `linja://window/courses/${id}`;
   else window.open(`#/study/${id}`, "_blank", "noopener");
+}
+
+/** What a click on a course card opens: the course page, in a window of its own (2026-11-22). */
+export function openCoursePage(id: number): void {
+  if (inShell()) window.location.href = `linja://window/course-page/${id}`;
+  else window.open(`#/courses/${id}`, "_blank", "noopener");
 }
 
 export function byTerm(courses: Course[]): { term: string; items: Course[] }[] {
@@ -27,8 +34,12 @@ export function byTerm(courses: Course[]): { term: string; items: Course[] }[] {
 }
 
 type Drag = { id: number; grabX: number; grabY: number; x: number; y: number };
+type Press = { id: number; x: number; y: number; timer: number; el: HTMLElement };
 
-/** One term's cards. A press shorter than HOLD_MS is a click; a longer one picks the card up. */
+/** One term's cards. A press without movement is a click (the course page opens); moving
+ * a few pixels, or holding HOLD_MS, picks the card up. While dragging, the card follows
+ * the pointer frame by frame through a direct transform; React re-renders only when the
+ * card crosses into another slot, and the others slide aside (useFlip). */
 export function SortableCourses({
   courses,
   onOrder,
@@ -39,12 +50,16 @@ export function SortableCourses({
   onMenu: (c: Course, x: number, y: number) => void;
 }) {
   const [order, setOrder] = useState(courses.map((c) => c.id));
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const press = useRef<{ id: number; x: number; y: number; timer: number } | null>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  const press = useRef<Press | null>(null);
+  const drag = useRef<Drag | null>(null);
+  const frame = useRef(0);
   const cards = useRef(new Map<number, HTMLDivElement>());
-  // Where each slot of the grid is, taken when a card is picked up. Live positions would
-  // move while the other cards slide, and the target would swing back and forth.
-  const slots = useRef<DOMRect[]>([]);
+  // Slot positions in page coordinates, taken at pick-up. Live positions move while the
+  // other cards slide, which made the target swing back and forth.
+  const slots = useRef<{ left: number; top: number; right: number; bottom: number }[]>([]);
   const grid = useFlip<HTMLDivElement>(order.join());
 
   useEffect(() => {
@@ -54,69 +69,90 @@ export function SortableCourses({
   const byId = new Map(courses.map((c) => [c.id, c]));
   const shown = order.map((id) => byId.get(id)).filter((c): c is Course => c !== undefined);
 
-  const pickUp = (id: number, x: number, y: number) => {
-    const el = cards.current.get(id);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    slots.current = order.map((o) => cards.current.get(o)?.getBoundingClientRect()).filter((b): b is DOMRect => !!b);
-    setDrag({ id, grabX: x - r.left, grabY: y - r.top, x, y });
+  const place = () => {
+    frame.current = 0;
+    const d = drag.current;
+    if (!d) return;
+    const el = cards.current.get(d.id);
+    const slot = slots.current[orderRef.current.indexOf(d.id)];
+    if (!el || !slot) return;
+    const x = d.x + window.scrollX - d.grabX - slot.left;
+    const y = d.y + window.scrollY - d.grabY - slot.top;
+    el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.03)`;
+  };
+  const schedule = () => {
+    if (!frame.current) frame.current = window.requestAnimationFrame(place);
   };
 
-  const onPointerDown = (e: React.PointerEvent, id: number) => {
+  const pickUp = (x: number, y: number) => {
+    const p = press.current;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    const r = p.el.getBoundingClientRect();
+    slots.current = orderRef.current.map((id) => {
+      const b = cards.current.get(id)?.getBoundingClientRect();
+      return b
+        ? { left: b.left + window.scrollX, top: b.top + window.scrollY, right: b.right + window.scrollX, bottom: b.bottom + window.scrollY }
+        : { left: 0, top: 0, right: 0, bottom: 0 };
+    });
+    drag.current = { id: p.id, grabX: p.x - r.left, grabY: p.y - r.top, x, y };
+    setDragging(p.id);
+    schedule();
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>, id: number) => {
     if (e.button !== 0) return;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
     const { clientX: x, clientY: y } = e;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    press.current = { id, x, y, timer: window.setTimeout(() => pickUp(id, x, y), HOLD_MS) };
+    press.current = { id, x, y, el, timer: window.setTimeout(() => pickUp(x, y), HOLD_MS) };
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
     const p = press.current;
-    if (p && !drag && Math.hypot(e.clientX - p.x, e.clientY - p.y) > MOVE_TOLERANCE) {
-      window.clearTimeout(p.timer); // moving before the hold: not a drag, not a click
-      press.current = null;
-      return;
+    if (p && !drag.current && Math.hypot(e.clientX - p.x, e.clientY - p.y) > MOVE_TOLERANCE) {
+      pickUp(e.clientX, e.clientY); // moving is dragging: no need to wait for the hold
     }
-    if (!drag) return;
-    setDrag({ ...drag, x: e.clientX, y: e.clientY });
-    // The slot under the pointer is where the dragged card goes.
-    const at = slots.current.findIndex(
-      (r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom,
-    );
-    if (at >= 0) {
-      setOrder((o) => {
-        const next = o.filter((x) => x !== drag.id);
-        next.splice(at, 0, drag.id);
-        return next.join() === o.join() ? o : next;
-      });
+    const d = drag.current;
+    if (!d) return;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    schedule();
+    const px = e.clientX + window.scrollX;
+    const py = e.clientY + window.scrollY;
+    const at = slots.current.findIndex((s) => px >= s.left && px <= s.right && py >= s.top && py <= s.bottom);
+    if (at >= 0 && orderRef.current[at] !== d.id) {
+      const next = orderRef.current.filter((x) => x !== d.id);
+      next.splice(at, 0, d.id);
+      setOrder(next);
     }
   };
 
-  const onPointerUp = (id: number) => {
+  const finish = (open: boolean) => {
     const p = press.current;
     press.current = null;
-    if (drag) {
-      setDrag(null);
-      if (order.join() !== courses.map((c) => c.id).join()) onOrder(order);
+    if (p) window.clearTimeout(p.timer);
+    const d = drag.current;
+    if (d) {
+      drag.current = null;
+      window.cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      const el = cards.current.get(d.id);
+      if (el) el.style.transform = "";
+      setDragging(null);
+      if (orderRef.current.join() !== courses.map((c) => c.id).join()) onOrder(orderRef.current);
       return;
     }
-    if (p) {
-      window.clearTimeout(p.timer);
-      openCourseWindow(id); // a short press: a click
-    }
+    if (p && open) openCoursePage(p.id); // a press without a drag: a click
   };
 
-  // The dragged card follows the pointer from wherever its slot is now.
+  // The dragged card's slot moves when the order changes: place it again at once.
   useLayoutEffect(() => {
-    if (!drag) return;
-    const el = cards.current.get(drag.id);
-    if (!el) return;
-    el.style.transform = "none";
-    const slot = el.getBoundingClientRect();
-    el.style.transform = `translate(${drag.x - drag.grabX - slot.left}px, ${drag.y - drag.grabY - slot.top}px) scale(1.03)`;
-  });
+    if (drag.current) place();
+  }, [order]);
 
   return (
-    <div className="course-grid flip-list" ref={grid}>
+    <div className={`course-grid flip-list${dragging !== null ? " is-sorting" : ""}`} ref={grid}>
       {shown.map((c) => (
         <div
           key={c.id}
@@ -124,19 +160,17 @@ export function SortableCourses({
             if (el) cards.current.set(c.id, el);
             else cards.current.delete(c.id);
           }}
-          data-flip={drag?.id === c.id ? undefined : c.id}
-          className={`card course-card${drag?.id === c.id ? " is-dragging" : ""}`}
+          data-flip={dragging === c.id ? undefined : c.id}
+          className={`card course-card${dragging === c.id ? " is-dragging" : ""}`}
           role="button"
           tabIndex={0}
           title={t("courses.dragHint")}
           onPointerDown={(e) => onPointerDown(e, c.id)}
           onPointerMove={onPointerMove}
-          onPointerUp={() => onPointerUp(c.id)}
-          onPointerCancel={() => {
-            if (press.current) window.clearTimeout(press.current.timer);
-            press.current = null;
-            setDrag(null);
-          }}
+          onPointerUp={() => finish(true)}
+          onPointerCancel={() => finish(false)}
+          onLostPointerCapture={() => drag.current && finish(false)}
+          onDragStart={(e) => e.preventDefault()}
           onContextMenu={(e) => {
             e.preventDefault();
             onMenu(c, e.clientX, e.clientY);
@@ -144,7 +178,7 @@ export function SortableCourses({
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              openCourseWindow(c.id);
+              openCoursePage(c.id);
             } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
               e.preventDefault();
               const r = e.currentTarget.getBoundingClientRect();
@@ -247,16 +281,12 @@ export function CourseMenu({
   const isCurrent = course.current === 1 || course.pinned === 1;
   const items: { key: string; label: string; act: () => void }[] = [
     { key: "window", label: t("courses.menu.window"), act: () => (onClose(), openCourseWindow(course.id)) },
-    { key: "page", label: t("courses.menu.page"), act: () => (onClose(), (window.location.hash = `#/courses/${course.id}`)) },
+    { key: "page", label: t("courses.menu.page"), act: () => (onClose(), openCoursePage(course.id)) },
     { key: "folder", label: t("courses.menu.folder"), act: () => run(api.openFolder("course", course.id)) },
     {
       key: "download",
       label: t("courses.menu.download"),
-      act: () =>
-        run(
-          Promise.all(["syllabus", "slides", "other"].map((cat) => api.libraryDownloadMany(course.id, cat))),
-          t("courses.note.download", { code }),
-        ),
+      act: () => run(api.libraryDownloadAll(course.id), t("courses.note.download", { code })),
     },
     { key: "learn", label: t("courses.menu.learn"), act: () => run(api.learn(course.id), t("courses.note.learn", { code })) },
     course.hidden
@@ -311,10 +341,9 @@ export function HistoryPanel({
   onMenu: (c: Course, x: number, y: number) => void;
   onChanged: () => void;
 }) {
-  const [list, setList] = useState<Course[] | null>(null);
-  useEffect(() => {
-    void api.courseHistory().then(setList);
-  }, []);
+  // Refreshes with the backend's events: a sync that is still listing the earlier terms
+  // fills the panel while it is open (2026-11-22: it stayed empty).
+  const { data: list, reload } = useData(api.courseHistory, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", key);
@@ -322,8 +351,8 @@ export function HistoryPanel({
   }, [onClose]);
 
   const act = (work: Promise<{ current: Course[]; history: Course[] }>) =>
-    void work.then((r) => {
-      setList(r.history);
+    void work.then(() => {
+      reload();
       onChanged();
     });
 

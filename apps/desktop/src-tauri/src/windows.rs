@@ -67,10 +67,14 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             return false;
         }
         // linja://window/courses/<id>: the course window (REQUIREMENTS §4.10.0).
+        // linja://window/course-page/<id>: the course page in its own window (2026-11-22).
         if url.scheme() == "linja" && url.host_str() == Some("window") {
             if let Some(id) = course_window_id(url) {
                 let app = app.clone();
                 thread::spawn(move || show_course(&app, id));
+            } else if let Some(id) = course_page_id(url) {
+                let app = app.clone();
+                thread::spawn(move || show_course_page(&app, id));
             }
             return false;
         }
@@ -182,25 +186,54 @@ fn course_window_id(url: &Url) -> Option<u64> {
         .ok()
 }
 
+/// The course id in linja://window/course-page/<id>.
+fn course_page_id(url: &Url) -> Option<u64> {
+    url.path()
+        .strip_prefix("/course-page/")?
+        .trim_end_matches('/')
+        .parse()
+        .ok()
+}
+
 /// One window per course: the Coach on the left, the course's slides as tabs on the
 /// right (DESIGN 课程窗口). Opening it again brings the existing window forward.
 pub fn show_course(app: &AppHandle, course_id: u64) {
-    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+    open_course_window(
+        app,
+        format!("course-{course_id}"),
+        format!("/study/{course_id}"),
+        "window.course",
+    );
+}
+
+/// The course page (library, knowledge, practice, mistakes) in a window of its own: what
+/// a click on a course card opens (DESIGN 课程列表的交互, owner 2026-11-22).
+pub fn show_course_page(app: &AppHandle, course_id: u64) {
+    open_course_window(
+        app,
+        format!("coursepage-{course_id}"),
+        format!("/courses/{course_id}"),
+        "window.coursePage",
+    );
+}
+
+fn open_course_window(app: &AppHandle, label: String, route: String, title: &str) {
+    // Checked again: a backend restarted since the last window has a new token.
+    let Some(ep) = app.state::<Shell>().supervisor.fresh_endpoint(&data_dir()) else {
         return;
     };
-    let label = format!("course-{course_id}");
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return;
     }
-    let Ok(url) = page_url(&ep, &format!("/study/{course_id}"), "") else {
+    let Ok(url) = page_url(&ep, &route, "") else {
         return;
     };
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .data_directory(webview_data_dir())
-        .title(t("window.course"))
+        .title(t(title))
         .inner_size(1320.0, 860.0)
         .min_inner_size(420.0, 520.0)
         .on_navigation(intercept_open(app.clone()))
@@ -433,6 +466,9 @@ mod tests {
     fn course_window_links_name_a_course() {
         let id = |u: &str| course_window_id(&u.parse::<Url>().unwrap());
         assert_eq!(id("linja://window/courses/12"), Some(12));
+        let page = |s: &str| course_page_id(&s.parse::<Url>().unwrap());
+        assert_eq!(page("linja://window/course-page/7"), Some(7));
+        assert_eq!(page("linja://window/courses/7"), None);
         assert_eq!(id("linja://window/courses/12/"), Some(12));
         assert_eq!(id("linja://window/courses/x"), None);
         assert_eq!(id("linja://window/settings"), None);

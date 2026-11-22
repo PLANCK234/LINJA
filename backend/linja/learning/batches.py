@@ -40,7 +40,13 @@ SKIP_KINDS = {"announcement"}  # administrative; rules already reach Main via th
 # REQUIREMENTS §4.10 每一讲都出题 (owner, 2026-11-21): the Coach learns from slides (and assignment
 # notes and supplements); the syllabus and other resources reach Main's plan, not questions.
 LEARN_CATEGORIES = {"slides"}
-MAX_POINTS_PER_FILE = 6
+MAX_POINTS_PER_FILE = 12
+MAX_QUESTIONS_PER_FILE = 30  # owner, 2026-11-22: at most 30 per PPT/PDF unless the student asks
+# When the student asks for more (the course chat, "再出一批"), one batch may add this many
+# per file and per point on top of what is there; those questions never retire.
+ASKED_PER_FILE = 20
+ASKED_PER_POINT = 3
+_NOT_ASKED = "NOT EXISTS (SELECT 1 FROM learning_batch b WHERE b.id = q.batch_id AND b.reason = 'user')"
 MAX_QUESTIONS_PER_POINT = 4  # active questions, earlier batches included
 POINTS_LIMIT_NOTE = (
     f"At most {MAX_POINTS_PER_FILE} knowledge points per file: the most important ones. "
@@ -412,7 +418,17 @@ def run_batch(
             added = 0
             if not budget.spent:
                 added = _questions_for(
-                    conn, course_id, batch_id, chat, list(touched), language, budget, assignment_terms, scale, scratch
+                    conn,
+                    course_id,
+                    batch_id,
+                    chat,
+                    list(touched),
+                    language,
+                    budget,
+                    assignment_terms,
+                    scale,
+                    scratch,
+                    asked=batch["reason"] == "user",
                 )
             else:
                 status = "partial"
@@ -539,8 +555,10 @@ def _questions_for(
     assignment_terms: Callable[[int], str] | None,
     scale: float = 1.0,
     scratch: Path | None = None,
+    asked: bool = False,
 ) -> int:
-    """Questions for new or changed points, most important first. Returns how many."""
+    """Questions for new or changed points, most important first. Returns how many.
+    ``asked``: the student asked for more, so the usual caps give way to ASKED_PER_*."""
     order = sorted(
         point_ids,
         key=lambda pid: -conn.execute("SELECT importance FROM knowledge_point WHERE id = ?", (pid,)).fetchone()[0],
@@ -557,13 +575,44 @@ def _questions_for(
             have = conn.execute(
                 "SELECT COUNT(*) FROM question WHERE knowledge_point_id = ? AND retired = 0", (pid,)
             ).fetchone()[0]
+            fid = kp["source_file_id"]
+            in_group = sum(g["count"] for g in group if g.get("file") == fid)
+            if asked:
+                # Counted against this batch only: the student asked for more than the usual.
+                file_room = ASKED_PER_FILE - in_group
+                if fid is not None:
+                    file_room -= conn.execute(
+                        "SELECT COUNT(*) FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
+                        "WHERE k.source_file_id = ? AND q.batch_id = ?",
+                        (fid, batch_id),
+                    ).fetchone()[0]
+                point_room = ASKED_PER_POINT
+            else:
+                file_room = MAX_QUESTIONS_PER_FILE - in_group
+                if fid is not None:
+                    file_room -= conn.execute(
+                        "SELECT COUNT(*) FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
+                        "WHERE k.source_file_id = ? AND q.retired = 0",
+                        (fid,),
+                    ).fetchone()[0]
+                point_room = MAX_QUESTIONS_PER_POINT - have
             count = min(
                 question_target(kp["importance"], _wrong_rate(conn, pid), in_assign, scale),
-                MAX_QUESTIONS_PER_POINT - have,
+                point_room,
+                file_room,
             )
             if count <= 0:
                 continue  # enough questions on this point already
-            group.append({"id": pid, "title": kp["title"], "body": kp["body"], "origin": kp["origin"], "count": count})
+            group.append(
+                {
+                    "id": pid,
+                    "title": kp["title"],
+                    "body": kp["body"],
+                    "origin": kp["origin"],
+                    "count": count,
+                    "file": kp["source_file_id"],
+                }
+            )
         if not group:
             continue
         existing = [
@@ -682,21 +731,47 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
             beyond,
         ).rowcount
     for (pid,) in conn.execute(
-        "SELECT knowledge_point_id FROM question WHERE course_id = ? AND retired = 0 "
-        "GROUP BY knowledge_point_id HAVING COUNT(*) > ?",
+        "SELECT knowledge_point_id FROM question q WHERE course_id = ? AND retired = 0 AND "
+        + _NOT_ASKED
+        + " GROUP BY knowledge_point_id HAVING COUNT(*) > ?",
         (course_id, MAX_QUESTIONS_PER_POINT),
     ).fetchall():
         # Keep the ones the student has worked on, then the oldest.
         ids = [
             int(r[0])
             for r in conn.execute(
-                "SELECT q.id FROM question q WHERE q.knowledge_point_id = ? AND q.retired = 0 ORDER BY "
-                "(SELECT COUNT(*) FROM attempt a WHERE a.question_id = q.id) > 0 DESC, "
+                "SELECT q.id FROM question q WHERE q.knowledge_point_id = ? AND q.retired = 0 AND "
+                + _NOT_ASKED
+                + " ORDER BY (SELECT COUNT(*) FROM attempt a WHERE a.question_id = q.id) > 0 DESC, "
                 "EXISTS (SELECT 1 FROM review_item ri WHERE ri.question_id = q.id AND ri.graduated = 0) DESC, q.id",
                 (pid,),
             )
         ]
         for qid in ids[MAX_QUESTIONS_PER_POINT:]:
+            retired += conn.execute(
+                "UPDATE question SET retired = 1 WHERE id = ? AND " + keep_open.replace("q.id", "question.id"),
+                (qid,),
+            ).rowcount
+    # At most MAX_QUESTIONS_PER_FILE per file: questions on its least important points, and
+    # ones never answered, go first.
+    for (fid,) in conn.execute(
+        "SELECT k.source_file_id FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
+        "WHERE q.course_id = ? AND q.retired = 0 AND k.source_file_id IS NOT NULL AND "
+        + _NOT_ASKED
+        + " GROUP BY k.source_file_id HAVING COUNT(*) > ?",
+        (course_id, MAX_QUESTIONS_PER_FILE),
+    ).fetchall():
+        ranked = [
+            int(r[0])
+            for r in conn.execute(
+                "SELECT q.id FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
+                "WHERE k.source_file_id = ? AND q.retired = 0 AND " + _NOT_ASKED + " ORDER BY "
+                "EXISTS (SELECT 1 FROM review_item ri WHERE ri.question_id = q.id AND ri.graduated = 0) DESC, "
+                "(SELECT COUNT(*) FROM attempt a WHERE a.question_id = q.id) > 0 DESC, k.importance DESC, q.id",
+                (fid,),
+            )
+        ]
+        for qid in ranked[MAX_QUESTIONS_PER_FILE:]:
             retired += conn.execute(
                 "UPDATE question SET retired = 1 WHERE id = ? AND " + keep_open.replace("q.id", "question.id"),
                 (qid,),

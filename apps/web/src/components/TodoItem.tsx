@@ -1,3 +1,4 @@
+import { RichInline } from "./Rich";
 import type { Todo } from "../api";
 import { localTime, t } from "../i18n";
 
@@ -27,7 +28,9 @@ export function TodoItem({
         onClick={() => onDone(todo.id)}
       />
       <div className="row-main">
-        <span>{todo.body}</span>
+        <span>
+          <RichInline text={todo.body} />
+        </span>
         {todo.excerpt && (
           <blockquote className="quote">
             {todo.excerpt}

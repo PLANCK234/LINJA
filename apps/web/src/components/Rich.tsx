@@ -11,8 +11,48 @@ import type { Spans } from "../api";
 
 const OPEN = "";
 const CLOSE = "";
+// **bold**, marked before markdown parsing (see strongMarkers).
+const BOLD_OPEN = "";
+const BOLD_CLOSE = "";
 
 type HastNode = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[] };
+
+/** Turns the private-use markers around **bold** into <strong>. Done here, not by the
+ * markdown parser: CommonMark does not close `**` that follows punctuation and is
+ * followed by a letter, which is exactly "**课程大纲：**内容" in Chinese text. */
+function rehypeBold() {
+  const walk = (node: HastNode): void => {
+    if (!node.children) return;
+    const out: HastNode[] = [];
+    for (const child of node.children) {
+      if (child.type === "text" && child.value && child.value.includes(BOLD_OPEN)) {
+        let bold = false;
+        for (const part of child.value.split(/([])/)) {
+          if (part === BOLD_OPEN) bold = true;
+          else if (part === BOLD_CLOSE) bold = false;
+          else if (part)
+            out.push(bold ? { type: "element", tagName: "strong", properties: {}, children: [{ type: "text", value: part }] } : { type: "text", value: part });
+        }
+        continue;
+      }
+      walk(child);
+      out.push(child);
+    }
+    node.children = out;
+  };
+  return (tree: HastNode) => walk(tree);
+}
+
+/** `**x**` on one line, outside code and maths, becomes marker-wrapped text. A bold
+ * span that the parser would close anyway is caught here too, so both agree. */
+export function strongMarkers(text: string): string {
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/)
+    .map((part, i) =>
+      i % 2 === 1 ? part : part.replace(/\*\*(?=\S)([^*\n]*?\S)\*\*/g, (_, inner: string) => BOLD_OPEN + inner + BOLD_CLOSE),
+    )
+    .join("");
+}
 
 /** Turns the private-use markers placed around highlighted spans into <mark>. */
 function rehypeHighlighter() {
@@ -53,7 +93,10 @@ export function normalizeMath(text: string): string {
         ? part
         : part
             .replace(/\\\[([\s\S]+?)\\\]/g, (_, m: string) => `\n$$\n${m.trim()}\n$$\n`)
-            .replace(/\\\(([\s\S]+?)\\\)/g, (_, m: string) => `$${m.trim()}$`),
+            .replace(/\\\(([\s\S]+?)\\\)/g, (_, m: string) => `$${m.trim()}$`)
+            // "$$ ... $$" alone on a line is display maths. The parser treats $$ as display
+            // only on lines of their own, so AI output rendered inline and wrapped mid-formula.
+            .replace(/^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm, (_, m: string) => `$$\n${m.trim()}\n$$`),
     )
     .join("");
 }
@@ -80,7 +123,7 @@ export function Rich({ text, spans = [], className = "" }: { text: string; spans
     <div className={`rich ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeHighlighter]}
+        rehypePlugins={[rehypeKatex, rehypeHighlighter, rehypeBold]}
         components={{
           a: ({ href, children }) => (
             <a href={href} target="_blank" rel="noreferrer noopener">
@@ -89,8 +132,31 @@ export function Rich({ text, spans = [], className = "" }: { text: string; spans
           ),
         }}
       >
-        {normalizeMath(withMarkers(text, spans))}
+        {strongMarkers(normalizeMath(withMarkers(text, spans)))}
       </ReactMarkdown>
     </div>
+  );
+}
+
+/** One line of AI text inside other text (a TODO, a pet bubble, a review item): the same
+ * markdown and maths, without block spacing. */
+export function RichInline({ text }: { text: string }) {
+  return (
+    <span className="rich rich-inline">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex, rehypeBold]}
+        components={{
+          p: ({ children }) => <>{children}</>,
+          a: ({ href, children }) => (
+            <a href={href} target="_blank" rel="noreferrer noopener">
+              {children}
+            </a>
+          ),
+        }}
+      >
+        {strongMarkers(normalizeMath(text))}
+      </ReactMarkdown>
+    </span>
   );
 }

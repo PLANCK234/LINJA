@@ -325,3 +325,26 @@ def test_download_on_request_lands_in_place_and_is_indexed(conn: sqlite3.Connect
     client.file_bytes["900"] = b"%PDF-new"
     _sync(conn, tmp_path, client)
     assert _files(conn)["Course Syllabus.pdf"]["version"] == 2
+
+
+def test_a_history_course_is_listed_not_downloaded(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """Owner, 2026-11-22: an earlier-term course's material is listed from Canvas; what is
+    downloaded is the student's choice; a file already on disk opens as it is."""
+    from linja.library.catalog import folder_name
+    from linja.library.sync import library_root, sync_library
+    from linja.scheduler.sync import LibraryOptions
+
+    client = FakeClient()
+    sync_all(conn, client, tmp_path / "ws", "ask", library=LibraryOptions(enabled=False))  # type: ignore[arg-type]
+    course = conn.execute("SELECT * FROM course").fetchone()
+    # A slide the student kept from before, right where LINJA would put it.
+    kept = library_root(Path(course["dir"])) / folder_name("slides") / "Lecture 1.pdf"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_bytes(b"%PDF-kept")
+    raw = client.course_with_syllabus(course["external_id"])
+    sync_library(conn, client, course, raw, [], classify=fake_main_classify, auto_download=False)  # type: ignore[arg-type]
+    rows = _files(conn)
+    assert rows["Lecture 1.pdf"]["path"] == str(kept) and rows["Lecture 1.pdf"]["skipped_reason"] is None
+    others = [r for t, r in rows.items() if r["kind"] == "file" and t != "Lecture 1.pdf"]
+    assert others and all(r["path"] is None and r["skipped_reason"] == "on_demand" for r in others)
+    assert kept.read_bytes() == b"%PDF-kept"  # linked, never replaced

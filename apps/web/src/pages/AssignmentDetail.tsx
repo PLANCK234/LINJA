@@ -1,4 +1,4 @@
-import { Rich } from "../components/Rich";
+import { Rich, RichInline } from "../components/Rich";
 import { useState } from "react";
 import { api, type AssignmentDetail, type Documents, type Fallback } from "../api";
 import { AssignmentBrief } from "../components/AssignmentBrief";
@@ -203,12 +203,15 @@ function ReviewTab({ a }: { a: AssignmentDetail }) {
             <h2>{t("detail.round", { n: r.round })}</h2>
             {r.estimated_score && <span className="muted">{t("detail.score", { score: r.estimated_score })}</span>}
           </div>
-          <p>{r.summary}</p>
+          <Rich text={r.summary} />
           <ul className="list">
             {r.issues.map((i, n) => (
               <li key={n}>
-                <span className={i.severity === "major" ? "attention" : "muted"}>[{i.criterion}]</span> {i.problem}
-                <div className="muted small">{i.suggestion}</div>
+                <span className={i.severity === "major" ? "attention" : "muted"}>[{i.criterion}]</span>{" "}
+                <RichInline text={i.problem} />
+                <div className="muted small">
+                  <RichInline text={i.suggestion} />
+                </div>
               </li>
             ))}
           </ul>

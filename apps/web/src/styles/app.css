@@ -1830,13 +1830,38 @@ a.row,
     border-color var(--duration-ui) var(--ease);
 }
 
-a.row:hover {
+/* The row stays where it is; only its contents slide. Moving the row itself took it out
+   from under a pointer near its left edge, so a click there did nothing (2026-11-22). */
+a.row > * {
+  transition: transform var(--duration-ui) var(--ease);
+}
+
+a.row:hover > * {
   transform: translateX(var(--space-1));
 }
 
 a.course-card:hover,
 .lab-card:hover {
   transform: translateY(calc(var(--space-1) * -1));
+}
+
+/* A lifted card keeps an invisible strip below it, so the pointer at its bottom edge stays
+   on the card instead of flickering between lifted and not. */
+a.course-card,
+div.course-card,
+.lab-card {
+  position: relative;
+}
+
+a.course-card::after,
+div.course-card::after,
+.lab-card::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--space-1);
 }
 
 .check:active {
@@ -3464,4 +3489,65 @@ div.course-card.is-dragging {
     transform: translateX(var(--space-6));
     opacity: 0;
   }
+}
+
+/* ---- maths that sits comfortably in Chinese text (owner, 2026-11-22) ----
+   KaTeX's default is 1.21x the text, which looks loud next to CJK and pushes lines
+   apart; slightly larger than the text reads better. */
+.rich {
+  line-height: 1.75;
+}
+
+.rich .katex {
+  font-size: 1.06em;
+}
+
+.rich .katex-display {
+  margin: var(--space-3) 0;
+  padding: var(--space-2) var(--space-1);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.rich .katex-display > .katex {
+  font-size: 1.1em;
+}
+
+.rich :not(pre) > code {
+  font-size: 0.9em;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-tag);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+}
+
+.rich strong {
+  font-weight: var(--font-weight-bold);
+}
+
+.rich-inline,
+.rich-inline .katex {
+  line-height: inherit;
+}
+
+/* While sorting: the dragged card follows the pointer without easing; the others only
+   slide (useFlip) and do not lift on hover. */
+.course-grid.is-sorting div.course-card:not(.is-dragging):hover {
+  transform: none;
+  box-shadow: var(--shadow-card), var(--highlight-top);
+}
+
+div.course-card.is-dragging {
+  will-change: transform;
+  transition: box-shadow var(--duration-ui) var(--ease);
+}
+
+/* A wide formula or table must not squeeze the speaker's face out of the message. */
+.msg > svg.face {
+  flex: none;
+}
+
+.msg > div {
+  min-width: 0;
 }

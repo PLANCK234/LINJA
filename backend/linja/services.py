@@ -1984,6 +1984,73 @@ def library_download_many(
     return {"queued": len(ids)}
 
 
+def _list_library(ctx: Context, conn: sqlite3.Connection, course_id: int) -> None:
+    """Read a course's material list from Canvas without downloading anything new (history
+    courses, owner 2026-11-22). Files already on disk where LINJA would put them are linked."""
+    from linja.library.sync import sync_library
+
+    client = _canvas_client(ctx)
+    course = _course(conn, course_id)
+    raw = client.course_with_syllabus(str(course["external_id"]))
+    opts = library_options(ctx, ctx.load_config())
+    rep = sync_library(conn, client, course, raw, [], opts.max_file_mb, opts.classify, auto_download=False)
+    if rep.problems:
+        db.record_event(conn, "library_listing_problems", "course", course_id, problems=rep.problems[:5])
+
+
+def _in_background(ctx: Context, name: str, work: Callable[[sqlite3.Connection], None]) -> None:
+    def run() -> None:
+        c = ctx.connect()
+        try:
+            work(c)
+        except Exception as err:
+            log.exception("%s failed", name)
+            db.record_event(c, "library_listing_failed", error=f"{type(err).__name__}: {err}"[:300])
+        finally:
+            c.close()
+
+    if ctx.run_inline:
+        run()
+    else:
+        threading.Thread(target=run, name=name, daemon=True).start()
+
+
+def list_history_library(ctx: Context, course_id: int) -> None:
+    """When a history course is added back: its material list, not its files."""
+    _in_background(ctx, f"linja-list-{course_id}", lambda c: _list_library(ctx, c, course_id))
+
+
+def library_download_all(ctx: Context, conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    """Every listed file of a course, each into its place ("下载全部资料"). A history course
+    has its list read first, so the student does not have to add it back."""
+    from linja.library.sync import DOWNLOADABLE, download_one
+
+    course = _course(conn, course_id)
+    _canvas_client(ctx)  # fail now, with the usual message, if Canvas is not connected
+
+    def work(c: sqlite3.Connection) -> None:
+        if not course["current"]:
+            _list_library(ctx, c, course_id)
+        client = _canvas_client(ctx)
+        marks = ",".join("?" for _ in DOWNLOADABLE)
+        ids = [
+            int(r[0])
+            for r in c.execute(
+                f"SELECT id FROM course_file WHERE course_id = ? AND path IS NULL "
+                f"AND kind IN ('file', 'assignment_file') AND skipped_reason IN ({marks})",
+                (course_id, *DOWNLOADABLE),
+            )
+        ]
+        for fid in ids:
+            try:
+                download_one(c, client, fid)
+            except Exception as err:  # noqa: BLE001 - one bad file must not stop the rest
+                db.record_event(c, "library_download_failed", "course_file", fid, error=str(err)[:200])
+
+    _in_background(ctx, f"linja-download-all-{course_id}", work)
+    return {"started": True}
+
+
 # --------------------------------------------- Main: reports and self-repair
 
 

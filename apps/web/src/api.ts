@@ -408,6 +408,9 @@ export const api = {
     return URL.createObjectURL(await res.blob());
   },
   libraryDownload: (fileId: number) => call<{ path: string }>("POST", `/api/library/${fileId}/download`),
+  // Everything listed for a course; a history course has its list read first (2026-11-22).
+  libraryDownloadAll: (courseId: number) =>
+    call<{ started: boolean }>("POST", `/api/courses/${courseId}/library/download-all`),
   libraryDownloadMany: (courseId: number, category: string, folder?: string) =>
     call<{ queued: number }>("POST", `/api/courses/${courseId}/library/download`, { category, folder }),
   chat: (id: number) => call<ChatMessage[]>("GET", `/api/assignments/${id}/chat`),
@@ -544,6 +547,8 @@ const EVENT_TYPES = [
   "learning_started",
   "library_changed",
   "library_tidy_failed",
+  "library_listing_failed",
+  "library_listing_problems",
   "courses_reordered",
   "course_list_changed",
   "questions_retired",

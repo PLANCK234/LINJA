@@ -318,11 +318,24 @@ def _known_category(row: sqlite3.Row | None, item: Item) -> tuple[str, str]:
     return (rule, "rule") if rule else (fallback_category(item.title), "pending")
 
 
-def _download_now(row: sqlite3.Row | None, item: Item, category: str) -> bool:
-    """During sync: slides, and files the student already downloaded (kept current)."""
+def _download_now(row: sqlite3.Row | None, item: Item, category: str, auto: bool = True) -> bool:
+    """During sync: slides, and files the student already downloaded (kept current).
+    ``auto`` False (history courses, owner 2026-11-22): only the latter; the rest waits
+    for the student."""
     if row is not None and row["path"]:
         return True
-    return category == "slides" and not item.skipped_reason
+    return auto and category == "slides" and not item.skipped_reason
+
+
+def _already_here(lib: Path, item: Item, category: str) -> Path | None:
+    """A file already where LINJA would put it (an earlier LINJA, or the student): opened
+    as it is instead of listed as not downloaded."""
+    if item.kind not in ("file", "assignment_file"):
+        return None
+    candidate = (
+        lib / folder_name(category) / subfolder(category, item.kind, item.location) / paths.safe_filename(item.title)
+    )
+    return candidate if candidate.is_file() else None
 
 
 def download_one(conn: sqlite3.Connection, client: CanvasClient, file_id: int, write: bool = True) -> Path:
@@ -457,6 +470,7 @@ def sync_library(
     max_file_mb: int = 200,
     classify: Classifier | None = None,
     now: datetime | None = None,
+    auto_download: bool = True,
 ) -> LibraryReport:
     report = LibraryReport()
     now = now or datetime.now(UTC)
@@ -481,10 +495,20 @@ def sync_library(
     for key, item in col.items.items():
         row = rows[key]
         known = judged.get(key) or _known_category(row, item)
-        if item.skipped_reason == "locked" or (item.body is None and not _download_now(row, item, known[0])):
+        if item.skipped_reason == "locked" or (
+            item.body is None and not _download_now(row, item, known[0], auto_download)
+        ):
             # REQUIREMENTS §4.9 (2026-11-17): only slides are downloaded during sync; every
             # other file is listed with its Canvas link and downloaded when asked for.
             if row is None or row["path"] is None:
+                local = _already_here(lib, item, known[0])
+                if local is not None:
+                    fid = _upsert(conn, cid, item, row, local, *known, 0)
+                    conn.execute(
+                        "UPDATE course_file SET content_hash = ?, skipped_reason = NULL WHERE id = ?",
+                        (_hash_bytes(local.read_bytes()), fid),
+                    )
+                    continue
                 item.skipped_reason = item.skipped_reason or ON_DEMAND
                 _upsert(conn, cid, item, row, None, *known, 0)
                 report.skipped += 1

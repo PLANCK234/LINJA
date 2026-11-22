@@ -125,7 +125,8 @@ def _sync_past_courses(
         course = _upsert_course(conn, c, workspace, current=False)
         if not course["pinned"] or not lib.enabled:
             continue
-        lrep = sync_library(conn, client, course, c, [], lib.max_file_mb, lib.classify)
+        # Listed only: what comes down is the student's choice (owner, 2026-11-22).
+        lrep = sync_library(conn, client, course, c, [], lib.max_file_mb, lib.classify, auto_download=False)
         report.materials += lrep.downloaded + lrep.new_versions
         report.problems += [f"{course['code']}: {p}" for p in lrep.problems]
         if lrep.changed:

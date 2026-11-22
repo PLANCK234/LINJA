@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type PetLine, type PetState } from "../api";
 import { PetCat, type CatMicro, type CatPose, type CatZone } from "../components/PetCat";
 import { PetCoco } from "../components/PetCoco";
-import { Rich } from "../components/Rich";
+import { Rich, RichInline } from "../components/Rich";
 import { t } from "../i18n";
 import { useData } from "../useData";
 
@@ -265,7 +265,9 @@ function LineBubble({
       </button>
       {quiz ? (
         <>
-          <span className="muted small">{line.text}</span>
+          <span className="muted small">
+            <RichInline text={line.text} />
+          </span>
           <Rich className="pet-stem" text={quiz.stem} />
           {answered ? (
             <p className={answered.correct ? "pet-right" : "pet-wrong"}>
@@ -285,7 +287,9 @@ function LineBubble({
         </>
       ) : (
         <>
-          <p>{line.text}</p>
+          <p>
+            <RichInline text={line.text} />
+          </p>
           <div className="card-row">
             {line.actions.slice(0, 1).map((a) => (
               <a key={a.href} className="button" {...openHref(a.href)}>
