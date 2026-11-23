@@ -171,6 +171,20 @@ def test_quiz_in_the_bubble_counts_as_practice(client: TestClient, ctx, tmp_path
     assert client.post("/api/pet/quiet", headers=H).json() == {"quiet": True}
 
 
+def test_the_quiz_window_reads_one_question(client: TestClient, ctx, tmp_path) -> None:
+    """DESIGN §6: a question too long for the bubble opens in a window of its own."""
+    from tests.test_learning import _seed_questions
+
+    conn = ctx.connect()
+    _seed_questions(conn, tmp_path)
+    qid = conn.execute("SELECT id FROM question WHERE kind = 'choice' ORDER BY id LIMIT 1").fetchone()[0]
+    q = client.get(f"/api/pet/quiz/{qid}", headers=H).json()
+    assert q["question_id"] == qid and q["kind"] == "choice" and q["stem"] and 2 <= len(q["options"]) <= 4
+    short = conn.execute("SELECT id FROM question WHERE kind = 'short_answer'").fetchone()[0]
+    assert client.get(f"/api/pet/quiz/{short}", headers=H).status_code == 409
+    assert client.get("/api/pet/quiz/999999", headers=H).status_code == 404
+
+
 def test_talk_pace_is_a_setting(client: TestClient) -> None:
     assert client.get("/api/pet", headers=H).json()["talk_every_s"] == 45 * 60
     client.patch("/api/settings", json={"pet.talk": "off"}, headers=H)

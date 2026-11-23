@@ -3539,20 +3539,94 @@ div.course-card.is-dragging {
   cursor: zoom-in;
 }
 
-.pet > .pet-bubble.is-wide {
-  left: var(--space-2);
-  right: var(--space-2);
-  top: var(--space-2);
-  bottom: var(--space-2);
-  max-width: none;
-  max-height: none;
-  z-index: 3;
+/* The pet's quiz window (DESIGN §6, 2026-11-23): one question, large and easy to answer. */
+.quiz-window {
+  max-width: var(--reading-width);
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  animation: rise calc(var(--duration-ui) * 2) var(--ease) both;
 }
 
-.pet-bubble.is-wide .pet-stem {
-  max-height: none;
-  mask-image: none;
+.quiz-window-stem {
+  font-size: var(--font-size-lg);
+  line-height: 1.7;
+}
+
+.quiz-window-options,
+.quiz-window-tf {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.quiz-window-tf {
+  grid-template-columns: 1fr 1fr;
+}
+
+.quiz-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  font: inherit;
   font-size: var(--font-size-md);
+  text-align: left;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-ui) var(--ease),
+    transform var(--duration-ui) var(--ease),
+    opacity var(--duration-ui) var(--ease);
+}
+
+.quiz-option:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  transform: translateY(-1px);
+}
+
+.quiz-option:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.quiz-option:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.quiz-option:disabled {
+  cursor: default;
+}
+
+.quiz-option.is-right {
+  border-color: var(--color-done);
+  box-shadow: inset 0 0 0 1px var(--color-done);
+}
+
+.quiz-option.is-wrong {
+  border-color: var(--color-urgent);
+  animation: girl-shake 0.4s ease-in-out;
+}
+
+.quiz-option.is-dim {
+  opacity: 0.5;
+}
+
+.quiz-key {
+  flex: none;
+  min-width: var(--space-5);
+  color: var(--color-text-muted);
+}
+
+.quiz-window-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  animation: rise calc(var(--duration-ui) * 2) var(--ease-pop) both;
 }
 
 .pet-options .button {

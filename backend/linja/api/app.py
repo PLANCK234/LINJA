@@ -534,6 +534,10 @@ def create_app(
     def pet_line(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any] | None:
         return services.pet_line(ctx, c, focus)
 
+    @app.get("/api/pet/quiz/{qid}", dependencies=[Auth])
+    def pet_quiz_question(qid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_quiz_question(c, qid))  # type: ignore[no-any-return]
+
     @app.post("/api/pet/quiz", dependencies=[Auth])
     def pet_quiz(body: PetQuizBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.pet_quiz(ctx, c, body.question_id, body.answer))  # type: ignore[no-any-return]

@@ -477,6 +477,8 @@ export const api = {
     call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
   pet: (focus = false) => call<PetState>("GET", `/api/pet${focus ? "?focus=true" : ""}`),
   petLine: (focus = false) => call<PetLine | null>("GET", `/api/pet/line${focus ? "?focus=true" : ""}`),
+  petQuizQuestion: (questionId: number) =>
+    call<{ question_id: number; kind: "true_false" | "choice"; stem: string; options: string[] }>("GET", `/api/pet/quiz/${questionId}`),
   petQuiz: (questionId: number, answer: string) =>
     call<{ correct: boolean; answer: string; explanation: string; kind: string }>("POST", "/api/pet/quiz", {
       question_id: questionId,

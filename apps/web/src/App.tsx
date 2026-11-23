@@ -10,6 +10,7 @@ import { PracticePage } from "./pages/Practice";
 import { ViewerPage } from "./pages/Viewer";
 import { FilesPage } from "./pages/Files";
 import { PetPage } from "./pages/Pet";
+import { PetQuizPage } from "./pages/PetQuiz";
 import { SettingsPage } from "./pages/Settings";
 import { WelcomePage } from "./pages/Welcome";
 import { api } from "./api";
@@ -43,6 +44,9 @@ export function App() {
     api.settings().then((s) => setOnboarded(s.onboarded), () => setOnboarded(true));
   }, []);
   const detail = route.match(/^\/assignments\/(\d+)$/);
+  // The pet's quiz window: a plain page, no navigation (DESIGN §6, 2026-11-23).
+  const petQuiz = route.match(/^\/pet-quiz\/(\d+)$/);
+  if (petQuiz?.[1]) return <PetQuizPage id={Number(petQuiz[1])} />;
   // The pet window has no navigation chrome (it is a small transparent window in the shell).
   if (route.startsWith("/pet")) {
     document.documentElement.classList.add("pet-mode");

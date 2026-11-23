@@ -31,6 +31,7 @@ use crate::{
 
 pub const DASHBOARD: &str = "dashboard";
 pub const PET: &str = "pet";
+pub const PET_QUIZ: &str = "pet-quiz";
 pub const CANVAS: &str = "canvas";
 
 fn page_url(ep: &Endpoint, route: &str, extra: &str) -> Result<Url, String> {
@@ -68,6 +69,7 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
         }
         // linja://window/courses/<id>: the course window (REQUIREMENTS §4.10.0).
         // linja://window/course-page/<id>: the course page in its own window (2026-11-22).
+        // linja://window/pet-quiz/<question id>: the pet's question, full size (2026-11-23).
         if url.scheme() == "linja" && url.host_str() == Some("window") {
             if let Some(id) = course_window_id(url) {
                 let app = app.clone();
@@ -75,6 +77,9 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             } else if let Some(id) = course_page_id(url) {
                 let app = app.clone();
                 thread::spawn(move || show_course_page(&app, id));
+            } else if let Some(id) = pet_quiz_id(url) {
+                let app = app.clone();
+                thread::spawn(move || show_pet_quiz(&app, id));
             }
             return false;
         }
@@ -195,29 +200,55 @@ fn course_page_id(url: &Url) -> Option<u64> {
         .ok()
 }
 
+/// The question id in linja://window/pet-quiz/<id>.
+fn pet_quiz_id(url: &Url) -> Option<u64> {
+    url.path()
+        .strip_prefix("/pet-quiz/")?
+        .trim_end_matches('/')
+        .parse()
+        .ok()
+}
+
+/// The pet's quiz question in a window of a readable size (DESIGN §6, owner 2026-11-23: the
+/// bubble, even opened up, is too small). One quiz window at a time: a new question replaces it.
+pub fn show_pet_quiz(app: &AppHandle, question_id: u64) {
+    if let Some(old) = app.get_webview_window(PET_QUIZ) {
+        let _ = old.destroy();
+    }
+    open_page_window(
+        app,
+        PET_QUIZ.to_string(),
+        format!("/pet-quiz/{question_id}"),
+        "window.petQuiz",
+        (720.0, 600.0),
+    );
+}
+
 /// One window per course: the Coach on the left, the course's slides as tabs on the
 /// right (DESIGN 课程窗口). Opening it again brings the existing window forward.
 pub fn show_course(app: &AppHandle, course_id: u64) {
-    open_course_window(
+    open_page_window(
         app,
         format!("course-{course_id}"),
         format!("/study/{course_id}"),
         "window.course",
+        (1320.0, 860.0),
     );
 }
 
 /// The course page (library, knowledge, practice, mistakes) in a window of its own: what
 /// a click on a course card opens (DESIGN 课程列表的交互, owner 2026-11-22).
 pub fn show_course_page(app: &AppHandle, course_id: u64) {
-    open_course_window(
+    open_page_window(
         app,
         format!("coursepage-{course_id}"),
         format!("/courses/{course_id}"),
         "window.coursePage",
+        (1320.0, 860.0),
     );
 }
 
-fn open_course_window(app: &AppHandle, label: String, route: String, title: &str) {
+fn open_page_window(app: &AppHandle, label: String, route: String, title: &str, size: (f64, f64)) {
     // Checked again: a backend restarted since the last window has a new token.
     let Some(ep) = app.state::<Shell>().supervisor.fresh_endpoint(&data_dir()) else {
         return;
@@ -234,8 +265,8 @@ fn open_course_window(app: &AppHandle, label: String, route: String, title: &str
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .data_directory(webview_data_dir())
         .title(t(title))
-        .inner_size(1320.0, 860.0)
-        .min_inner_size(420.0, 520.0)
+        .inner_size(size.0, size.1)
+        .min_inner_size(420.0, 420.0)
         .on_navigation(intercept_open(app.clone()))
         .build();
     match built {
@@ -469,6 +500,10 @@ mod tests {
         let page = |s: &str| course_page_id(&s.parse::<Url>().unwrap());
         assert_eq!(page("linja://window/course-page/7"), Some(7));
         assert_eq!(page("linja://window/courses/7"), None);
+        let quiz = |s: &str| pet_quiz_id(&s.parse::<Url>().unwrap());
+        assert_eq!(quiz("linja://window/pet-quiz/31"), Some(31));
+        assert_eq!(quiz("linja://window/pet-quiz/x"), None);
+        assert_eq!(quiz("linja://window/courses/31"), None);
         assert_eq!(id("linja://window/courses/12/"), Some(12));
         assert_eq!(id("linja://window/courses/x"), None);
         assert_eq!(id("linja://window/settings"), None);

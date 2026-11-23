@@ -1530,6 +1530,18 @@ def pet_line(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, A
     return pet.next_line(conn, cfg.pet.talk, cfg.pet.quiz, focus)
 
 
+def pet_quiz_question(conn: sqlite3.Connection, qid: int) -> dict[str, Any]:
+    """One quiz question for the pet's quiz window (DESIGN §6: a long question opens there)."""
+    from linja import pet
+
+    q = conn.execute("SELECT * FROM question WHERE id = ?", (qid,)).fetchone()
+    if q is None:
+        raise NotFound(f"question {qid}")
+    if q["kind"] not in ("true_false", "choice"):
+        raise Conflict("the pet only asks true/false and choice questions")
+    return pet.quiz_view(q)
+
+
 def pet_quiz(ctx: Context, conn: sqlite3.Connection, qid: int, given: str) -> dict[str, Any]:
     """A quiz answered in the pet's bubble counts like any practice: a one-question
     daily practice, graded by code, wrong answers analysed by the Coach as usual."""

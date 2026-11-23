@@ -476,11 +476,16 @@ function LineBubble({
   onClose: () => void;
 }) {
   const quiz = line.quiz;
-  // A question longer than the bubble opens to the whole pet window (owner, 2026-11-22:
-  // a cut-off question cannot be answered).
-  const [wide, setWide] = useState(false);
+  // A question longer than the bubble opens in a window of a readable size (owner,
+  // 2026-11-22/23: a cut-off question cannot be answered, and the pet window is too small).
+  const openQuiz = () => {
+    if (!quiz) return;
+    if (document.documentElement.classList.contains("in-shell")) window.location.href = `linja://window/pet-quiz/${quiz.question_id}`;
+    else window.open(`#/pet-quiz/${quiz.question_id}`, "linja-quiz", "width=720,height=600");
+    onClose(); // answered over there; the bubble would only repeat it
+  };
   return (
-    <div className={`pet-bubble pet-line pet-line-${line.kind}${wide ? " is-wide" : ""}`} role="status">
+    <div className={`pet-bubble pet-line pet-line-${line.kind}`} role="status">
       <button className="pet-close" type="button" aria-label={t("pet.dismiss")} onClick={onClose}>
         ×
       </button>
@@ -488,10 +493,9 @@ function LineBubble({
         <button
           className="pet-expand"
           type="button"
-          aria-label={t(wide ? "pet.quiz.collapse" : "pet.quiz.expand")}
-          title={t(wide ? "pet.quiz.collapse" : "pet.quiz.expand")}
-          aria-expanded={wide}
-          onClick={() => setWide((w) => !w)}
+          aria-label={t("pet.quiz.expand")}
+          title={t("pet.quiz.expand")}
+          onClick={openQuiz}
         >
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
             <path d="M3 3.5h10a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H8l-3 2.5V11H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
@@ -503,7 +507,7 @@ function LineBubble({
           <span className="muted small">
             <RichInline text={line.text} />
           </span>
-          <QuizStem text={quiz.stem} wide={wide} onOpen={() => setWide(true)} />
+          <QuizStem text={quiz.stem} onOpen={openQuiz} />
           {answered ? (
             <p className={answered.correct ? "pet-right" : "pet-wrong"}>
               {answered.correct
@@ -542,14 +546,14 @@ function LineBubble({
 }
 
 /** The question in the bubble. When it does not fit, it fades out and a click opens the
- * whole question (the expand button does the same). */
-function QuizStem({ text, wide, onOpen }: { text: string; wide: boolean; onOpen: () => void }) {
+ * whole question in the quiz window (the expand button does the same). */
+function QuizStem({ text, onOpen }: { text: string; onOpen: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
   useEffect(() => {
     const el = ref.current;
-    setClipped(!wide && !!el && el.scrollHeight > el.clientHeight + 1);
-  }, [text, wide]);
+    setClipped(!!el && el.scrollHeight > el.clientHeight + 1);
+  }, [text]);
   return (
     <div
       ref={ref}

@@ -329,12 +329,13 @@ def _quiz(conn: sqlite3.Connection, now: datetime, rng: random.Random) -> dict[s
     if not pool:
         return None
     q = rng.choice(pool)
+    return _line("quiz", t("pet.say.quiz"), quiz=quiz_view(q))
+
+
+def quiz_view(q: sqlite3.Row) -> dict[str, Any]:
+    """What the pet shows of a true/false or choice question (in its bubble or its quiz window)."""
     options = json.loads(q["options_json"]) if q["kind"] == "choice" else ["true", "false"]
-    return _line(
-        "quiz",
-        t("pet.say.quiz"),
-        quiz={"question_id": q["id"], "kind": q["kind"], "stem": q["stem"], "options": options[:4]},
-    )
+    return {"question_id": q["id"], "kind": q["kind"], "stem": q["stem"], "options": options[:4]}
 
 
 def next_line(
