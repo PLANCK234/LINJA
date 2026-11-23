@@ -1,4 +1,4 @@
-import { Rich } from "../components/Rich";
+import { asMath, Rich, RichInline } from "../components/Rich";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, inShell, type Course, type Exam, type Knowledge, type Library, type Question, type WeeklyPack } from "../api";
@@ -551,7 +551,7 @@ function MistakesTab({ id }: { id: number }) {
                     </div>
                   )}
                   <span className="row-meta">
-                    {t("mistakes.answer", { answer: q.answer ?? "" })} · {t("mistakes.due", { due: localTime(q.review_due) })}
+                    <RichInline text={t("mistakes.answer", { answer: asMath(q.answer ?? "") })} /> · {t("mistakes.due", { due: localTime(q.review_due) })}
                   </span>
                 </div>
               </li>

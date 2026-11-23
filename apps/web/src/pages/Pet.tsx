@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type PetLine, type PetState } from "../api";
 import { PetGirl, type PetMicro, type PetPose, type PetZone } from "../components/PetGirl";
-import { Rich, RichInline } from "../components/Rich";
+import { asMath, Rich, RichInline } from "../components/Rich";
 import { t } from "../i18n";
 import { playSound, unlockSound, type PetSound } from "../petSound";
 import { useData } from "../useData";
@@ -512,13 +512,13 @@ function LineBubble({
             <p className={answered.correct ? "pet-right" : "pet-wrong"}>
               {answered.correct
                 ? t("pet.quiz.right")
-                : t("pet.quiz.wrong", { answer: answered.kind === "true_false" ? t(`practice.tf.${answered.answer}`) : answered.answer })}
+                : <RichInline text={t("pet.quiz.wrong", { answer: answered.kind === "true_false" ? t(`practice.tf.${answered.answer}`) : asMath(answered.answer) })} />}
             </p>
           ) : (
             <div className={quiz.kind === "true_false" ? "card-row" : "pet-options"}>
               {quiz.options.map((o, i) => (
                 <button key={o} className="button" type="button" onClick={() => onAnswer(o)}>
-                  {quiz.kind === "true_false" ? t(`practice.tf.${o}`) : `${i + 1}. ${o}`}
+                  {quiz.kind === "true_false" ? t(`practice.tf.${o}`) : <RichInline text={`${i + 1}. ${o}`} />}
                 </button>
               ))}
             </div>

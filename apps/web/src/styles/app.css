@@ -2,7 +2,6 @@
 * {
   box-sizing: border-box;
 }
-
 html,
 body {
   margin: 0;
@@ -2893,6 +2892,29 @@ a.stage-agent:hover .face {
 
 .fill-stem {
   white-space: normal;
+}
+
+/* Blanks that sit inside a formula: a numbered box there, its input here. */
+.math-blanks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
+}
+
+.math-blank {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.math-blank-no {
+  min-width: var(--space-5);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-text);
+  border-radius: var(--radius-tag);
+  font-size: var(--font-size-sm);
+  text-align: center;
 }
 
 .blank {

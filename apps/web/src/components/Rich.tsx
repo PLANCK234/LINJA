@@ -83,6 +83,28 @@ function rehypeHighlighter() {
   return (tree: HastNode) => walk(tree, false);
 }
 
+/** Inside one formula: what AI output often gets wrong, made typesettable (owner,
+ * 2026-11-23: formulas did not render).
+ * - A fill-in blank written in the formula ("Z=\text{____}") is not TeX: it becomes a line.
+ * - JSON escapes that ate a backslash ("\to" read as a tab and "o") are put back. */
+export function repairTex(tex: string): string {
+  return tex
+    .replace(/\\text\{\s*[_＿]{2,}\s*\}|_{3,}|＿{2,}/g, "\\underline{\\hspace{2em}}")
+    .replace(/\t(?=[a-zA-Z])/g, "\\t")
+    .replace(/\f(?=[a-zA-Z])/g, "\\f")
+    .replace(/\x08(?=[a-zA-Z])/g, "\\b")
+    .replace(/\r(?=[a-zA-Z])/g, "\\r")
+    // A backslash lost to a NUL character: "\to" alone, otherwise the command it began.
+    .replace(/\0o(?![a-zA-Z])/g, "\\to")
+    .replace(/\0/g, "\\");
+}
+
+/** A reference answer that is bare TeX ("\mathbb R_{\ge0}") with no $ around it. */
+export function asMath(text: string): string {
+  if (text.includes("$") || !/\\[a-zA-Z]+/.test(text) || /[一-鿿]/.test(text)) return text;
+  return `$${text}$`;
+}
+
 /** AI output often writes maths as \\( ... \\) and \\[ ... \\]; remark-math reads $ ... $
  * and $$ ... $$. Code (fenced or inline) is left untouched. */
 export function normalizeMath(text: string): string {
@@ -96,7 +118,10 @@ export function normalizeMath(text: string): string {
             .replace(/\\\(([\s\S]+?)\\\)/g, (_, m: string) => `$${m.trim()}$`)
             // "$$ ... $$" alone on a line is display maths. The parser treats $$ as display
             // only on lines of their own, so AI output rendered inline and wrapped mid-formula.
-            .replace(/^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm, (_, m: string) => `$$\n${m.trim()}\n$$`),
+            .replace(/^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm, (_, m: string) => `$$\n${m.trim()}\n$$`)
+            .replace(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g, (whole: string, display?: string, inline?: string) =>
+              display !== undefined ? `$$${repairTex(display)}$$` : inline !== undefined ? `$${repairTex(inline)}$` : whole,
+            ),
     )
     .join("");
 }

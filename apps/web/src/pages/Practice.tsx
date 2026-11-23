@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api, type AnswerInput, type Practice, type Question } from "../api";
 import { AgentFace } from "../components/AgentFace";
-import { Rich } from "../components/Rich";
+import { asMath, Rich } from "../components/Rich";
 import { t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
@@ -232,37 +232,76 @@ export function PracticePage({ id }: { id: number }) {
   );
 }
 
+type StemPiece = { text: string; blank: number | null };
+
+/** Splits a fill-in stem into text and blanks, in reading order. A blank written inside a
+ * formula cannot hold an input (owner, 2026-11-23: those formulas did not render): it shows
+ * as a numbered box in the formula, and its input goes under the question. */
+export function fillPieces(stem: string): { pieces: StemPiece[]; inMath: number[]; count: number } {
+  const pieces: StemPiece[] = [];
+  const inMath: number[] = [];
+  let count = 0;
+  for (const part of stem.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/)) {
+    if (!part) continue;
+    if (part.startsWith("$")) {
+      const tex = part.replace(/\\text\{\s*([_＿]{2,})\s*\}/g, "$1").replace(new RegExp(BLANK.source, "g"), () => {
+        inMath.push(count);
+        count += 1;
+        return `\\boxed{\\,${count}\\,}`;
+      });
+      pieces.push({ text: tex, blank: null });
+      continue;
+    }
+    const bits = part.split(BLANK);
+    bits.forEach((bit, i) => {
+      if (bit) pieces.push({ text: bit, blank: null });
+      if (i < bits.length - 1) {
+        pieces.push({ text: "", blank: count });
+        count += 1;
+      }
+    });
+  }
+  return { pieces, inMath, count: Math.max(1, count) };
+}
+
 /** The blanks of a fill-in question are inputs inside the sentence. */
 function FillStem({ q, value, onChange, onEnter }: { q: Question; value: string; onChange: (v: string) => void; onEnter: () => void }) {
-  const parts = q.stem.split(BLANK);
-  const blanks = Math.max(1, parts.length - 1);
+  const { pieces, inMath, count } = fillPieces(q.stem);
   const values = value.split(" | ");
   const set = (n: number, v: string) => {
-    const next = Array.from({ length: blanks }, (_, i) => (i === n ? v : values[i] ?? ""));
-    onChange(blanks === 1 ? (next[0] ?? "") : next.join(" | "));
+    const next = Array.from({ length: count }, (_, i) => (i === n ? v : values[i] ?? ""));
+    onChange(count === 1 ? (next[0] ?? "") : next.join(" | "));
   };
+  const input = (n: number) => (
+    <input
+      className="blank"
+      aria-label={t("practice.blank", { n: n + 1 })}
+      value={values[n] ?? ""}
+      size={Math.max(6, (values[n] ?? "").length + 1)}
+      onChange={(e) => set(n, e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onEnter();
+        }
+      }}
+    />
+  );
   return (
     <div className="question-stem fill-stem">
-      {parts.map((part, n) => (
-        <span key={n}>
-          {part && <Rich className="inline" text={part} />}
-          {n < parts.length - 1 && (
-            <input
-              className="blank"
-              aria-label={t("practice.blank", { n: n + 1 })}
-              value={values[n] ?? ""}
-              size={Math.max(6, (values[n] ?? "").length + 1)}
-              onChange={(e) => set(n, e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  onEnter();
-                }
-              }}
-            />
-          )}
+      {pieces.map((p, i) => (p.blank === null ? <Rich key={i} className="inline" text={p.text} /> : <span key={i}>{input(p.blank)}</span>))}
+      {inMath.length > 0 && (
+        <span className="math-blanks">
+          {inMath.map((n) => (
+            <label key={n} className="math-blank">
+              <span className="math-blank-no">{n + 1}</span>
+              {input(n)}
+            </label>
+          ))}
         </span>
-      ))}
+      )}
+      {/* A stem with no blank at all still needs somewhere to answer. */}
+      {pieces.every((p) => p.blank === null) && inMath.length === 0 && <span className="math-blanks">{input(0)}</span>}
     </div>
   );
 }
@@ -438,7 +477,7 @@ function Outcome({ q, mock }: { q: Question; mock: boolean }) {
         </div>
       )}
       {q.answer !== undefined && q.kind !== "code" && (
-        <Rich text={t("practice.modelAnswer", { answer: q.kind === "true_false" ? t(`practice.tf.${q.answer}`) : q.answer })} />
+        <Rich text={t("practice.modelAnswer", { answer: q.kind === "true_false" ? t(`practice.tf.${q.answer}`) : asMath(q.answer) })} />
       )}
       {q.code?.solution && (
         <details>
