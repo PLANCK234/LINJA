@@ -36,7 +36,7 @@ function saveDrafts(id: number, drafts: Drafts): void {
   }
 }
 
-export function PracticePage({ id }: { id: number }) {
+export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void }) {
   const { data, error, authError, reload } = useData(() => api.practice(id), [id]);
   const [drafts, setDrafts] = useState<Drafts>(() => loadDrafts(id));
   const [busy, setBusy] = useState(false);
@@ -144,9 +144,15 @@ export function PracticePage({ id }: { id: number }) {
     <div className="practice practice-sheet">
       <div className="practice-top">
         <div className="card-row">
-          <a className="small" href={data.course_id ? `#/courses/${data.course_id}` : "#/"}>
-            {t("practice.leave")}
-          </a>
+          {onLeave ? (
+            <button className="link-button small" type="button" onClick={onLeave}>
+              {t("ws.backToMaterial")}
+            </button>
+          ) : (
+            <a className="small" href={data.course_id ? `#/courses` : "#/"}>
+              {t("practice.leave")}
+            </a>
+          )}
           <span className="muted small">
             {data.title ? `${data.title} · ` : ""}
             {t(`practice.kind.${data.kind}`)} · {t("practice.counts", { answered: counts.answered, checked: counts.checked, total: questions.length })}

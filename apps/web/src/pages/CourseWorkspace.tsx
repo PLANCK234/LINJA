@@ -1,0 +1,609 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, type LibraryFile, type Slide, type Unit, type UnitPart, type UnitPartInput, type Units } from "../api";
+import { asMath, Rich, RichInline } from "../components/Rich";
+import { OpenFolder } from "../components/OpenFolder";
+import { localTime, t } from "../i18n";
+import { useData } from "../useData";
+import { LibraryTab, PdfViewer, PracticeTab } from "./Courses";
+import { CoachChat } from "./CourseStudy";
+import { Feedback } from "./Feedback";
+import { PracticePage } from "./Practice";
+
+/* The course workspace (REQUIREMENTS §4.10.0, DESIGN 课程工作台, owner 2026-11-23): the one
+ * window of a course. No back link and no app navigation: everything about studying this
+ * course happens here, organised by learning units that Main proposes and the student edits. */
+
+const VIEWS = ["learn", "library", "plan", "exams"] as const;
+type View = (typeof VIEWS)[number];
+const SIDE = ["coach", "points", "practice", "mistakes"] as const;
+type Side = (typeof SIDE)[number];
+
+function remember<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
+  try {
+    const v = window.localStorage.getItem(key) as T | null;
+    return v && allowed.includes(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function store(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // A per-viewer convenience only.
+  }
+}
+
+export function CourseWorkspacePage({ id }: { id: number }) {
+  const lib = useData(() => api.library(id), [id]);
+  const units = useData(() => api.courseUnits(id), [id]);
+  const [view, setView] = useState<View>(() => remember(`linja.ws.${id}.view`, "learn", VIEWS));
+  const [unitId, setUnitId] = useState<number | null>(() => {
+    const v = Number(remember(`linja.ws.${id}.unit`, "", [] as string[]) || NaN);
+    return Number.isFinite(v) ? v : null;
+  });
+  const [data, setData] = useState<Units | null>(null);
+  useEffect(() => {
+    setData(units.data);
+  }, [units.data]);
+  useEffect(() => {
+    store(`linja.ws.${id}.view`, view);
+  }, [id, view]);
+  useEffect(() => {
+    if (unitId !== null) store(`linja.ws.${id}.unit`, String(unitId));
+  }, [id, unitId]);
+
+  const course = lib.data?.course;
+  useEffect(() => {
+    if (course) document.title = `${course.code} · LINJA`;
+  }, [course]);
+
+  const list = data?.units ?? [];
+  const unit = list.find((u) => u.id === unitId) ?? list[0] ?? null;
+
+  if (!lib.data || !data) return <Feedback error={lib.error ?? units.error} authError={lib.authError || units.authError} />;
+  return (
+    <div className="ws">
+      <header className="ws-top">
+        <div className="ws-title">
+          <strong>{lib.data.course.code}</strong>
+          <span className="muted small">{lib.data.course.name}</span>
+        </div>
+        <div className="segmented" role="tablist" aria-label={t("ws.views")}>
+          {VIEWS.map((v) => (
+            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}>
+              {t(`ws.view.${v}`)}
+            </button>
+          ))}
+        </div>
+      </header>
+      {view === "learn" && (
+        <Learn
+          courseId={id}
+          data={data}
+          files={lib.data.files}
+          unit={unit}
+          onPick={setUnitId}
+          onChange={(next) => {
+            setData(next);
+            if (next.created) setUnitId(next.created);
+          }}
+        />
+      )}
+      {view === "library" && (
+        <div className="ws-page">
+          <LibraryTab lib={lib.data} onChanged={() => lib.reload()} />
+        </div>
+      )}
+      {view === "plan" && (
+        <div className="ws-page">
+          <Plan courseId={id} data={data} onOpen={(u) => { setUnitId(u); setView("learn"); }} />
+        </div>
+      )}
+      {view === "exams" && (
+        <div className="ws-page">
+          <PracticeTab id={id} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- learn: three columns */
+
+function Learn({
+  courseId,
+  data,
+  files,
+  unit,
+  onPick,
+  onChange,
+}: {
+  courseId: number;
+  data: Units;
+  files: LibraryFile[];
+  unit: Unit | null;
+  onPick: (id: number) => void;
+  onChange: (u: Units) => void;
+}) {
+  const [part, setPart] = useState(0);
+  const [extra, setExtra] = useState<Slide | null>(null); // a file the Coach opened
+  const [practiceId, setPracticeId] = useState<number | null>(null);
+  const [side, setSide] = useState<Side>(() => remember(`linja.ws.side`, "coach", SIDE));
+  useEffect(() => {
+    store("linja.ws.side", side);
+  }, [side]);
+  useEffect(() => {
+    setPart(0);
+    setExtra(null);
+    setPracticeId(null);
+  }, [unit?.id]);
+
+  const current: UnitPart | null = unit?.parts[Math.min(part, (unit?.parts.length ?? 1) - 1)] ?? null;
+  const activeSlide: Slide | null = extra ?? (current ? { id: current.file_id, title: current.title } : null);
+
+  return (
+    <div className="ws-learn">
+      <UnitList courseId={courseId} data={data} files={files} selected={unit?.id ?? null} onPick={onPick} onChange={onChange} />
+      <section className="ws-center" aria-label={t("ws.material")}>
+        {practiceId !== null ? (
+          <div className="ws-practice">
+            <PracticePage id={practiceId} onLeave={() => setPracticeId(null)} />
+          </div>
+        ) : !unit ? (
+          <p className="muted ws-empty">{t("ws.noUnits")}</p>
+        ) : (
+          <>
+            <div className="viewer-tabs" role="tablist">
+              {unit.parts.map((p, i) => (
+                <button
+                  key={`${p.file_id}-${p.page_from ?? 0}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={!extra && i === part}
+                  className={`viewer-tab viewer-tab-title${!extra && i === part ? " is-active" : ""}`}
+                  title={p.title}
+                  onClick={() => {
+                    setExtra(null);
+                    setPart(i);
+                  }}
+                >
+                  <span className="file-dot file-pdf" aria-hidden="true" />
+                  {p.title}
+                  {p.page_from !== null && <span className="muted small"> {t("ws.pages", { from: p.page_from, to: p.page_to ?? p.page_from })}</span>}
+                </button>
+              ))}
+              {extra && (
+                <button type="button" role="tab" aria-selected className="viewer-tab viewer-tab-title is-active" title={extra.title}>
+                  <span className="file-dot file-pdf" aria-hidden="true" />
+                  {extra.title}
+                </button>
+              )}
+            </div>
+            {extra ? (
+              <PdfViewer key={`x${extra.id}`} id={extra.id} />
+            ) : current ? (
+              current.readable ? (
+                <PdfViewer key={`${current.file_id}-${current.page_from ?? 1}`} id={current.file_id} page={current.page_from ?? 1} />
+              ) : (
+                <div className="ws-empty stack stack-tight">
+                  <p className="muted">{t(current.downloaded ? "ws.notReadable" : "ws.notDownloaded", { name: current.title })}</p>
+                  {current.downloaded && <OpenFolder kind="library" id={current.file_id} label={t("library.reveal")} />}
+                </div>
+              )
+            ) : (
+              <p className="muted ws-empty">{t("ws.unitEmpty")}</p>
+            )}
+          </>
+        )}
+      </section>
+      <aside className="ws-side" aria-label={t("ws.side")}>
+        <div className="segmented ws-side-tabs" role="tablist">
+          {SIDE.map((s) => (
+            <button key={s} type="button" role="tab" aria-selected={side === s} onClick={() => setSide(s)}>
+              {t(`ws.side.${s}`)}
+            </button>
+          ))}
+        </div>
+        <div className="ws-side-body">
+          {side === "coach" && <CoachChat id={courseId} activeSlide={activeSlide} onOpen={(s) => setExtra(s)} />}
+          {side === "points" && unit && <UnitPoints unitId={unit.id} />}
+          {side === "practice" && unit && (
+            <UnitPractice courseId={courseId} unit={unit} onStart={setPracticeId} />
+          )}
+          {side === "mistakes" && unit && <UnitMistakes unitId={unit.id} />}
+          {side !== "coach" && !unit && <p className="muted">{t("ws.noUnits")}</p>}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- the unit list */
+
+function UnitList({
+  courseId,
+  data,
+  files,
+  selected,
+  onPick,
+  onChange,
+}: {
+  courseId: number;
+  data: Units;
+  files: LibraryFile[];
+  selected: number | null;
+  onPick: (id: number) => void;
+  onChange: (u: Units) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const run = (p: Promise<Units>) =>
+    void p.then((u) => {
+      setNote(null);
+      onChange(u);
+    }).catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+  const units = data.units;
+  const move = (i: number, step: number) => {
+    const ids = units.map((u) => u.id);
+    const j = i + step;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j] as number, ids[i] as number];
+    run(api.orderUnits(courseId, ids));
+  };
+  const merge = (i: number) => {
+    const a = units[i];
+    const b = units[i + 1];
+    if (!a || !b) return;
+    run(api.setUnitParts(a.id, [...a.parts, ...b.parts].map(asInput)).then(() => api.deleteUnit(b.id)));
+  };
+  const placed = useMemo(() => new Set(units.flatMap((u) => u.parts.map((p) => p.file_id))), [units]);
+  const loose = files.filter((f) => f.category === "slides" && !placed.has(f.id));
+
+  return (
+    <nav className="ws-units" aria-label={t("ws.units")}>
+      <div className="card-row ws-units-head">
+        <strong>{t("ws.units")}</strong>
+        <button className="link-button small" type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>
+          {editing ? t("ws.doneEditing") : t("ws.edit")}
+        </button>
+      </div>
+      <ol className="ws-unit-list">
+        {units.map((u, i) => (
+          <li key={u.id}>
+            {editing ? (
+              <UnitEditor
+                courseId={courseId}
+                unit={u}
+                index={i}
+                count={units.length}
+                others={units.filter((x) => x.id !== u.id)}
+                onRun={run}
+                onMove={(step) => move(i, step)}
+                onMerge={() => merge(i)}
+              />
+            ) : (
+              <button type="button" className="ws-unit" aria-current={u.id === selected} onClick={() => onPick(u.id)}>
+                <span className="ws-unit-no">{i + 1}</span>
+                <span className="ws-unit-main">
+                  <span className="ws-unit-title">
+                    {u.title}
+                    {u.edited && <span className="ws-edited" title={t("ws.editedHint")} aria-label={t("ws.editedHint")} />}
+                  </span>
+                  <span className="muted small">
+                    {t("ws.unitMeta", { files: u.parts.length, points: u.points })}
+                    {u.due > 0 && ` · ${t("ws.unitDue", { n: u.due })}`}
+                  </span>
+                </span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      {data.other.points > 0 && <p className="muted small ws-other">{t("ws.other", { n: data.other.points })}</p>}
+      <div className="stack stack-tight ws-units-foot">
+        <button className="button" type="button" onClick={() => run(api.createUnit(courseId, ""))}>
+          {t("ws.newUnit")}
+        </button>
+        {editing && (
+          <>
+            <button className="button" type="button" onClick={() => run(api.proposeUnits(courseId))} title={t("ws.proposeHint")}>
+              {t("ws.propose")}
+            </button>
+            {loose.length > 0 && selected !== null && (
+              <details className="ws-loose">
+                <summary className="small">{t("ws.loose", { n: loose.length })}</summary>
+                <ul>
+                  {loose.map((f) => (
+                    <li key={f.id} className="card-row">
+                      <span className="small">{f.title}</span>
+                      <button
+                        className="link-button small"
+                        type="button"
+                        onClick={() => {
+                          const target = units.find((u) => u.id === selected);
+                          if (target) run(api.setUnitParts(target.id, [...target.parts.map(asInput), { file_id: f.id }]));
+                        }}
+                      >
+                        {t("ws.addHere")}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        )}
+        {note && <p role="status" className="small">{note}</p>}
+      </div>
+    </nav>
+  );
+}
+
+function asInput(p: UnitPart): UnitPartInput {
+  return { file_id: p.file_id, page_from: p.page_from, page_to: p.page_to };
+}
+
+function UnitEditor({
+  courseId,
+  unit,
+  index,
+  count,
+  others,
+  onRun,
+  onMove,
+  onMerge,
+}: {
+  courseId: number;
+  unit: Unit;
+  index: number;
+  count: number;
+  others: Unit[];
+  onRun: (p: Promise<Units>) => void;
+  onMove: (step: number) => void;
+  onMerge: () => void;
+}) {
+  const [title, setTitle] = useState(unit.title);
+  useEffect(() => {
+    setTitle(unit.title);
+  }, [unit.title]);
+  const parts = unit.parts.map(asInput);
+  const setPart = (i: number, next: UnitPartInput | null) => {
+    const list = next ? parts.map((p, j) => (j === i ? next : p)) : parts.filter((_, j) => j !== i);
+    onRun(api.setUnitParts(unit.id, list));
+  };
+  const moveTo = (i: number, targetId: number) => {
+    const target = others.find((u) => u.id === targetId);
+    const p = parts[i];
+    if (!target || !p) return;
+    onRun(api.setUnitParts(target.id, [...target.parts.map(asInput), p]).then(() => api.setUnitParts(unit.id, parts.filter((_, j) => j !== i))));
+  };
+  return (
+    <div className="ws-unit-edit stack stack-tight">
+      <div className="card-row">
+        <input
+          className="input"
+          aria-label={t("ws.unitName")}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => title.trim() && title !== unit.title && onRun(api.renameUnit(unit.id, title))}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        />
+      </div>
+      <div className="card-row ws-unit-actions">
+        <button className="link-button small" type="button" disabled={index === 0} onClick={() => onMove(-1)}>
+          {t("ws.up")}
+        </button>
+        <button className="link-button small" type="button" disabled={index === count - 1} onClick={() => onMove(1)}>
+          {t("ws.down")}
+        </button>
+        <button className="link-button small" type="button" disabled={index === count - 1} onClick={onMerge}>
+          {t("ws.mergeNext")}
+        </button>
+        <button className="link-button small" type="button" onClick={() => onRun(api.deleteUnit(unit.id))}>
+          {t("ws.delete")}
+        </button>
+      </div>
+      <ul className="ws-parts">
+        {unit.parts.map((p, i) => (
+          <PartEditor
+            key={`${p.file_id}-${p.page_from ?? 0}-${i}`}
+            part={p}
+            others={others}
+            onSave={(next) => setPart(i, next)}
+            onRemove={() => setPart(i, null)}
+            onMoveTo={(target) => moveTo(i, target)}
+            onSplit={(at) => {
+              if (p.page_from === null || p.page_to === null || at <= p.page_from || at > p.page_to) return;
+              const head = { file_id: p.file_id, page_from: p.page_from, page_to: at - 1 };
+              const tail = { file_id: p.file_id, page_from: at, page_to: p.page_to };
+              onRun(
+                api
+                  .setUnitParts(unit.id, parts.map((x, j) => (j === i ? head : x)))
+                  .then(() => api.createUnit(courseId, `${unit.title} (2)`))
+                  .then((u) => (u.created ? api.setUnitParts(u.created, [tail]) : u)),
+              );
+            }}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PartEditor({
+  part,
+  others,
+  onSave,
+  onRemove,
+  onMoveTo,
+  onSplit,
+}: {
+  part: UnitPart;
+  others: Unit[];
+  onSave: (p: UnitPartInput) => void;
+  onRemove: () => void;
+  onMoveTo: (unitId: number) => void;
+  onSplit: (at: number) => void;
+}) {
+  const [from, setFrom] = useState(part.page_from?.toString() ?? "");
+  const [to, setTo] = useState(part.page_to?.toString() ?? "");
+  const [at, setAt] = useState("");
+  const save = () => {
+    const f = from.trim() ? Number(from) : null;
+    const e = to.trim() ? Number(to) : null;
+    if ((f === null) !== (e === null)) return; // both or neither
+    if (f !== part.page_from || e !== part.page_to) onSave({ file_id: part.file_id, page_from: f, page_to: e });
+  };
+  return (
+    <li className="ws-part stack stack-tight">
+      <span className="small ws-part-title" title={part.title}>
+        {part.title}
+      </span>
+      <span className="card-row small">
+        <label className="ws-pages">
+          {t("ws.pageFrom")}
+          <input className="input" inputMode="numeric" value={from} onChange={(e) => setFrom(e.target.value.replace(/\D/g, ""))} onBlur={save} />
+        </label>
+        <label className="ws-pages">
+          {t("ws.pageTo")}
+          <input className="input" inputMode="numeric" value={to} onChange={(e) => setTo(e.target.value.replace(/\D/g, ""))} onBlur={save} />
+        </label>
+      </span>
+      <span className="card-row small">
+        {part.page_from !== null && (
+          <span className="card-row">
+            <input
+              className="input ws-split-at"
+              inputMode="numeric"
+              placeholder={t("ws.splitAt")}
+              aria-label={t("ws.splitAt")}
+              value={at}
+              onChange={(e) => setAt(e.target.value.replace(/\D/g, ""))}
+            />
+            <button className="link-button" type="button" disabled={!at} onClick={() => onSplit(Number(at))}>
+              {t("ws.split")}
+            </button>
+          </span>
+        )}
+        {others.length > 0 && (
+          <select className="input" aria-label={t("ws.moveTo")} value="" onChange={(e) => e.target.value && onMoveTo(Number(e.target.value))}>
+            <option value="">{t("ws.moveTo")}</option>
+            {others.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.title}
+              </option>
+            ))}
+          </select>
+        )}
+        <button className="link-button" type="button" onClick={onRemove}>
+          {t("ws.removePart")}
+        </button>
+      </span>
+    </li>
+  );
+}
+
+/* ---------------------------------------------------------------- right column */
+
+function UnitPoints({ unitId }: { unitId: number }) {
+  const { data, error, authError } = useData(() => api.unitKnowledge(unitId), [unitId]);
+  if (!data) return <Feedback error={error} authError={authError} />;
+  if (data.points.length === 0) return <p className="muted">{t("ws.noPoints")}</p>;
+  return (
+    <div className="stack ws-points">
+      {data.points.map((p) => (
+        <section key={p.id} className="stack stack-tight">
+          <h3>
+            <RichInline text={p.title} />
+          </h3>
+          <Rich text={p.body} />
+          <span className="muted small">{t("knowledge.source", { source: p.source_hint || "-", n: p.questions })}</span>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function UnitPractice({ courseId, unit, onStart }: { courseId: number; unit: Unit; onStart: (id: number) => void }) {
+  const [note, setNote] = useState<string | null>(null);
+  const start = () =>
+    void api
+      .startPractice({ kind: "chapter", course_id: courseId, unit_id: unit.id, count: 20 })
+      .then((p) => onStart(p.id))
+      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+  return (
+    <div className="stack">
+      <p>{t("ws.practiceMeta", { questions: unit.questions, due: unit.due })}</p>
+      <button className="button button-primary" type="button" disabled={unit.questions === 0} onClick={start}>
+        {t("ws.practiceUnit")}
+      </button>
+      {unit.questions === 0 && <p className="muted small">{t("ws.practiceNone")}</p>}
+      <button
+        className="button"
+        type="button"
+        onClick={() => void api.learn(courseId).then(() => setNote(t("knowledge.queued")))}
+      >
+        {t("knowledge.more")}
+      </button>
+      {note && <p role="status" className="small">{note}</p>}
+    </div>
+  );
+}
+
+function UnitMistakes({ unitId }: { unitId: number }) {
+  const { data, error, authError } = useData(() => api.unitMistakes(unitId), [unitId]);
+  if (!data) return <Feedback error={error} authError={authError} />;
+  if (data.length === 0) return <p className="muted">{t("ws.noMistakes")}</p>;
+  return (
+    <ul className="group">
+      {data.map((q) => (
+        <li key={q.id} className="row">
+          <div className="row-main stack stack-tight">
+            <Rich text={q.stem} />
+            {q.analysis && <Rich className="muted" text={q.analysis} />}
+            <span className="row-meta">
+              <RichInline text={t("mistakes.answer", { answer: asMath(q.answer ?? "") })} /> ·{" "}
+              {t("mistakes.due", { due: localTime(q.review_due) })}
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/* ---------------------------------------------------------------- the plan view */
+
+function Plan({ courseId, data, onOpen }: { courseId: number; data: Units; onOpen: (unitId: number) => void }) {
+  const knowledge = useData(() => api.knowledge(courseId), [courseId]);
+  const [note, setNote] = useState<string | null>(null);
+  const latest = knowledge.data?.batches[0];
+  return (
+    <div className="stack">
+      <div className="card-row">
+        <h2>{t("ws.view.plan")}</h2>
+        <button className="button button-primary" type="button" onClick={() => void api.learn(courseId).then(() => setNote(t("knowledge.queued")))}>
+          {t("knowledge.more")}
+        </button>
+      </div>
+      {latest && (
+        <p className="muted">{t(`knowledge.batch.${latest.status}`, { points: latest.points_added, questions: latest.questions_added })}</p>
+      )}
+      {note && <p role="status">{note}</p>}
+      <ol className="group">
+        {data.units.map((u, i) => (
+          <li key={u.id} className="row">
+            <div className="row-main">
+              <button className="link-button" type="button" onClick={() => onOpen(u.id)}>
+                {i + 1}. {u.title}
+              </button>
+              <span className="row-meta">{t("ws.planMeta", { points: u.points, questions: u.questions, due: u.due })}</span>
+            </div>
+            <span className="row-end muted small">{u.points === 0 ? t("ws.planTodo") : t("ws.planDone")}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}

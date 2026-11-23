@@ -3064,30 +3064,304 @@ a.stage-agent:hover .face {
   background: var(--color-surface-2);
 }
 
-/* ---- the course window: Coach on the left, slides as tabs on the right (DESIGN 课程窗口) ---- */
-.study {
-  display: grid;
-  grid-template-columns: minmax(var(--card-min-width), var(--study-chat-width)) 1fr;
-  gap: var(--space-4);
+/* ---- the course workspace (DESIGN 课程工作台, 2026-11-23) ----
+   One window per course: a top bar, then units | material | Coach and practice. Each
+   column scrolls on its own; the window itself does not scroll. */
+.ws {
+  display: flex;
+  flex-direction: column;
   height: 100vh;
-  padding: var(--space-4);
   background: var(--gradient-page);
   color: var(--color-text);
 }
 
-.study-chat,
-.study-slides {
+.ws-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ws-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ws-title .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-learn {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--ws-units-width) minmax(0, 1fr) var(--study-chat-width);
+}
+
+.ws-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-6);
+}
+
+/* Units, on the left. */
+.ws-units {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
   min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border-right: 1px solid var(--color-border);
+}
+
+.ws-units-head {
+  justify-content: space-between;
+}
+
+.ws-unit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ws-unit {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  font: inherit;
+  text-align: left;
+  color: var(--color-text);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition:
+    background var(--duration-ui) var(--ease),
+    border-color var(--duration-ui) var(--ease);
+}
+
+.ws-unit:hover {
+  background: var(--color-surface-2);
+}
+
+.ws-unit[aria-current="true"] {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-card);
+}
+
+.ws-unit:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ws-unit-no {
+  min-width: var(--space-5);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-unit-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ws-unit-title,
+.ws-part-title {
+  overflow-wrap: anywhere;
+}
+
+.ws-edited {
+  display: inline-block;
+  width: var(--space-1);
+  height: var(--space-1);
+  margin-left: var(--space-1);
+  border-radius: 50%;
+  background: var(--color-text);
+  vertical-align: middle;
+}
+
+.ws-unit-edit {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.ws-unit-edit > .card-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ws-unit-actions,
+.ws-part .card-row {
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.ws-parts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
 }
 
-.study-head {
+.ws-part {
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--color-border);
+}
+
+.ws-pages {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.ws-pages .input,
+.ws-split-at {
+  width: calc(var(--space-7) + var(--space-2));
+  padding: var(--space-1);
+}
+
+.ws-units-foot {
+  margin-top: auto;
+}
+
+.ws-loose ul {
+  list-style: none;
+  margin: var(--space-1) 0 0;
+  padding: 0;
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ws-other {
+  margin: 0;
+}
+
+/* Material, in the middle. */
+.ws-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.ws-center .pdf-frame {
+  flex: 1;
+  height: auto;
+  margin-top: 0;
+  border-top-left-radius: 0;
+}
+
+.ws-center .viewer-tab-title {
+  border: 1px solid var(--color-border);
+  border-bottom: 0;
+}
+
+.ws-practice {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ws-empty {
+  padding: var(--space-5);
+}
+
+/* Coach and practice, on the right. */
+.ws-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 1px solid var(--color-border);
+}
+
+.ws-side-tabs {
+  align-self: flex-start;
+  margin-bottom: var(--space-2);
+}
+
+.ws-side-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The chat scrolls inside itself, with its input kept at the bottom. */
+.ws-side-body:has(> .study-log) {
+  overflow: hidden;
+}
+
+.ws-points h3 {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
+
+.category-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.category-pick .input {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
+@media (max-width: 1100px) {
+  .ws-learn {
+    grid-template-columns: var(--ws-units-width) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 45vh);
+  }
+
+  .ws-side {
+    grid-column: 1 / -1;
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+@media (max-width: 760px) {
+  .ws-learn {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .ws-units {
+    max-height: 40vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .ws-center {
+    min-height: 70vh;
+  }
+
+  .ws-top {
+    flex-wrap: wrap;
+  }
 }
 
 .study-log {
@@ -3100,22 +3374,6 @@ a.stage-agent:hover .face {
 .study-log .chat-log {
   flex: 1;
   max-height: none;
-}
-
-.study-slides .pdf-frame {
-  flex: 1;
-  height: auto;
-  margin-top: 0;
-}
-
-.study-pick {
-  margin-left: auto;
-  flex: none;
-}
-
-.study-picker {
-  overflow-y: auto;
-  padding-top: var(--space-2);
 }
 
 .quick-asks {
@@ -3148,20 +3406,6 @@ a.stage-agent:hover .face {
 
 .msg-note .link-button {
   margin: 0 var(--space-1);
-}
-
-@media (max-width: 900px) {
-  .study {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 1fr;
-    height: auto;
-    min-height: 100vh;
-  }
-
-  .study-slides {
-    order: -1;
-    min-height: var(--pdf-height);
-  }
 }
 
 .link-button {

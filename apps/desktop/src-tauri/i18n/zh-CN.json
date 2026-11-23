@@ -21,6 +21,5 @@
   "notify.canvas_failed": "Canvas 登录没有保存成功：{detail}",
   "notify.sync_done": "同步完成：新作业 {new} 份，有变化 {changed} 份。",
   "notify.sync_failed": "同步没有成功：{detail}",
-  "window.coursePage": "LINJA · 课程详细",
   "window.petQuiz": "LINJA · 小测验"
 }

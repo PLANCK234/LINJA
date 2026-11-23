@@ -17,12 +17,6 @@ export function openCourseWindow(id: number): void {
   else window.open(`#/study/${id}`, "_blank", "noopener");
 }
 
-/** What a click on a course card opens: the course page, in a window of its own (2026-11-22). */
-export function openCoursePage(id: number): void {
-  if (inShell()) window.location.href = `linja://window/course-page/${id}`;
-  else window.open(`#/courses/${id}`, "_blank", "noopener");
-}
-
 export function byTerm(courses: Course[]): { term: string; items: Course[] }[] {
   const groups: { term: string; items: Course[] }[] = [];
   for (const c of courses) {
@@ -143,7 +137,7 @@ export function SortableCourses({
       if (orderRef.current.join() !== courses.map((c) => c.id).join()) onOrder(orderRef.current);
       return;
     }
-    if (p && open) openCoursePage(p.id); // a press without a drag: a click
+    if (p && open) openCourseWindow(p.id); // a press without a drag: a click
   };
 
   // The dragged card's slot moves when the order changes: place it again at once.
@@ -178,7 +172,7 @@ export function SortableCourses({
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              openCoursePage(c.id);
+              openCourseWindow(c.id);
             } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
               e.preventDefault();
               const r = e.currentTarget.getBoundingClientRect();
@@ -281,7 +275,6 @@ export function CourseMenu({
   const isCurrent = course.current === 1 || course.pinned === 1;
   const items: { key: string; label: string; act: () => void }[] = [
     { key: "window", label: t("courses.menu.window"), act: () => (onClose(), openCourseWindow(course.id)) },
-    { key: "page", label: t("courses.menu.page"), act: () => (onClose(), openCoursePage(course.id)) },
     { key: "folder", label: t("courses.menu.folder"), act: () => run(api.openFolder("course", course.id)) },
     {
       key: "download",

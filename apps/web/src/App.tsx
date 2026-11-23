@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { CourseStudyPage } from "./pages/CourseStudy";
+import { CourseWorkspacePage } from "./pages/CourseWorkspace";
 import { PetGallery } from "./pages/PetGallery";
 import { NavIcon } from "./components/NavIcon";
 import { t } from "./i18n";
 import { AssignmentDetailPage } from "./pages/AssignmentDetail";
 import { AssignmentsPage } from "./pages/Assignments";
-import { CoursePage, CoursesPage } from "./pages/Courses";
+import { CoursesPage } from "./pages/Courses";
 import { PracticePage } from "./pages/Practice";
 import { ViewerPage } from "./pages/Viewer";
 import { FilesPage } from "./pages/Files";
@@ -55,7 +55,10 @@ export function App() {
   if (import.meta.env.DEV && route === "/dev/pet") return <PetGallery />;
   // The course window (DESIGN 课程窗口) has no navigation either: chat and slides fill it.
   const study = route.match(/^\/study\/(\d+)$/);
-  if (study?.[1]) return <CourseStudyPage id={Number(study[1])} />;
+  // The course workspace (DESIGN 课程工作台, 2026-11-23): its own window, no navigation.
+  // #/courses/<id> is the old address of the course page, now the same workspace.
+  const workspace = study ?? route.match(/^\/courses\/(\d+)$/);
+  if (workspace?.[1]) return <CourseWorkspacePage id={Number(workspace[1])} />;
   if (onboarded === false)
     return (
       <main className="content">
@@ -63,11 +66,9 @@ export function App() {
       </main>
     );
 
-  const course = route.match(/^\/courses\/(\d+)$/);
   const drill = route.match(/^\/practice\/(\d+)$/);
   let page;
   if (detail?.[1]) page = <AssignmentDetailPage id={Number(detail[1])} />;
-  else if (course?.[1]) page = <CoursePage id={Number(course[1])} />;
   else if (drill?.[1]) page = <PracticePage id={Number(drill[1])} />;
   else if (route === "/courses") page = <CoursesPage />;
   else if (route === "/viewer") page = <ViewerPage />;

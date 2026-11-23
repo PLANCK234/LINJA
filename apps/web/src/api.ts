@@ -163,6 +163,8 @@ export type LibraryFile = {
   viewable: boolean;
   downloaded: boolean;
   canvas_url: string | null;
+  user_category: boolean; // the student chose this category (REQUIREMENTS §4.10.0)
+  units: string[]; // the learning units this file belongs to
 };
 export type Library = {
   course: { id: number; name: string; code: string };
@@ -285,6 +287,19 @@ export type RunActivity = {
   queue: { ahead: number; running: number; limit: number } | null;
 };
 export type Slide = { id: number; title: string };
+
+/* Learning units of the course workspace (REQUIREMENTS §4.10.0). */
+export type UnitPart = {
+  file_id: number;
+  title: string;
+  page_from: number | null;
+  page_to: number | null;
+  readable: boolean;
+  downloaded: boolean;
+};
+export type Unit = { id: number; title: string; edited: boolean; points: number; questions: number; due: number; parts: UnitPart[] };
+export type Units = { units: Unit[]; other: { points: number; questions: number; due: number }; created?: number };
+export type UnitPartInput = { file_id: number; page_from?: number | null; page_to?: number | null };
 export type CourseChatMessage = {
   id: number;
   speaker: "user" | "coach" | "main";
@@ -448,7 +463,17 @@ export const api = {
   practiceSummary: () => call<{ today: number; reviews: number; exams: Exam[] }>("GET", "/api/practice/summary"),
   mistakes: (courseId?: number) =>
     call<Question[]>("GET", `/api/practice/mistakes${courseId ? `?course_id=${courseId}` : ""}`),
-  startPractice: (body: { kind: Practice["kind"]; course_id?: number; chapter?: string; count?: number; time_limit_min?: number }) =>
+  courseUnits: (courseId: number) => call<Units>("GET", `/api/courses/${courseId}/units`),
+  proposeUnits: (courseId: number) => call<Units>("POST", `/api/courses/${courseId}/units/propose`),
+  createUnit: (courseId: number, title: string) => call<Units>("POST", `/api/courses/${courseId}/units`, { title }),
+  orderUnits: (courseId: number, ids: number[]) => call<Units>("POST", `/api/courses/${courseId}/units/order`, { ids }),
+  renameUnit: (unitId: number, title: string) => call<Units>("PATCH", `/api/units/${unitId}`, { title }),
+  setUnitParts: (unitId: number, parts: UnitPartInput[]) => call<Units>("PUT", `/api/units/${unitId}/parts`, { parts }),
+  deleteUnit: (unitId: number) => call<Units>("DELETE", `/api/units/${unitId}`),
+  unitKnowledge: (unitId: number) => call<{ points: (KnowledgePoint & { chapter: string })[] }>("GET", `/api/units/${unitId}/knowledge`),
+  unitMistakes: (unitId: number) => call<Question[]>("GET", `/api/units/${unitId}/mistakes`),
+  setFileCategory: (fileId: number, category: string) => call<{ category: string }>("PATCH", `/api/library/${fileId}`, { category }),
+  startPractice: (body: { kind: Practice["kind"]; course_id?: number; unit_id?: number; chapter?: string; count?: number; time_limit_min?: number }) =>
     call<Practice>("POST", "/api/practice", body),
   practice: (id: number) => call<Practice>("GET", `/api/practice/${id}`),
   answer: (id: number, input: AnswerInput) => call<Question>("POST", `/api/practice/${id}/answer`, input),

@@ -67,16 +67,13 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             thread::spawn(move || connect_canvas(&app));
             return false;
         }
-        // linja://window/courses/<id>: the course window (REQUIREMENTS §4.10.0).
-        // linja://window/course-page/<id>: the course page in its own window (2026-11-22).
+        // linja://window/courses/<id>: the course workspace, the one window of a course
+        // (REQUIREMENTS §4.10.0, 2026-11-23).
         // linja://window/pet-quiz/<question id>: the pet's question, full size (2026-11-23).
         if url.scheme() == "linja" && url.host_str() == Some("window") {
             if let Some(id) = course_window_id(url) {
                 let app = app.clone();
                 thread::spawn(move || show_course(&app, id));
-            } else if let Some(id) = course_page_id(url) {
-                let app = app.clone();
-                thread::spawn(move || show_course_page(&app, id));
             } else if let Some(id) = pet_quiz_id(url) {
                 let app = app.clone();
                 thread::spawn(move || show_pet_quiz(&app, id));
@@ -191,15 +188,6 @@ fn course_window_id(url: &Url) -> Option<u64> {
         .ok()
 }
 
-/// The course id in linja://window/course-page/<id>.
-fn course_page_id(url: &Url) -> Option<u64> {
-    url.path()
-        .strip_prefix("/course-page/")?
-        .trim_end_matches('/')
-        .parse()
-        .ok()
-}
-
 /// The question id in linja://window/pet-quiz/<id>.
 fn pet_quiz_id(url: &Url) -> Option<u64> {
     url.path()
@@ -224,26 +212,15 @@ pub fn show_pet_quiz(app: &AppHandle, question_id: u64) {
     );
 }
 
-/// One window per course: the Coach on the left, the course's slides as tabs on the
-/// right (DESIGN 课程窗口). Opening it again brings the existing window forward.
+/// One window per course, its workspace: units, material, the Coach and practice (DESIGN
+/// 课程工作台). Opening it again brings the existing window forward; it has no back link, so
+/// it always shows this course.
 pub fn show_course(app: &AppHandle, course_id: u64) {
     open_page_window(
         app,
         format!("course-{course_id}"),
         format!("/study/{course_id}"),
         "window.course",
-        (1320.0, 860.0),
-    );
-}
-
-/// The course page (library, knowledge, practice, mistakes) in a window of its own: what
-/// a click on a course card opens (DESIGN 课程列表的交互, owner 2026-11-22).
-pub fn show_course_page(app: &AppHandle, course_id: u64) {
-    open_page_window(
-        app,
-        format!("coursepage-{course_id}"),
-        format!("/courses/{course_id}"),
-        "window.coursePage",
         (1320.0, 860.0),
     );
 }
@@ -497,9 +474,6 @@ mod tests {
     fn course_window_links_name_a_course() {
         let id = |u: &str| course_window_id(&u.parse::<Url>().unwrap());
         assert_eq!(id("linja://window/courses/12"), Some(12));
-        let page = |s: &str| course_page_id(&s.parse::<Url>().unwrap());
-        assert_eq!(page("linja://window/course-page/7"), Some(7));
-        assert_eq!(page("linja://window/courses/7"), None);
         let quiz = |s: &str| pet_quiz_id(&s.parse::<Url>().unwrap());
         assert_eq!(quiz("linja://window/pet-quiz/31"), Some(31));
         assert_eq!(quiz("linja://window/pet-quiz/x"), None);

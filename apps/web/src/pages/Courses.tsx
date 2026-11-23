@@ -1,7 +1,7 @@
-import { asMath, Rich, RichInline } from "../components/Rich";
+import { Rich } from "../components/Rich";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, inShell, type Course, type Exam, type Knowledge, type Library, type Question, type WeeklyPack } from "../api";
+import { api, type Course, type Exam, type Library, type WeeklyPack } from "../api";
 import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
 import { OpenFolder } from "../components/OpenFolder";
 import { openFile } from "../viewer";
@@ -73,51 +73,9 @@ export function CoursesPage() {
 }
 
 
-const TABS = ["library", "knowledge", "practice", "mistakes"] as const;
-type Tab = (typeof TABS)[number];
-
-export function CoursePage({ id }: { id: number }) {
-  const [tab, setTab] = useState<Tab>("library");
-  const lib = useData(() => api.library(id), [id]);
-  if (!lib.data) return <Feedback error={lib.error} authError={lib.authError} />;
-  return (
-    <div>
-      <p className="small">
-        <a href="#/courses">{t("course.back")}</a>
-      </p>
-      <div className="card-row">
-        <h1>{lib.data.course.code}</h1>
-        {/* The shell opens linja://window/... as a window of its own; a browser opens a tab. */}
-        <a
-          className="button button-primary"
-          href={inShell() ? `linja://window/courses/${id}` : `#/study/${id}`}
-          target={inShell() ? undefined : "_blank"}
-          rel="noreferrer"
-        >
-          {t("course.openWindow")}
-        </a>
-      </div>
-      <p className="muted">{lib.data.course.name}</p>
-      <div className="section">
-        <div className="segmented" role="tablist">
-          {TABS.map((name) => (
-            <button key={name} role="tab" type="button" aria-selected={tab === name} onClick={() => setTab(name)}>
-              {t(`course.tab.${name}`)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="section" role="tabpanel">
-        {tab === "library" && <LibraryTab lib={lib.data} />}
-        {tab === "knowledge" && <KnowledgeTab id={id} />}
-        {tab === "practice" && <PracticeTab id={id} />}
-        {tab === "mistakes" && <MistakesTab id={id} />}
-      </div>
-    </div>
-  );
-}
-
-function LibraryTab({ lib }: { lib: Library }) {
+/** The library (DESIGN 课程工作台 资料库): every file by category; the student can move a
+ * file to another category (REQUIREMENTS §4.10.0), and that choice is kept. */
+export function LibraryTab({ lib, onChanged }: { lib: Library; onChanged?: () => void }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const files = useMemo(() => {
@@ -171,6 +129,7 @@ function LibraryTab({ lib }: { lib: Library }) {
                         <span className="muted">{f.title}</span>
                       )}
                       <span className="row-meta">
+                        {f.units.length > 0 && `${t("library.inUnits", { units: f.units.join("、") })} · `}
                         {[f.kind === "announcement" ? t("library.announcement") : f.location, localTime(f.updated_at),
                           f.version > 1 ? t("library.version", { n: f.version }) : ""]
                           .filter(Boolean)
@@ -188,6 +147,7 @@ function LibraryTab({ lib }: { lib: Library }) {
                       {open === f.id && <PdfViewer id={f.id} />}
                     </div>
                     <span className="row-end">
+                      <CategoryPick file={f} categories={lib.categories} onChanged={onChanged} />
                       {f.viewable ? (
                         <button className="button button-primary" type="button" onClick={() => setOpen(open === f.id ? null : f.id)}>
                           {open === f.id ? t("library.close") : t("library.read")}
@@ -206,6 +166,42 @@ function LibraryTab({ lib }: { lib: Library }) {
         );
       })}
     </div>
+  );
+}
+
+function CategoryPick({
+  file,
+  categories,
+  onChanged,
+}: {
+  file: Library["files"][number];
+  categories: Library["categories"];
+  onChanged?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <span className="category-pick">
+      <select
+        className="input"
+        aria-label={t("library.category", { name: file.title })}
+        value={file.category}
+        disabled={busy}
+        onChange={(e) => {
+          setBusy(true);
+          void api
+            .setFileCategory(file.id, e.target.value)
+            .then(() => onChanged?.())
+            .finally(() => setBusy(false));
+        }}
+      >
+        {categories.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      {file.user_category && <span className="muted small">{t("library.yourCategory")}</span>}
+    </span>
   );
 }
 
@@ -283,7 +279,9 @@ function LabFolders({ courseId, category, files }: { courseId: number; category:
   );
 }
 
-export function PdfViewer({ id }: { id: number }) {
+/** A PDF in LINJA, opened at a page (a unit's range starts there; Chromium's viewer
+ * reads #page=N). */
+export function PdfViewer({ id, page = 1 }: { id: number; page?: number }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -301,70 +299,10 @@ export function PdfViewer({ id }: { id: number }) {
   }, [id]);
   if (failed) return <p className="muted">{t("library.pdfFailed")}</p>;
   if (!url) return <p className="loading">{t("loading")}</p>;
-  return <iframe className="pdf-frame" src={url} title={t("library.read")} />;
+  return <iframe className="pdf-frame" src={page > 1 ? `${url}#page=${page}` : url} title={t("library.read")} />;
 }
 
-function KnowledgeTab({ id }: { id: number }) {
-  const { data, error, authError } = useData(() => api.knowledge(id), [id]);
-  const [chapter, setChapter] = useState(0);
-  const [note, setNote] = useState<string | null>(null);
-  if (!data) return <Feedback error={error} authError={authError} />;
-  const more = () => void api.learn(id).then(() => setNote(t("knowledge.queued")));
-  const latest = data.batches[0];
-  return (
-    <div className="stack">
-      <div className="card-row">
-        <span className="muted">
-          {latest ? t(`knowledge.batch.${latest.status}`, { points: latest.points_added, questions: latest.questions_added }) : ""}
-        </span>
-        <button className="button button-primary" type="button" onClick={more}>
-          {t("knowledge.more")}
-        </button>
-      </div>
-      {note && <p role="status">{note}</p>}
-      {data.chapters.length === 0 ? (
-        <p className="muted">{t("knowledge.empty")}</p>
-      ) : (
-        <Reader data={data} chapter={Math.min(chapter, data.chapters.length - 1)} onChapter={setChapter} />
-      )}
-    </div>
-  );
-}
-
-function Reader({ data, chapter, onChapter }: { data: Knowledge; chapter: number; onChapter: (i: number) => void }) {
-  const current = data.chapters[chapter];
-  return (
-    <div className="reader">
-      <nav className="toc" aria-label={t("knowledge.chapters")}>
-        {data.chapters.map((c, i) => (
-          <button key={c.name} type="button" aria-current={i === chapter} onClick={() => onChapter(i)}>
-            {c.name || t("knowledge.noChapter")}
-          </button>
-        ))}
-      </nav>
-      {current && (
-        <article className="article">
-          {current.points.map((p) => (
-            <section key={p.id} className="stack stack-tight">
-              <h2>
-                {p.title}
-                {p.origin === "external" && <span className="tag"> {t("practice.external")}</span>}
-              </h2>
-              <span className="importance small" aria-label={t("knowledge.importance", { n: p.importance })}>
-                {"●".repeat(p.importance)}
-                {"○".repeat(3 - p.importance)}
-              </span>
-              <Rich text={p.body} />
-              <span className="muted small">{t("knowledge.source", { source: p.source_hint || "-", n: p.questions })}</span>
-            </section>
-          ))}
-        </article>
-      )}
-    </div>
-  );
-}
-
-function PracticeTab({ id }: { id: number }) {
+export function PracticeTab({ id }: { id: number }) {
   const { data } = useData(() => api.knowledge(id), [id]);
   const weekly = useData(() => api.weekly(id), [id]);
   const exams = useData(() => api.exams(id), [id]);
@@ -523,58 +461,5 @@ function ExamDates({ courseId, exams, reload }: { courseId: number; exams: Exam[
       </div>
       {note && <p role="status">{note}</p>}
     </section>
-  );
-}
-
-function MistakesTab({ id }: { id: number }) {
-  const { data, error, authError } = useData(() => api.mistakes(id), [id]);
-  if (!data) return <Feedback error={error} authError={authError} />;
-  if (data.length === 0) return <p className="muted">{t("mistakes.empty")}</p>;
-  const real = data.filter((q) => q.cause !== "careless");
-  const slips = data.filter((q) => q.cause === "careless");
-  const byPoint = new Map<string, Question[]>();
-  for (const q of real) byPoint.set(q.point, [...(byPoint.get(q.point) ?? []), q]);
-  return (
-    <div className="stack">
-      {[...byPoint.entries()].map(([point, qs]) => (
-        <section key={point} className="stack stack-tight">
-          <h2>{point}</h2>
-          <ul className="group">
-            {qs.map((q) => (
-              <li key={q.id} className="row">
-                <div className="row-main stack stack-tight">
-                  <Rich text={q.stem} />
-                  {q.analysis && (
-                    <div className="analysis">
-                      <span className="muted small">{t("practice.analysis")}</span>
-                      <Rich text={q.analysis} />
-                    </div>
-                  )}
-                  <span className="row-meta">
-                    <RichInline text={t("mistakes.answer", { answer: asMath(q.answer ?? "") })} /> · {t("mistakes.due", { due: localTime(q.review_due) })}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      {slips.length > 0 && (
-        <section className="stack stack-tight">
-          <h2>{t("mistakes.careless")}</h2>
-          <p className="muted small">{t("mistakes.carelessHint")}</p>
-          <ul className="group">
-            {slips.map((q) => (
-              <li key={q.id} className="row">
-                <div className="row-main">
-                  <Rich text={q.stem} />
-                  <span className="row-meta">{t("mistakes.due", { due: localTime(q.review_due) })}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
   );
 }
