@@ -3301,9 +3301,24 @@ a.stage-agent:hover .face {
 }
 
 /* The sidebar's edge: a hairline that fades out at both ends. */
+/* The sidebar stays put while the page scrolls (owner, 2026-11-23: scrolling the page
+   carried the sidebar away; the two scroll separately). */
 .nav {
-  position: relative;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-right-color: transparent;
+}
+
+@media (max-width: 640px) {
+  .nav {
+    position: static; /* on a phone the sidebar is a row at the top and scrolls away */
+    height: auto;
+    overflow: visible;
+  }
 }
 
 .nav::after {
@@ -3311,7 +3326,7 @@ a.stage-agent:hover .face {
   position: absolute;
   top: var(--space-6);
   bottom: var(--space-6);
-  right: -1px;
+  right: 0; /* inside: the sidebar scrolls on its own and must not scroll sideways */
   width: 1px;
   background: linear-gradient(
     180deg,
