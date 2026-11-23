@@ -2364,7 +2364,9 @@ a.stage-agent:hover .face {
   gap: var(--space-3);
   max-height: var(--pdf-height);
   overflow-y: auto;
-  padding: var(--space-2) 0;
+  /* Room at the sides: avatars, times and the pop-in overshoot were clipped at the edges. */
+  padding: var(--space-2) var(--space-2);
+  scrollbar-gutter: stable;
 }
 
 .chat-empty {
@@ -2446,7 +2448,24 @@ a.stage-agent:hover .face {
   font-size: var(--font-size-xs);
 }
 
+.failed-reply p {
+  margin: 0;
+}
+
+.failed-detail {
+  margin: var(--space-1) 0 0;
+  max-height: calc(var(--space-7) * 3);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
 .msg-who {
+  display: block; /* the name on its own line: the thinking dots sat on top of it */
+  margin-bottom: var(--space-1);
   font-weight: var(--font-weight-bold);
   color: var(--agent-main);
 }

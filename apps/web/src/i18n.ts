@@ -26,5 +26,7 @@ export function clockTime(iso: string): string {
 export function localTime(iso: string | null | undefined): string {
   if (!iso) return t("detail.noDue");
   const d = new Date(iso);
-  return d.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  // The year only when it is not this year: "12/1" for a date two years away would mislead.
+  const year = d.getFullYear() !== new Date().getFullYear() ? ("numeric" as const) : undefined;
+  return d.toLocaleString("zh-CN", { year, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }

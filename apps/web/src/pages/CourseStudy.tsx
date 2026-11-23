@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, inShell, type CourseChatMessage, type Slide } from "../api";
 import { AgentFace } from "../components/AgentFace";
 import { Rich } from "../components/Rich";
+import { FailedReply } from "../components/FailedReply";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { PdfViewer } from "./Courses";
@@ -268,7 +269,7 @@ function Message({ m, onOpen }: { m: CourseChatMessage; onOpen: (s: Slide) => vo
             <i />
           </span>
         ) : m.status === "failed" ? (
-          <p>{t(role === "main" ? "chat.failed" : "study.failed", { detail: m.body })}</p>
+          <FailedReply who={role === "main" ? "Main" : "Coach"} detail={m.body} />
         ) : (
           <Rich text={m.body} />
         )}

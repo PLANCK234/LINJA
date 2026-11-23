@@ -330,8 +330,12 @@ function AnswerArea({
           disabled={locked}
           maxLength={4}
           onChange={(e) => {
+            // Only t / f (1 / 2, 对 / 错) mean anything here: the last key typed decides, any
+            // other key is ignored, and clearing the box clears the answer.
             const raw = e.target.value.trim().toLowerCase();
-            onChange(TF_KEYS[raw] ?? raw);
+            const picked = TF_KEYS[raw.slice(-1)];
+            if (picked) onChange(picked);
+            else if (raw === "") onChange("");
           }}
           onKeyDown={(e) => {
             if (navigate(e)) return;

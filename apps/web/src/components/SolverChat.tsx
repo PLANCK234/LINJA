@@ -1,4 +1,5 @@
 import { Rich } from "./Rich";
+import { FailedReply } from "./FailedReply";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ChatMessage } from "../api";
 import { localTime, t } from "../i18n";
@@ -126,7 +127,7 @@ function Message({ m }: { m: ChatMessage }) {
             <i />
           </span>
         ) : m.status === "failed" ? (
-          <p>{t("chat.failed", { detail: m.body })}</p>
+          <FailedReply who="Main" detail={m.body} />
         ) : (
           <Rich text={m.body} />
         )}
@@ -149,7 +150,7 @@ function Message({ m }: { m: ChatMessage }) {
             <i />
           </span>
         ) : m.status === "failed" ? (
-          <p>{t("chat.failed", { detail: m.body })}</p>
+          <FailedReply who="Solver" detail={m.body} />
         ) : (
           <Rich text={m.body} />
         )}
