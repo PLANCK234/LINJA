@@ -62,9 +62,28 @@ class SyncBody(BaseModel):
 class PracticeBody(BaseModel):
     kind: str = "daily"
     course_id: int | None = None
+    unit_id: int | None = None  # "练这个单元" (REQUIREMENTS §4.10.0)
     chapter: str | None = None
     count: int = Field(default=20, ge=1, le=100)
     time_limit_min: int = Field(default=0, ge=0, le=600)
+
+
+class UnitTitleBody(BaseModel):
+    title: str = Field(default="", max_length=120)
+
+
+class UnitPartBody(BaseModel):
+    file_id: int
+    page_from: int | None = Field(default=None, ge=1)
+    page_to: int | None = Field(default=None, ge=1)
+
+
+class UnitPartsBody(BaseModel):
+    parts: list[UnitPartBody] = Field(max_length=200)
+
+
+class FileCategoryBody(BaseModel):
+    category: str
 
 
 class CourseOrderBody(BaseModel):
@@ -401,6 +420,48 @@ def create_app(
     @app.get("/api/library/{file_id}", dependencies=[Auth])
     def library_preview(file_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.library_preview(c, file_id))  # type: ignore[no-any-return]
+
+    # ---- learning units (REQUIREMENTS §4.10.0)
+    @app.get("/api/courses/{course_id}/units", dependencies=[Auth])
+    def course_units(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.course_units(c, course_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/units/propose", dependencies=[Auth])
+    def propose_units(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.propose_units(c, course_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/units", status_code=201, dependencies=[Auth])
+    def create_unit(course_id: int, body: UnitTitleBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.create_unit(c, course_id, body.title))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/units/order", dependencies=[Auth])
+    def order_units(course_id: int, body: CourseOrderBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.order_units(c, course_id, body.ids))  # type: ignore[no-any-return]
+
+    @app.patch("/api/units/{unit_id}", dependencies=[Auth])
+    def rename_unit(unit_id: int, body: UnitTitleBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.rename_unit(c, unit_id, body.title))  # type: ignore[no-any-return]
+
+    @app.put("/api/units/{unit_id}/parts", dependencies=[Auth])
+    def unit_parts(unit_id: int, body: UnitPartsBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        parts = [p.model_dump() for p in body.parts]
+        return _call(lambda: services.set_unit_parts(c, unit_id, parts))  # type: ignore[no-any-return]
+
+    @app.delete("/api/units/{unit_id}", dependencies=[Auth])
+    def delete_unit(unit_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.delete_unit(c, unit_id))  # type: ignore[no-any-return]
+
+    @app.get("/api/units/{unit_id}/knowledge", dependencies=[Auth])
+    def unit_knowledge(unit_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.unit_knowledge(c, unit_id))  # type: ignore[no-any-return]
+
+    @app.get("/api/units/{unit_id}/mistakes", dependencies=[Auth])
+    def unit_mistakes(unit_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.unit_mistakes(c, unit_id))  # type: ignore[no-any-return]
+
+    @app.patch("/api/library/{file_id}", dependencies=[Auth])
+    def file_category(file_id: int, body: FileCategoryBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.set_file_category(c, file_id, body.category))  # type: ignore[no-any-return]
 
     @app.get("/api/courses/{course_id}/knowledge", dependencies=[Auth])
     def knowledge(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:

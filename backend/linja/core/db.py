@@ -425,9 +425,34 @@ ALTER TABLE course ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE course ADD COLUMN sort_order INTEGER
 """
 
+# Learning units (REQUIREMENTS §4.10.0, 2026-11-23): Main proposes, the student edits; a
+# file's category the student chose is never overwritten.
+SCHEMA_V11 = """
+ALTER TABLE course_file ADD COLUMN user_category INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE learning_unit (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    title TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    user_edited INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX learning_unit_course ON learning_unit(course_id, position);
+CREATE TABLE unit_part (
+    id INTEGER PRIMARY KEY,
+    unit_id INTEGER NOT NULL REFERENCES learning_unit(id) ON DELETE CASCADE,
+    course_file_id INTEGER NOT NULL REFERENCES course_file(id),
+    page_from INTEGER,
+    page_to INTEGER,
+    position INTEGER NOT NULL
+);
+CREATE INDEX unit_part_unit ON unit_part(unit_id, position)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-    SCHEMA_V10,
+    SCHEMA_V10, SCHEMA_V11,
 ]  # fmt: skip
 
 

@@ -416,7 +416,8 @@ def reclassify_by_name(conn: sqlite3.Connection, course_id: int, lib: Path) -> i
 
     changed = 0
     old_dirs: set[Path] = set()
-    for r in conn.execute("SELECT * FROM course_file WHERE course_id = ?", (course_id,)).fetchall():
+    rows = conn.execute("SELECT * FROM course_file WHERE course_id = ? AND user_category = 0", (course_id,))
+    for r in rows.fetchall():  # the student's own choice is never overruled (REQUIREMENTS §4.10.0)
         cat = classify_by_name(r["kind"], r["title"], r["location"] or "")
         if cat is None or cat == r["category"]:
             continue
@@ -436,6 +437,33 @@ def reclassify_by_name(conn: sqlite3.Connection, course_id: int, lib: Path) -> i
         except OSError:
             pass
     return changed
+
+
+def set_category(conn: sqlite3.Connection, file_id: int, category: str, lib: Path) -> dict[str, Any]:
+    """The student puts a file in another category (REQUIREMENTS §4.10.0: 资料分类由用户决定).
+    The file moves to that category's folder if LINJA's copy is unchanged; the choice is kept
+    through later syncs and rule updates."""
+    from linja.library.catalog import CATEGORIES
+
+    if category not in CATEGORIES:
+        raise ValueError(f"unknown category {category!r}")
+    r = conn.execute("SELECT * FROM course_file WHERE id = ?", (file_id,)).fetchone()
+    if r is None:
+        raise LookupError(f"file {file_id}")
+    path = r["path"]
+    src = Path(path) if path else None
+    unchanged = src is not None and src.is_file() and _hash_bytes(src.read_bytes()) == r["content_hash"]
+    if category != r["category"] and src is not None and unchanged:
+        path = str(_place(lib, category, src, subfolder(category, r["kind"], r["location"])))
+        try:
+            src.parent.rmdir()  # only if empty
+        except OSError:
+            pass
+    conn.execute(
+        "UPDATE course_file SET category = ?, path = ?, user_category = 1, updated_at = ? WHERE id = ?",
+        (category, path, utcnow(), file_id),
+    )
+    return {"id": file_id, "category": category, "path": path}
 
 
 def tidy_library(conn: sqlite3.Connection, course: sqlite3.Row) -> int:

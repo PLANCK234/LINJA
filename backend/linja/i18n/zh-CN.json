@@ -195,5 +195,9 @@
   "main.action.distill": "交给 Coach 写学习材料",
   "main.action.retry": "重新运行",
   "main.action.continue_from_version": "在原版本上继续",
-  "main.action.finish": "结束"
+  "main.action.finish": "结束",
+  "units.week": "第 {n} 周",
+  "units.lecture": "第 {n} 讲",
+  "units.untitled": "新单元",
+  "units.other": "其他"
 }

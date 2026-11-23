@@ -1025,6 +1025,13 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
     keys = ("id", "kind", "title", "category", "location", "size", "content_type", "skipped_reason", "version")
     pdf = {"slides"}
     origin = _canvas_origin_conn(conn)
+    unit_names: dict[int, list[str]] = {}
+    for u in conn.execute(
+        "SELECT p.course_file_id, u.title FROM unit_part p JOIN learning_unit u ON u.id = p.unit_id "
+        "WHERE u.course_id = ? ORDER BY u.position",
+        (course_id,),
+    ):
+        unit_names.setdefault(int(u[0]), []).append(u[1])
     files = [
         {k: r[k] for k in keys}
         | {
@@ -1039,6 +1046,8 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
             "has_text": r["text_chars"] > 0,
             # Read inside LINJA only for slides that are PDFs (REQUIREMENTS §4.9).
             "viewable": r["category"] in pdf and bool(r["path"]) and str(r["path"]).lower().endswith(".pdf"),
+            "user_category": bool(r["user_category"]),
+            "units": unit_names.get(int(r["id"]), []),
         }
         for r in conn.execute(
             "SELECT * FROM course_file WHERE course_id = ? "
@@ -1131,6 +1140,9 @@ def practice_start(ctx: Context, conn: sqlite3.Connection, body: dict[str, Any])
     course_id = body.get("course_id")
     if course_id is not None:
         _course(conn, int(course_id))
+    if body.get("unit_id") is not None:  # "练这个单元" (REQUIREMENTS §4.10.0)
+        pid = unit_practice(conn, int(body["unit_id"]), int(body.get("count", 20)))
+        return dict(practice.view(conn, pid))
     pid = _practice_call(
         lambda: practice.start(
             conn,
@@ -2402,3 +2414,152 @@ def _notebook_markdown(path: Path) -> str:
             if text.strip():
                 out.append(f"```text\n{text[:4000]}\n```")
     return "\n\n".join(out)[:MAX_VIEW_TEXT]
+
+
+# ------------------------------------------------- learning units (REQUIREMENTS §4.10.0)
+
+
+def _units_call(fn: Callable[[], Any]) -> Any:
+    try:
+        return fn()
+    except LookupError as err:
+        raise NotFound(str(err)) from err
+
+
+def course_units(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    """The course workspace's unit list. The first time, Main proposes the units."""
+    from linja.learning import units
+
+    _course(conn, course_id)
+    if conn.execute("SELECT 1 FROM learning_unit WHERE course_id = ? LIMIT 1", (course_id,)).fetchone() is None:
+        units.apply_proposal(conn, course_id)
+    return units.listing(conn, course_id)
+
+
+def propose_units(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    """The "重新提议" button: Main redoes the units the student has not edited."""
+    from linja.learning import units
+
+    _course(conn, course_id)
+    units.apply_proposal(conn, course_id)
+    return units.listing(conn, course_id)
+
+
+def create_unit(conn: sqlite3.Connection, course_id: int, title: str) -> dict[str, Any]:
+    from linja.learning import units
+
+    _course(conn, course_id)
+    uid = units.create(conn, course_id, title)
+    return units.listing(conn, course_id) | {"created": uid}
+
+
+def _unit_course(conn: sqlite3.Connection, unit_id: int) -> int:
+    row = conn.execute("SELECT course_id FROM learning_unit WHERE id = ?", (unit_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"unit {unit_id}")
+    return int(row["course_id"])
+
+
+def rename_unit(conn: sqlite3.Connection, unit_id: int, title: str) -> dict[str, Any]:
+    from linja.learning import units
+
+    course_id = _unit_course(conn, unit_id)
+    units.rename(conn, unit_id, title)
+    return units.listing(conn, course_id)
+
+
+def set_unit_parts(conn: sqlite3.Connection, unit_id: int, parts: list[dict[str, Any]]) -> dict[str, Any]:
+    from linja.learning import units
+
+    course_id = _unit_course(conn, unit_id)
+    units.set_parts(
+        conn,
+        unit_id,
+        [units.Part(int(p["file_id"]), p.get("page_from"), p.get("page_to")) for p in parts],
+    )
+    return units.listing(conn, course_id)
+
+
+def delete_unit(conn: sqlite3.Connection, unit_id: int) -> dict[str, Any]:
+    from linja.learning import units
+
+    course_id = _unit_course(conn, unit_id)
+    units.delete(conn, unit_id)
+    return units.listing(conn, course_id)
+
+
+def order_units(conn: sqlite3.Connection, course_id: int, ids: list[int]) -> dict[str, Any]:
+    from linja.learning import units
+
+    _course(conn, course_id)
+    units.reorder(conn, course_id, ids)
+    return units.listing(conn, course_id)
+
+
+def _unit_questions(conn: sqlite3.Connection, unit_id: int) -> list[int]:
+    from linja.learning import units
+
+    kps = _units_call(lambda: units.unit_point_ids(conn, unit_id))
+    if not kps:
+        return []
+    marks = ",".join("?" for _ in kps)
+    return [
+        int(r[0])
+        for r in conn.execute(
+            f"SELECT id FROM question WHERE retired = 0 AND knowledge_point_id IN ({marks}) ORDER BY id", kps
+        )
+    ]
+
+
+def unit_knowledge(conn: sqlite3.Connection, unit_id: int) -> dict[str, Any]:
+    """The knowledge points of one unit, in the order of the material."""
+    from linja.learning import units
+
+    kps = _units_call(lambda: units.unit_point_ids(conn, unit_id))
+    if not kps:
+        return {"points": []}
+    marks = ",".join("?" for _ in kps)
+    rows = conn.execute(
+        "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) "
+        f"AS questions FROM knowledge_point kp WHERE kp.id IN ({marks}) ORDER BY kp.chapter, kp.id",
+        kps,
+    )
+    keys = ("id", "title", "body", "importance", "source_hint", "questions", "chapter", "origin")
+    return {"points": [{k: r[k] for k in keys} for r in rows]}
+
+
+def unit_mistakes(conn: sqlite3.Connection, unit_id: int) -> list[dict[str, Any]]:
+    course_id = _unit_course(conn, unit_id)
+    ids = set(_unit_questions(conn, unit_id))
+    return [m for m in mistakes(conn, course_id) if int(m["id"]) in ids]
+
+
+def unit_practice(conn: sqlite3.Connection, unit_id: int, count: int) -> int:
+    """The "练这个单元" button: due reviews first, then questions never answered, then the rest."""
+    from linja.learning import practice
+
+    course_id = _unit_course(conn, unit_id)
+    ids = _unit_questions(conn, unit_id)
+    if not ids:
+        raise Conflict("this unit has no questions yet")
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        "SELECT q.id, (ri.question_id IS NOT NULL AND ri.graduated = 0 AND ri.due_at <= ?) AS due, "
+        "EXISTS (SELECT 1 FROM attempt a WHERE a.question_id = q.id) AS seen "
+        f"FROM question q LEFT JOIN review_item ri ON ri.question_id = q.id WHERE q.id IN ({marks})",
+        (db.utcnow(), *ids),
+    ).fetchall()
+    ranked = sorted(rows, key=lambda r: (not r["due"], bool(r["seen"]), r["id"]))
+    title = conn.execute("SELECT title FROM learning_unit WHERE id = ?", (unit_id,)).fetchone()["title"]
+    return practice.create(conn, "chapter", course_id, [int(r["id"]) for r in ranked[:count]], title)
+
+
+def set_file_category(conn: sqlite3.Connection, file_id: int, category: str) -> dict[str, Any]:
+    """REQUIREMENTS §4.10.0 资料分类由用户决定."""
+    from linja.library.sync import library_root, set_category
+
+    row = conn.execute("SELECT course_id FROM course_file WHERE id = ?", (file_id,)).fetchone()
+    if row is None:
+        raise NotFound(f"file {file_id}")
+    course = _course(conn, int(row["course_id"]))
+    return set_category(conn, file_id, category, library_root(Path(course["dir"])))
