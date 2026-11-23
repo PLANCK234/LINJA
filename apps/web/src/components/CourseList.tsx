@@ -358,8 +358,8 @@ export function HistoryPanel({
 
   return (
     <>
-      <div className="sheet-backdrop" onClick={onClose} aria-hidden="true" />
-      <aside className="sheet" role="dialog" aria-modal="true" aria-labelledby="history-title">
+      <div className="side-sheet-backdrop" onClick={onClose} aria-hidden="true" />
+      <aside className="side-sheet" role="dialog" aria-modal="true" aria-labelledby="history-title">
         <div className="card-row">
           <h2 id="history-title">{t("courses.historyTitle")}</h2>
           <button className="button" type="button" onClick={onClose}>

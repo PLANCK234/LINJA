@@ -3399,7 +3399,7 @@ div.course-card.is-dragging {
   box-shadow: var(--shadow-float);
 }
 
-.sheet-backdrop {
+.side-sheet-backdrop {
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -3407,7 +3407,8 @@ div.course-card.is-dragging {
   animation: fade-in var(--duration-ui) var(--ease) both;
 }
 
-.sheet {
+/* Named side-sheet: ".sheet" is the practice page question list (they once collided). */
+.side-sheet {
   position: fixed;
   top: 0;
   right: 0;
