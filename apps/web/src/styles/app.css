@@ -533,15 +533,27 @@ a.button {
   -webkit-user-drag: none;
 }
 
-/* ---- 莓莓 and 汐汐 (DESIGN §6 形象, 2026-11-22) ----
-   The owner's pictures in two layers (body, head). The page turns the whole picture towards
-   the mouse (inline 3D transform) and shifts the layers (2.5D); the head pivots at the neck. */
+/* ---- 莓莓 and 汐汐 (DESIGN §6 形象, 2026-11-24) ----
+   A canvas with the moving figure (petCanvas.ts) between two SVG layers: the ground behind,
+   mouths, props and effects in front. The canvas is larger than the box, for jumps. */
 .girl {
+  position: relative;
   display: block;
   width: 100%;
-  height: auto;
+  aspect-ratio: 200 / 220;
+}
+
+.girl-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   overflow: visible;
-  transition: transform calc(var(--duration-ui) * 2) var(--ease);
+}
+
+.girl-canvas {
+  position: absolute;
+  pointer-events: none;
 }
 
 .girl-berry {
@@ -550,15 +562,6 @@ a.button {
 
 .girl-tide {
   --g-line: var(--tide-line);
-}
-
-/* Expressions: the three head pictures are stacked; only one shows, switched at once. */
-.girl-face {
-  opacity: 0;
-}
-
-.girl-face.is-on {
-  opacity: 1;
 }
 
 .st-blush {
@@ -729,52 +732,6 @@ a.button {
   stroke-linecap: round;
 }
 
-/* ---- motion: always ---- */
-.girl-all,
-.girl-body,
-.girl-head {
-  transform-box: fill-box;
-}
-
-.girl-head-pivot {
-  transform-box: view-box; /* its origin (the neck) is set inline, in the 200 x 220 space */
-  transition: transform calc(var(--duration-ui) * 2) var(--ease);
-}
-
-.girl-all {
-  transform-origin: 50% 100%;
-}
-
-.girl-body {
-  transform-origin: 50% 100%;
-  animation: girl-breathe 2.8s ease-in-out infinite;
-}
-
-.girl-head {
-  transform-origin: 50% 100%;
-  animation: girl-bob 2.8s ease-in-out infinite;
-}
-
-/* ---- small actions (DESIGN §6 待机) ---- */
-.micro-tilt .girl-head-pivot {
-  animation: girl-tilt 1.8s ease-in-out;
-}
-
-.micro-sway .girl-all,
-.zone-hair .girl-all {
-  animation: girl-sway 0.9s ease-in-out 2;
-}
-
-.micro-hum .girl-head-pivot,
-.micro-look .girl-head-pivot {
-  animation: girl-sway 1.8s ease-in-out;
-}
-
-.micro-stretch .girl-body,
-.micro-yawn .girl-body {
-  animation: girl-stretch 1.6s ease-in-out;
-}
-
 .micro-special .fx-bubble {
   transform-box: fill-box;
   transform-origin: center;
@@ -800,66 +757,9 @@ a.button {
   animation-delay: 0.15s;
 }
 
-/* ---- poses (DESIGN §6 状态) ---- */
-.pose-sleep .girl-body {
-  animation-duration: 4.4s;
-}
-
-.pose-sleep .girl-head-pivot {
-  animation: girl-doze 4.4s ease-in-out infinite;
-}
-
-.pose-hop .girl-all,
-.pose-cheer .girl-all,
-.zone-hand .girl-all {
-  animation: girl-hop 0.66s var(--ease-pop) 3;
-}
-
-.zone-hand .girl-all {
-  animation-iteration-count: 1;
-}
-
-.pose-nod .girl-head-pivot {
-  animation: girl-nod 0.7s ease-in-out 2;
-}
-
-.pose-question .girl-head-pivot,
-.pose-think .girl-head-pivot {
-  transform: rotate(-8deg);
-}
-
-.pose-wave .girl-all {
-  animation: girl-sway 0.8s ease-in-out 2;
-}
-
-.pose-coy .girl-all {
-  animation: girl-sway 0.9s ease-in-out infinite;
-}
-
-.pose-pat .girl-all {
-  animation: girl-squish 0.9s ease-in-out infinite;
-}
-
-.pose-pout .girl-all {
-  animation: girl-shake 0.5s ease-in-out;
-}
-
+/* ---- effects and props (the body itself moves in petRig.ts) ---- */
 .pose-pout .fx-tear {
   animation: girl-drip 1.6s ease-in infinite;
-}
-
-.pose-shy .girl-head-pivot {
-  transform: rotate(6deg) translateY(2px);
-}
-
-.pose-read .girl-head-pivot,
-.pose-write .girl-head-pivot {
-  transform: rotate(4deg) translateY(2px);
-}
-
-.zone-belly .girl-body {
-  transform-origin: 50% 100%;
-  animation: girl-wiggle 0.5s ease-in-out 2;
 }
 
 .pose-write .prop-pencil {
@@ -892,6 +792,56 @@ a.button {
 
 .fx-heart.h3 {
   animation-delay: 1.4s;
+}
+
+.fx-drift {
+  position: absolute;
+  left: 9%;
+  top: 74%;
+  width: 4%;
+  aspect-ratio: 1;
+  border: 1px solid var(--girl-white);
+  border-radius: var(--radius-pill);
+  background: var(--girl-bubble);
+  pointer-events: none;
+  opacity: 0;
+  animation: girl-drift 11s linear infinite;
+}
+
+.fx-drift.d2 {
+  left: 90%;
+  top: 66%;
+  width: 5.5%;
+  animation-duration: 14s;
+  animation-delay: 4s;
+}
+
+.fx-drift.d3 {
+  left: 84%;
+  top: 85%;
+  width: 3%;
+  animation-duration: 9s;
+  animation-delay: 7s;
+}
+
+@keyframes girl-drift {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.75;
+  }
+  55% {
+    transform: translate(6px, -70px);
+  }
+  80% {
+    opacity: 0.4;
+  }
+  100% {
+    transform: translate(-4px, -130px);
+    opacity: 0;
+  }
 }
 
 .fx-spark {
@@ -933,16 +883,6 @@ a.button {
   animation-delay: 0.36s;
 }
 
-@keyframes girl-breathe {
-  0%,
-  100% {
-    transform: scale(1, 1);
-  }
-  50% {
-    transform: scale(1.01, 1.02);
-  }
-}
-
 @keyframes girl-bob {
   0%,
   100% {
@@ -950,87 +890,6 @@ a.button {
   }
   50% {
     transform: translateY(-1.2px);
-  }
-}
-
-@keyframes girl-tilt {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  35%,
-  65% {
-    transform: rotate(-7deg);
-  }
-}
-
-@keyframes girl-sway {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  25% {
-    transform: rotate(-3deg);
-  }
-  75% {
-    transform: rotate(3deg);
-  }
-}
-
-@keyframes girl-stretch {
-  0%,
-  100% {
-    transform: scale(1, 1);
-  }
-  45%,
-  60% {
-    transform: scale(0.98, 1.05);
-  }
-}
-
-@keyframes girl-doze {
-  0%,
-  100% {
-    transform: rotate(2deg) translateY(1px);
-  }
-  50% {
-    transform: rotate(7deg) translateY(3px);
-  }
-}
-
-@keyframes girl-hop {
-  0%,
-  100% {
-    transform: translateY(0) scale(1, 1);
-  }
-  15% {
-    transform: translateY(0) scale(1.05, 0.93);
-  }
-  50% {
-    transform: translateY(-16px) scale(0.97, 1.04);
-  }
-  85% {
-    transform: translateY(0) scale(1.04, 0.95);
-  }
-}
-
-@keyframes girl-nod {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  50% {
-    transform: rotate(5deg) translateY(3px);
-  }
-}
-
-@keyframes girl-squish {
-  0%,
-  100% {
-    transform: scale(1, 1);
-  }
-  50% {
-    transform: scale(1.04, 0.95);
   }
 }
 
@@ -1044,19 +903,6 @@ a.button {
   }
   75% {
     transform: translateX(3px);
-  }
-}
-
-@keyframes girl-wiggle {
-  0%,
-  100% {
-    transform: skewX(0deg);
-  }
-  33% {
-    transform: skewX(-3deg);
-  }
-  66% {
-    transform: skewX(3deg);
   }
 }
 
@@ -1190,8 +1036,7 @@ a.button {
 
 @media (prefers-reduced-motion: reduce) {
   .girl,
-  .girl *,
-  .girl-all {
+  .girl * {
     animation: none !important; /* still poses only */
     transition: none !important;
   }
@@ -4329,4 +4174,14 @@ div.course-card.is-dragging {
 .content > *,
 .usage-page > * {
   min-width: 0;
+}
+
+/* These run as long as she sleeps or stands in her pool: a dozen steps a second are enough,
+   and each step costs a repaint. */
+.fx-zed {
+  animation-timing-function: steps(24, end);
+}
+
+.tide-ring {
+  animation-timing-function: steps(36, end);
 }

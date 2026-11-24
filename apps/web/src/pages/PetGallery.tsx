@@ -8,7 +8,7 @@ const POSES: PetPose[] = [
   "coy", "pout", "pat", "cheer", "shy",
 ];
 const ZONES: PetZone[] = ["head", "face", "belly", "hair", "hand"];
-const MICROS: PetMicro[] = ["hum", "yawn", "special"];
+const MICROS: PetMicro[] = ["look", "sway", "tilt", "hum", "yawn", "stretch", "special", "wave", "jump", "spin", "dance"];
 
 export function PetGallery() {
   // #/dev/pet?only=tide shows one character.

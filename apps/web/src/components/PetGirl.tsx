@@ -1,19 +1,11 @@
-import { useId } from "react";
-import berryBody from "../assets/pet/berry-body.webp";
-import berryHeadClosed from "../assets/pet/berry-head-closed.webp";
-import berryHeadHappy from "../assets/pet/berry-head-happy.webp";
-import berryHead from "../assets/pet/berry-head.webp";
-import tideBody from "../assets/pet/tide-body.webp";
-import tideHeadClosed from "../assets/pet/tide-head-closed.webp";
-import tideHeadHappy from "../assets/pet/tide-head-happy.webp";
-import tideHead from "../assets/pet/tide-head.webp";
+import { useEffect, useId, useRef } from "react";
+import { renderer, stillPictures, VIEW, type Face } from "../petCanvas";
+import { Puppet, RIGS, type Mat } from "../petRig";
 
-/* 莓莓 and 汐汐 (DESIGN §6 形象, owner 2026-11-22): the owner's own pictures, cut out and split
- * into a body layer and a head layer (art/pet/tools). "2.5D": the two layers shift by different
- * amounts as the mouse moves while the whole picture turns a little towards it in 3D; the
- * head nods, tilts and dozes on its own pivot at the neck. Expressions swap the head layer
- * (eyes open, closed, happy); mouths, blush, props and effects are drawn on top in SVG.
- * Effects and props use a 200 x 220 space shared by both characters. */
+/* 莓莓 and 汐汐 (DESIGN §6 形象): the owner's own pictures, taken apart (art/pet/tools) and moved
+ * on one skeleton (petRig.ts), drawn by petCanvas.ts. Expressions swap the head's picture
+ * (eyes open, closed, happy); mouths, blush, props and effects are drawn on top in SVG and
+ * follow the head or the body. Everything uses a 200 x 220 space shared by both. */
 
 export type Character = "berry" | "tide";
 export type PetPose =
@@ -34,62 +26,48 @@ export type PetPose =
   | "cheer" // done / right answer: jump with confetti
   | "shy"; // poked: head down, red cheeks
 export type PetZone = "head" | "face" | "belly" | "hair" | "hand";
-export type PetMicro = "blink" | "look" | "sway" | "tilt" | "hum" | "yawn" | "stretch" | "special" | null;
+export type PetMicro = "blink" | "look" | "sway" | "tilt" | "hum" | "yawn" | "stretch" | "special" | "spin" | "jump" | "dance" | "wave" | null;
 
 type Pt = { x: number; y: number };
 type Look = {
-  /** Where the picture sits in the 200 x 220 space. */
-  box: { x: number; y: number; w: number; h: number };
-  neck: Pt; // the head's pivot
   mouth: Pt;
   eyes: [Pt, Pt];
-  body: string;
-  head: { open: string; closed: string; happy: string };
   zones: { head: [number, number, number, number]; face: [number, number, number, number]; belly: [number, number, number, number]; hand: [number, number, number]; hair: string };
 };
 
-// Measured on the layer images (art/pet/tools/layers.py) and mapped into the 200 x 220 space.
+// Measured on the pictures, in the 200 x 220 space.
 const LOOKS: Record<Character, Look> = {
   berry: {
-    box: { x: 9.5, y: 8, w: 181, h: 200 },
-    neck: { x: 92, y: 122 },
     mouth: { x: 90.7, y: 120.8 },
     eyes: [
       { x: 77, y: 113.6 },
       { x: 108.8, y: 112.2 },
     ],
-    body: berryBody,
-    head: { open: berryHead, closed: berryHeadClosed, happy: berryHeadHappy },
     zones: {
       head: [100, 50, 78, 44],
       face: [93, 116, 30, 14],
       belly: [95, 166, 30, 24],
-      hand: [96, 132, 13],
+      hand: [114, 158, 11],
       hair: "M14 120 L54 120 L54 205 L14 205 Z M140 120 L186 120 L186 205 L140 205 Z",
     },
   },
   tide: {
-    box: { x: 33.5, y: 8, w: 133, h: 190 },
-    neck: { x: 94, y: 109 },
     mouth: { x: 91.2, y: 99.5 },
     eyes: [
       { x: 77.3, y: 88.8 },
       { x: 108.1, y: 85.9 },
     ],
-    body: tideBody,
-    head: { open: tideHead, closed: tideHeadClosed, happy: tideHeadHappy },
     zones: {
       head: [100, 42, 64, 36],
       face: [93, 93, 28, 13],
       belly: [100, 160, 36, 26],
-      hand: [72, 105, 10],
-      hair: "M36 70 L58 70 L58 135 L36 135 Z M140 70 L164 70 L164 135 L140 135 Z",
+      hand: [152, 140, 14],
+      hair: "M36 70 L58 70 L58 135 L36 135 Z M140 70 L164 70 L164 130 L140 130 Z",
     },
   },
 };
 
 const HAPPY: PetPose[] = ["hop", "nod", "pat", "coy", "cheer"];
-const DOWN: PetPose[] = ["write", "read"];
 
 export function Heart({ x, y, s = 1, className = "" }: { x: number; y: number; s?: number; className?: string }) {
   return (
@@ -156,18 +134,11 @@ export function PetGirl({
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const L = LOOKS[character];
   const asleep = pose === "sleep";
-  const happy = !asleep && (HAPPY.includes(pose) || zone === "head");
+  const happy = !asleep && (HAPPY.includes(pose) || zone === "head" || micro === "dance");
   const closed = asleep || micro === "blink" || micro === "yawn";
-  const eyes: "open" | "closed" | "happy" = closed ? "closed" : happy ? "happy" : "open";
-  const down = DOWN.includes(pose);
-  const lx = down ? 0 : Math.max(-1, Math.min(1, look.x));
-  const ly = down ? 0.6 : pose === "think" ? -0.8 : Math.max(-1, Math.min(1, look.y));
+  const face: Face = closed ? "closed" : happy ? "happy" : "open";
   const cls = ["girl", `girl-${character}`, `pose-${pose}`, micro ? `micro-${micro}` : "", zone ? `zone-${zone}` : ""].join(" ");
-  // 2.5D: the head moves further with the mouse than the body; the whole figure turns towards it.
-  const layer = (depth: number) => ({ transform: `translate(${(lx * depth).toFixed(2)}px, ${(ly * depth * 0.6).toFixed(2)}px)` });
-  const turn = { transform: `perspective(520px) rotateY(${(lx * 9).toFixed(2)}deg) rotateX(${(-ly * 5).toFixed(2)}deg)` };
-  const pivot = { transformOrigin: `${L.neck.x}px ${L.neck.y}px` };
-  const { box } = L;
+  const { canvas, onFace, onBody, shadow, drawn } = usePuppet({ character, pose, micro, zone, look, face });
   const zoneProps = (z: PetZone) => ({
     className: "girl-zone",
     "data-zone": z,
@@ -177,44 +148,49 @@ export function PetGirl({
   const blush = `blush${uid}`;
   const [hz, fz, bz, handz] = [L.zones.head, L.zones.face, L.zones.belly, L.zones.hand];
   const { mouth } = L;
+  const place = {
+    left: `${VIEW.x / 2}%`,
+    top: `${(VIEW.y / 220) * 100}%`,
+    width: `${VIEW.w / 2}%`,
+    height: `${(VIEW.h / 220) * 100}%`,
+  };
 
   return (
-    <svg className={cls} viewBox="0 0 200 220" aria-hidden="true" style={turn}>
-      <defs>
-        <radialGradient id={blush}>
-          <stop offset="0" className="st-blush" />
-          <stop offset="1" className="st-blush-edge" />
-        </radialGradient>
-      </defs>
-
-      {character === "berry" ? <ellipse className="girl-shadow" cx="100" cy="207" rx="50" ry="6" /> : <Water />}
-
-      <g className="girl-all">
-        <g style={layer(-1)}>
-          <g className="girl-body">
-            <image href={L.body} x={box.x} y={box.y} width={box.w} height={box.h} />
-          </g>
+    <div className={cls} aria-hidden="true">
+      <svg className="girl-layer" viewBox="0 0 200 220">
+        <g ref={shadow} className="girl-ground">
+          {character === "berry" ? <ellipse className="girl-shadow" cx="97" cy="207" rx="46" ry="5.5" /> : <Water />}
         </g>
+      </svg>
+      {character === "berry" && <Drifting />}
+      {drawn ? <canvas ref={canvas} className="girl-canvas" style={place} /> : <Still character={character} face={face} />}
+      <svg className="girl-layer girl-front" viewBox="0 0 200 220">
+        <defs>
+          <radialGradient id={blush}>
+            <stop offset="0" className="st-blush" />
+            <stop offset="1" className="st-blush-edge" />
+          </radialGradient>
+        </defs>
 
-        <g style={layer(2.2)}>
-          <g className="girl-head-pivot" style={pivot}>
-            <g className="girl-head">
-              {(["open", "closed", "happy"] as const).map((k) => (
-                <image key={k} className={`girl-face${eyes === k ? " is-on" : ""}`} href={L.head[k]} x={box.x} y={box.y} width={box.w} height={box.h} />
-              ))}
-              <g className="girl-blush">
-                <ellipse fill={`url(#${blush})`} cx={L.eyes[0].x - 3} cy={L.eyes[0].y + 12} rx="9" ry="5" />
-                <ellipse fill={`url(#${blush})`} cx={L.eyes[1].x + 3} cy={L.eyes[1].y + 12} rx="9" ry="5" />
-              </g>
-              <Mouth pose={pose} micro={micro} at={mouth} />
-              {pose === "pout" && (
-                <path className="fx-tear" d={`M${L.eyes[1].x + 6} ${L.eyes[1].y + 6} q5 9 0 13 q-5 -4 0 -13 Z`} />
-              )}
+        <g ref={onFace}>
+          <g className="girl-blush">
+            <ellipse fill={`url(#${blush})`} cx={L.eyes[0].x - 3} cy={L.eyes[0].y + 12} rx="9" ry="5" />
+            <ellipse fill={`url(#${blush})`} cx={L.eyes[1].x + 3} cy={L.eyes[1].y + 12} rx="9" ry="5" />
+          </g>
+          <Mouth pose={pose} micro={micro} at={mouth} />
+          {pose === "pout" && (
+            <path className="fx-tear" d={`M${L.eyes[1].x + 6} ${L.eyes[1].y + 6} q5 9 0 13 q-5 -4 0 -13 Z`} />
+          )}
+          {micro === "special" && character === "berry" && (
+            <g>
+              <circle className="fx-bubble b1" cx={mouth.x + 10} cy={mouth.y + 2} r="7" />
+              <circle className="fx-bubble b2" cx={mouth.x + 16} cy={mouth.y - 8} r="4" />
+              <circle className="fx-bubble b3" cx={mouth.x + 4} cy={mouth.y - 6} r="3" />
             </g>
-          </g>
+          )}
         </g>
 
-        <g style={layer(1)}>
+        <g ref={onBody}>
           <Props pose={pose} />
         </g>
 
@@ -231,7 +207,7 @@ export function PetGirl({
             <Heart x={100} y={14} className="h3" />
           </g>
         )}
-        {(pose === "hop" || pose === "think" || pose === "wave" || zone === "face" || zone === "hand") && (
+        {(pose === "hop" || pose === "wave" || zone === "hand" || micro === "spin") && (
           <g>
             <Spark x={26} y={80} className="s1" />
             <Spark x={176} y={70} s={0.8} className="s2" />
@@ -245,24 +221,16 @@ export function PetGirl({
             ))}
           </g>
         )}
-        {micro === "hum" && (
+        {(micro === "hum" || micro === "dance") && (
           <g>
-            <Note x={152} y={66} className="n1" />
-            <Note x={36} y={74} className="n2" />
-          </g>
-        )}
-        {micro === "special" && character === "berry" && (
-          <g>
-            <circle className="fx-bubble b1" cx={mouth.x + 10} cy={mouth.y + 2} r="7" />
-            <circle className="fx-bubble b2" cx={mouth.x + 16} cy={mouth.y - 8} r="4" />
-            <circle className="fx-bubble b3" cx={mouth.x + 4} cy={mouth.y - 6} r="3" />
+            <Note x={160} y={60} className="n1" />
+            <Note x={30} y={68} className="n2" />
           </g>
         )}
         {pose === "watch" && <path className="fx-sweat" d="M156 62 Q163 74 156 79 Q149 74 156 62 Z" />}
-        {pose === "think" && <path className="fx-think" d="M154 46 Q154 36 162 36 Q170 36 170 44 Q170 50 162 52 L162 56" />}
-        {pose === "question" && <path className="fx-think" d="M150 40 Q150 30 158 30 Q166 30 166 38 Q166 44 158 46 L158 52" />}
+        {pose === "think" && <path className="fx-think" d="M168 40 Q168 30 176 30 Q184 30 184 38 Q184 44 176 46 L176 50" />}
+        {pose === "question" && <path className="fx-think" d="M166 36 Q166 26 174 26 Q182 26 182 34 Q182 40 174 42 L174 48" />}
         {badge && <Speaker on={badge === "sound-on"} />}
-      </g>
 
       {/* Mouse zones (DESIGN §6 鼠标互动): drawn last, invisible. "head" is the hat. */}
       <path {...zoneProps("hair")} d={L.zones.hair} />
@@ -270,7 +238,116 @@ export function PetGirl({
       <ellipse {...zoneProps("face")} cx={fz[0]} cy={fz[1]} rx={fz[2]} ry={fz[3]} />
       <circle {...zoneProps("hand")} cx={handz[0]} cy={handz[1]} r={handz[2]} />
       <ellipse {...zoneProps("head")} cx={hz[0]} cy={hz[1]} rx={hz[2]} ry={hz[3]} />
+      </svg>
+    </div>
+  );
+}
+
+type Shown = { character: Character; pose: PetPose; micro: PetMicro; zone: PetZone | null; look: { x: number; y: number }; face: Face };
+
+const CALM: PetPose[] = ["idle", "sleep", "read", "paper", "question", "think"];
+const matrix = (m: Mat): string => `matrix(${m.map((v) => v.toFixed(4)).join(" ")})`;
+
+/** Runs one puppet: a frame per screen refresh while it moves a lot, fewer when calm, none while
+ * the window is hidden, and a still one for people who asked for less motion. */
+function usePuppet(shown: Shown) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const onFace = useRef<SVGGElement>(null);
+  const onBody = useRef<SVGGElement>(null);
+  const shadow = useRef<SVGGElement>(null);
+  const latest = useRef(shown);
+  latest.current = shown;
+  const { character } = shown;
+  const drawn = renderer() !== null;
+
+  useEffect(() => {
+    const gl = renderer();
+    const el = canvas.current;
+    const ctx = el?.getContext("2d");
+    if (!gl || !el || !ctx) return undefined;
+    const puppet = new Puppet(character);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const start = performance.now();
+    let before = start;
+    let frame = 0;
+
+    const paint = (t: number) => {
+      const now = latest.current;
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.round(el.clientWidth * ratio));
+      const h = Math.max(1, Math.round(el.clientHeight * ratio));
+      if (el.width !== w) el.width = w;
+      if (el.height !== h) el.height = h;
+      gl.draw(puppet, now.face, t, ctx);
+      onFace.current?.setAttribute("transform", matrix(puppet.faceTransform()));
+      onBody.current?.setAttribute("transform", matrix(puppet.bodyTransform()));
+      const up = Math.max(0, -puppet.now.y);
+      const k = 1 - Math.min(0.45, up / 70);
+      const [gx, gy] = [RIGS[character].ground[0] * RIGS[character].unit + RIGS[character].x, 207];
+      shadow.current?.setAttribute("transform", `translate(${(gx + puppet.now.x * 0.8).toFixed(2)} ${gy}) scale(${k.toFixed(3)}) translate(${(-gx).toFixed(2)} ${-gy})`);
+    };
+    const run = (stamp: number) => {
+      frame = window.requestAnimationFrame(run);
+      const now = latest.current;
+      const calm = CALM.includes(now.pose) && (!now.micro || now.micro === "blink") && !now.zone;
+      // An always-visible pet must cost next to nothing while it only breathes.
+      const pause = now.pose === "sleep" ? 1000 / 12 : calm ? 1000 / 24 : 0;
+      if (stamp - before < pause - 4) return;
+      const dt = Math.min(0.1, (stamp - before) / 1000);
+      before = stamp;
+      const t = (stamp - start) / 1000;
+      puppet.tick(t, dt, now.pose, now.micro, now.zone, now.look);
+      paint(t);
+    };
+    const rest = () => {
+      const now = latest.current;
+      for (let i = 0; i < 60; i++) puppet.tick(0.35, 1 / 30, now.pose, null, now.zone, { x: 0, y: 0 });
+      paint(0);
+    };
+    const go = () => {
+      window.cancelAnimationFrame(frame);
+      if (still.matches) rest();
+      else {
+        before = performance.now();
+        frame = window.requestAnimationFrame(run);
+      }
+    };
+    const forget = gl.load(character, () => {
+      if (still.matches) rest();
+    });
+    still.addEventListener("change", go);
+    go();
+    return () => {
+      window.cancelAnimationFrame(frame);
+      still.removeEventListener("change", go);
+      forget();
+    };
+  }, [character, drawn]);
+
+  return { canvas, onFace, onBody, shadow, drawn };
+}
+
+/** Where WebGL is not available: the picture, unmoving. */
+function Still({ character, face }: { character: Character; face: Face }) {
+  const r = RIGS[character];
+  return (
+    <svg className="girl-layer" viewBox="0 0 200 220">
+      {stillPictures(character, face).map(({ url, box }) => (
+        <image key={url} href={url} x={r.x + box[0] * r.unit} y={r.y + box[1] * r.unit} width={(box[2] - box[0]) * r.unit} height={(box[3] - box[1]) * r.unit} />
+      ))}
     </svg>
+  );
+}
+
+/** 莓莓's bubbles: the specks painted around her in the picture, now rising and fading. Plain
+ * elements, not SVG: the compositor moves them without repainting anything. */
+function Drifting() {
+  return (
+    <>
+      <span className="fx-drift d1" />
+      <span className="fx-drift d2" />
+      <span className="fx-drift d3" />
+    </>
   );
 }
 

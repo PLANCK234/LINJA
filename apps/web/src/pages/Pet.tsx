@@ -20,7 +20,8 @@ function openHref(hashHref: string): { href: string; target?: string } {
 }
 
 const SLEEPY_AFTER_MS = 15 * 60_000;
-const IDLE_ACTIONS: PetMicro[] = ["look", "sway", "tilt", "hum", "yawn", "stretch", "special", "special"];
+const IDLE_ACTIONS: PetMicro[] = ["look", "sway", "tilt", "hum", "yawn", "stretch", "special", "special", "wave", "jump", "spin", "dance"];
+const ACTION_MS: Partial<Record<string, number>> = { spin: 1200, jump: 900, dance: 4500, wave: 2400 };
 const PAT_AFTER_MS = 700; // DESIGN §6: holding the hat this long is a pat
 const DOUBLE_CLICK_MS = 260;
 const POKE_REACTIONS: PetPose[] = ["coy", "hop", "pout", "shy"];
@@ -132,7 +133,7 @@ export function PetPage() {
       if (next === last) next = pick(IDLE_ACTIONS);
       last = next;
       setMicro(next);
-      window.setTimeout(() => setMicro((m) => (m === next ? null : m)), 2000);
+      window.setTimeout(() => setMicro((m) => (m === next ? null : m)), ACTION_MS[next ?? ""] ?? 2000);
       actTimer = window.setTimeout(act, between(20_000, 40_000));
     };
     actTimer = window.setTimeout(act, between(8000, 15_000));
