@@ -300,6 +300,10 @@ export type UnitPart = {
 };
 export type Unit = { id: number; title: string; edited: boolean; points: number; questions: number; due: number; parts: UnitPart[] };
 export type Units = { units: Unit[]; other: { points: number; questions: number; due: number }; created?: number };
+/* The prompt compiler (ARCHITECTURE 9.1). */
+export type Subject = { id: string; en: string; zh: string };
+export type CourseSubject = { subject: string | null; secondary: string[]; by: "main" | "similarity" | "user" | null };
+export type LabBrief = { folder: string; body: string; created_at: string };
 export type UnitPartInput = { file_id: number; page_from?: number | null; page_to?: number | null };
 export type CourseChatMessage = {
   id: number;
@@ -464,6 +468,14 @@ export const api = {
   practiceSummary: () => call<{ today: number; reviews: number; exams: Exam[] }>("GET", "/api/practice/summary"),
   mistakes: (courseId?: number) =>
     call<Question[]>("GET", `/api/practice/mistakes${courseId ? `?course_id=${courseId}` : ""}`),
+  subjects: () => call<Subject[]>("GET", "/api/subjects"),
+  courseSubject: (courseId: number) => call<CourseSubject>("GET", `/api/courses/${courseId}/subject`),
+  setCourseSubject: (courseId: number, subject: string) =>
+    call<CourseSubject>("PATCH", `/api/courses/${courseId}/subject`, { subject, secondary: [] }),
+  organizeCourse: (courseId: number) => call<{ started: boolean }>("POST", `/api/courses/${courseId}/organize`),
+  courseLabs: (courseId: number) => call<LabBrief[]>("GET", `/api/courses/${courseId}/labs`),
+  rewriteLab: (courseId: number, folder: string) =>
+    call<{ started: boolean }>("POST", `/api/courses/${courseId}/labs/brief`, { folder }),
   courseUnits: (courseId: number) => call<Units>("GET", `/api/courses/${courseId}/units`),
   proposeUnits: (courseId: number) => call<Units>("POST", `/api/courses/${courseId}/units/propose`),
   createUnit: (courseId: number, title: string) => call<Units>("POST", `/api/courses/${courseId}/units`, { title }),
@@ -578,6 +590,9 @@ const EVENT_TYPES = [
   "library_changed",
   "library_tidy_failed",
   "library_listing_failed",
+  "course_subject",
+  "course_organized",
+  "lab_brief_failed",
   "library_listing_problems",
   "courses_reordered",
   "course_list_changed",

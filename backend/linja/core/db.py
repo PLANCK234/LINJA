@@ -450,9 +450,28 @@ CREATE TABLE unit_part (
 CREATE INDEX unit_part_unit ON unit_part(unit_id, position)
 """
 
+# The prompt compiler (ARCHITECTURE 9.1, 2026-11-23): a course's subject, Main's order of its
+# material, and the Coach's lab descriptions.
+SCHEMA_V12 = """
+ALTER TABLE course ADD COLUMN subject TEXT;
+ALTER TABLE course ADD COLUMN subject_secondary TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE course ADD COLUMN subject_by TEXT;
+ALTER TABLE course_file ADD COLUMN material_role TEXT;
+ALTER TABLE course_file ADD COLUMN lecture_no INTEGER;
+ALTER TABLE course_file ADD COLUMN learn_order INTEGER;
+CREATE TABLE lab_brief (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    folder TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (course_id, folder)
+)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-    SCHEMA_V10, SCHEMA_V11,
+    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12,
 ]  # fmt: skip
 
 

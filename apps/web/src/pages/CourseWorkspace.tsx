@@ -39,6 +39,7 @@ function store(key: string, value: string): void {
 export function CourseWorkspacePage({ id }: { id: number }) {
   const lib = useData(() => api.library(id), [id]);
   const units = useData(() => api.courseUnits(id), [id]);
+  const labs = useData(() => api.courseLabs(id), [id]);
   const [view, setView] = useState<View>(() => remember(`linja.ws.${id}.view`, "learn", VIEWS));
   const [unitId, setUnitId] = useState<number | null>(() => {
     const v = Number(remember(`linja.ws.${id}.unit`, "", [] as string[]) || NaN);
@@ -73,6 +74,8 @@ export function CourseWorkspacePage({ id }: { id: number }) {
         <div className="ws-title">
           <strong>{lib.data.course.code}</strong>
           <span className="muted small">{lib.data.course.name}</span>
+          <SubjectPick courseId={id} />
+          <Organize courseId={id} onDone={() => { units.reload(); lib.reload(); labs.reload(); }} />
         </div>
         <div className="segmented" role="tablist" aria-label={t("ws.views")}>
           {VIEWS.map((v) => (
@@ -105,7 +108,7 @@ export function CourseWorkspacePage({ id }: { id: number }) {
           className="ws-library"
           left={
             <div className="ws-library-list">
-              <LibraryTab lib={lib.data} onChanged={() => lib.reload()} onOpen={setOpened} selected={opened?.id ?? null} />
+              <LibraryTab lib={lib.data} onChanged={() => lib.reload()} onOpen={setOpened} selected={opened?.id ?? null} labs={labs.data ?? []} />
             </div>
           }
           middle={
@@ -662,5 +665,49 @@ function Plan({ courseId, data, onOpen }: { courseId: number; data: Units; onOpe
         ))}
       </ol>
     </div>
+  );
+}
+
+/* ---------------------------------------------------------------- the prompt compiler */
+
+/** The course's subject (ARCHITECTURE 9.1): found by Main, changed by the student. */
+function SubjectPick({ courseId }: { courseId: number }) {
+  const all = useData(api.subjects, []);
+  const mine = useData(() => api.courseSubject(courseId), [courseId]);
+  if (!all.data || !mine.data) return null;
+  return (
+    <label className="subject-pick small" title={t(`ws.subjectBy.${mine.data.by ?? "none"}`)}>
+      <span className="muted">{t("ws.subject")}</span>
+      <select
+        className="input"
+        value={mine.data.subject ?? ""}
+        onChange={(e) => void api.setCourseSubject(courseId, e.target.value).then(() => mine.reload())}
+      >
+        {!mine.data.subject && <option value="">{t("ws.subjectNone")}</option>}
+        {all.data.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.zh}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** "让 Main 重新整理": subject, study order, units and lab descriptions, in the background. */
+function Organize({ courseId, onDone }: { courseId: number; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!busy) return undefined;
+    const timer = window.setTimeout(() => {
+      setBusy(false);
+      onDone();
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [busy, onDone]);
+  return (
+    <button className="link-button small" type="button" disabled={busy} onClick={() => void api.organizeCourse(courseId).then(() => setBusy(true))}>
+      {busy ? t("ws.organizing") : t("ws.organize")}
+    </button>
   );
 }

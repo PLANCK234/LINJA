@@ -1,7 +1,7 @@
 import { Rich } from "../components/Rich";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, type Course, type Exam, type Library, type WeeklyPack } from "../api";
+import { api, type Course, type Exam, type LabBrief, type Library, type WeeklyPack } from "../api";
 import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
 import { OpenFolder } from "../components/OpenFolder";
 import { openFile } from "../viewer";
@@ -80,11 +80,13 @@ export function LibraryTab({
   onChanged,
   onOpen,
   selected,
+  labs = [],
 }: {
   lib: Library;
   onChanged?: () => void;
   onOpen?: (f: Library["files"][number]) => void;
   selected?: number | null;
+  labs?: LabBrief[];
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<number | null>(null);
@@ -125,7 +127,7 @@ export function LibraryTab({
               </span>
             </div>
             {cat.id === "labs" || (cat.id === "other" && group.some((f) => f.location && !f.location.includes("·"))) ? (
-              <LabFolders courseId={lib.course.id} category={cat.id} files={group} />
+              <LabFolders courseId={lib.course.id} category={cat.id} files={group} labs={labs} />
             ) : (
               <div className="group">
                 {group.map((f) => (
@@ -266,7 +268,18 @@ function BulkDownload({ courseId, category, folder, count }: { courseId: number;
 }
 
 /** Labs keep their Canvas folders: one card per folder, downloaded as a whole. */
-function LabFolders({ courseId, category, files }: { courseId: number; category: string; files: Library["files"] }) {
+function LabFolders({
+  courseId,
+  category,
+  files,
+  labs,
+}: {
+  courseId: number;
+  category: string;
+  files: Library["files"];
+  labs: LabBrief[];
+}) {
+  const [asked, setAsked] = useState<string | null>(null);
   const folders = new Map<string, Library["files"]>();
   for (const f of files) {
     const key = f.location.split("/")[0] || t("library.looseFiles");
@@ -290,6 +303,23 @@ function LabFolders({ courseId, category, files }: { courseId: number; category:
               {missing > 0 && <BulkDownload courseId={courseId} category={category} folder={name} count={missing} />}
               {local && <OpenFolder kind="library" id={local.id} />}
             </span>
+            {/* The Coach's description of a lab that has only code and a README (ARCHITECTURE 9.1). */}
+            {(() => {
+              const brief = labs.find((b) => b.folder === name);
+              return brief ? (
+                <details className="lab-brief">
+                  <summary className="small">{t("library.labBrief")}</summary>
+                  <Rich text={brief.body} />
+                  <button className="link-button small" type="button" disabled={asked === name} onClick={() => void api.rewriteLab(courseId, name).then(() => setAsked(name))}>
+                    {asked === name ? t("library.labBriefQueued") : t("library.labBriefRewrite")}
+                  </button>
+                </details>
+              ) : (
+                <button className="link-button small" type="button" disabled={asked === name} onClick={() => void api.rewriteLab(courseId, name).then(() => setAsked(name))}>
+                  {asked === name ? t("library.labBriefQueued") : t("library.labBriefWrite")}
+                </button>
+              );
+            })()}
           </div>
         );
       })}

@@ -129,14 +129,16 @@ def extract_points(
     existing_titles: list[str],
     language: str,
     focus: str = "",
+    subject: str = "",
 ) -> tuple[list[dict[str, Any]], Usage]:
-    """``focus``: what Main's learning plan or the student asked to stress."""
+    """``focus``: what Main's learning plan or the student asked to stress. ``subject``:
+    the prompt compiler's guidance for the course's subject (ARCHITECTURE 9.1)."""
     sections = list(material)
     if existing_titles:
         sections.append(("Existing knowledge points", "\n".join(existing_titles[:300])))
     _, block = data_block(sections)
     note = f"\nFocus for this material (from the learning plan; follow it): {focus.strip()}\n" if focus.strip() else ""
-    task = prompts.coach("points", language=language, focus=note)
+    task = prompts.coach("points", subject=subject, language=language, focus=note)
     data, usage = _structured(chat, f"{task}\n\n{block}\n", POINTS_SCHEMA)
     return list(data["points"]), usage
 
@@ -147,6 +149,7 @@ def make_questions(
     existing: list[str],
     language: str,
     low_friction: list[str] | None = None,
+    subject: str = "",
 ) -> tuple[list[dict[str, Any]], Usage]:
     """``points``: dicts with title, body and count (the adaptive target).
     ``low_friction``: titles of points the student skipped long answers on; asked
@@ -162,9 +165,18 @@ def make_questions(
             f"\nThe student skipped or barely answered long questions on these points: {names}. For these "
             "points write mostly true_false and fill questions.\n"
         )
-    task = prompts.coach("questions", language=language, friction=note)
+    task = prompts.coach("questions", subject=subject, language=language, friction=note)
     data, usage = _structured(chat, f"{task}\n\n{block}\n", QUESTIONS_SCHEMA)
     return list(data["questions"]), usage
+
+
+def lab_brief(chat: ChatBackend, sections: list[tuple[str, str]], language: str) -> tuple[str, Usage]:
+    """A detailed description of a lab that has only code and a README (ARCHITECTURE 9.1)."""
+    _, block = data_block(sections)
+    result = chat.complete(f"{prompts.coach('lab', language=language)}\n\n{block}\n")
+    if not result.text.strip():
+        raise BackendError("the lab description came back empty")
+    return result.text.strip(), result.usage
 
 
 def check(chat: ChatBackend, items: list[dict[str, Any]], language: str) -> tuple[dict[str, dict[str, Any]], Usage]:

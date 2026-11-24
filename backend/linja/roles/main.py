@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from linja import prompts
 from linja.backends import BackendError, ChatBackend, Usage
 from linja.packs.loader import data_block
 
@@ -198,18 +199,6 @@ def analyze(chat: ChatBackend, sections: list[tuple[str, str]], student: str = "
     )
 
 
-CLASSIFY_TASK = """You are the Main role of LINJA. Sort a course's files into folders so the student finds
-things quickly. Do not run any commands. For every item in the data below, choose exactly one category:
-- slides: what is taught in class - lecture slides, lecture notes, handouts shown in lectures. As a rule
-  of thumb PDF and PPTX files are slides, but use the name and where the teacher put it to judge.
-- syllabus: the course's own rules - outline, schedule, grading scheme, rubrics, academic-integrity or AI
-  policies.
-- other: everything else - code, notebooks, data, assignment briefs, readings, past papers, ...
-Each item has a key, its file name, where it sits in the course (folder or module), and its first lines.
-Return JSON {"items": [{"key": ..., "category": ...}]} with one entry per key, keys copied exactly.
-"""
-
-
 def classify_materials(chat: ChatBackend, items: list[dict[str, str]]) -> dict[str, str]:
     """Main sorts the course files rules could not place (ARCHITECTURE §6). Names
     and text are untrusted course content and go inside the data block."""
@@ -235,9 +224,79 @@ def classify_materials(chat: ChatBackend, items: list[dict[str, str]]) -> dict[s
         (f"Item {i['key']}", f"name: {i['name']}\nlocation: {i['location']}\nfirst lines:\n{i['text']}") for i in items
     ]
     _, block = data_block(sections)
-    result = chat.complete(f"{CLASSIFY_TASK}\n{block}\n", schema)
+    result = chat.complete(f"{prompts.main('classify')}\n{block}\n", schema)
     keys = {i["key"] for i in items}
     return {e["key"]: e["category"] for e in result.data["items"] if e["key"] in keys}
+
+
+ROLES = ["course_notes", "lecture", "lab", "assignment", "reading", "exam", "admin", "other"]
+
+
+def pick_subject(chat: ChatBackend, course_text: str, candidates: list[tuple[str, str]]) -> dict[str, Any]:
+    """Main chooses the course's subject among the similarity search's candidates
+    (ARCHITECTURE 9.1). The schema keeps every id inside the candidates."""
+    ids = [c[0] for c in candidates]
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["subject", "secondary", "reason"],
+        "properties": {
+            "subject": {"type": "string", "enum": ids},
+            "secondary": {"type": "array", "items": {"type": "string", "enum": ids}, "maxItems": 2},
+            "reason": {"type": "string"},
+        },
+    }
+    _, block = data_block([("Course", course_text)])
+    listing = "\n".join(f"{i}: {name}" for i, name in candidates)
+    result = chat.complete(f"{prompts.main('subject', candidates=listing)}\n\n{block}\n", schema)
+    data = result.data
+    subject = data["subject"] if data["subject"] in ids else ids[0]
+    secondary = [x for x in data.get("secondary", []) if x in ids and x != subject][:2]
+    return {"subject": subject, "secondary": secondary, "reason": str(data.get("reason", ""))[:300]}
+
+
+def organize_materials(chat: ChatBackend, items: list[dict[str, str]]) -> dict[str, dict[str, Any]]:
+    """Main gives every file its role, its lecture and its place in the study order
+    (ARCHITECTURE 9.1). Returns {key: {"role", "lecture", "order"}} for the keys it knew."""
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["items"],
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["key", "role", "lecture", "order"],
+                    "properties": {
+                        "key": {"type": "string"},
+                        "role": {"type": "string", "enum": ROLES},
+                        "lecture": {"type": "integer", "minimum": 0, "maximum": 99},
+                        "order": {"type": "integer", "minimum": 1},
+                    },
+                },
+            }
+        },
+    }
+    sections = [
+        (
+            f"Item {i['key']}",
+            (
+                f"name: {i['name']}\nlocation: {i['location']}\ntype: {i['type']}\npages: {i['pages']}\n"
+                f"first lines:\n{i['text']}"
+            ),
+        )
+        for i in items
+    ]
+    _, block = data_block(sections)
+    result = chat.complete(f"{prompts.main('organize')}\n\n{block}\n", schema)
+    keys = {i["key"] for i in items}
+    out: dict[str, dict[str, Any]] = {}
+    for e in result.data["items"]:
+        if e["key"] in keys and e["role"] in ROLES:
+            out[e["key"]] = {"role": e["role"], "lecture": int(e["lecture"]), "order": int(e["order"])}
+    return out
 
 
 CHAT_TASK = """You are Main, the coordinator of LINJA, talking with the student who owns this computer about

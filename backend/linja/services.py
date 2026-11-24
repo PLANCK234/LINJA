@@ -893,6 +893,9 @@ def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) ->
 
         return external.fetch(conn, course, supplements)
 
+    batch = conn.execute("SELECT course_id FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
+    if batch is not None:
+        prepare_course(ctx, conn, int(batch["course_id"]))
     return batches.run_batch(
         conn,
         batch_id,
@@ -1047,6 +1050,8 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
             # Read inside LINJA only for slides that are PDFs (REQUIREMENTS §4.9).
             "viewable": r["category"] in pdf and bool(r["path"]) and str(r["path"]).lower().endswith(".pdf"),
             "user_category": bool(r["user_category"]),
+            "role": r["material_role"],  # Main's reading (ARCHITECTURE 9.1)
+            "lecture": r["lecture_no"],
             # What the file really is: the title of a page or the syllabus has no extension,
             # its saved copy does (2026-11-23: "课程大纲" could not be read).
             "ext": Path(r["path"]).suffix.lower().lstrip(".") if r["path"] else "",
@@ -1054,7 +1059,7 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
         }
         for r in conn.execute(
             "SELECT * FROM course_file WHERE course_id = ? "
-            "ORDER BY category, location COLLATE NOCASE, title COLLATE NOCASE",
+            "ORDER BY category, COALESCE(learn_order, 1000000), location COLLATE NOCASE, title COLLATE NOCASE",
             (course_id,),
         )
     ]
@@ -2567,3 +2572,71 @@ def set_file_category(conn: sqlite3.Connection, file_id: int, category: str) -> 
         raise NotFound(f"file {file_id}")
     course = _course(conn, int(row["course_id"]))
     return set_category(conn, file_id, category, library_root(Path(course["dir"])))
+
+
+# ------------------------------------------------- the prompt compiler (ARCHITECTURE 9.1)
+
+
+def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force: bool = False) -> None:
+    """Before the Coach learns a course: its subject, its material in study order, and
+    descriptions of its labs. Each step falls back to rules when the model fails."""
+    from linja.i18n import t
+    from linja.learning import compiler
+
+    cfg = ctx.load_config()
+
+    def main() -> Any:
+        return ctx.backend(cfg, "main")
+
+    compiler.ensure_subject(conn, course_id, main, force=force)
+    if force or compiler.needs_organizing(conn, course_id):
+        compiler.organize(conn, course_id, main)
+    try:
+        compiler.write_lab_briefs(conn, course_id, ctx.backend(cfg, "coach"), t("ai.output_language"))
+    except Exception as err:  # noqa: BLE001 - descriptions are extra; the batch goes on
+        db.record_event(conn, "lab_brief_failed", "course", course_id, error=f"{type(err).__name__}: {err}"[:300])
+
+
+def subjects_list() -> list[dict[str, str]]:
+    from linja import prompts
+
+    return [{"id": s["id"], "en": s["en"], "zh": s["zh"]} for s in prompts.subjects()]
+
+
+def course_subject(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    from linja.learning import compiler
+
+    return compiler.subject_view(_course(conn, course_id))
+
+
+def set_course_subject(conn: sqlite3.Connection, course_id: int, subject: str, secondary: list[str]) -> dict[str, Any]:
+    from linja.learning import compiler
+
+    _course(conn, course_id)
+    return compiler.set_subject(conn, course_id, subject, secondary)
+
+
+def organize_course(ctx: Context, course_id: int) -> None:
+    """ "让 Main 重新整理": subject (unless the student chose it), order, units, lab notes."""
+    _in_background(ctx, f"linja-organize-{course_id}", lambda c: prepare_course(ctx, c, course_id, force=True))
+
+
+def course_labs(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
+    from linja.learning import compiler
+
+    _course(conn, course_id)
+    return compiler.lab_briefs(conn, course_id)
+
+
+def rewrite_lab_brief(ctx: Context, course_id: int, folder: str) -> None:
+    from linja.i18n import t
+    from linja.learning import compiler
+
+    cfg = ctx.load_config()
+    _in_background(
+        ctx,
+        f"linja-lab-{course_id}",
+        lambda c: compiler.write_lab_briefs(
+            c, course_id, ctx.backend(cfg, "coach"), t("ai.output_language"), only=folder
+        ),
+    )

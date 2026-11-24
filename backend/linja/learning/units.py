@@ -166,15 +166,20 @@ def propose(conn: sqlite3.Connection, course_id: int) -> list[Proposed]:
     course = conn.execute("SELECT code FROM course WHERE id = ?", (course_id,)).fetchone()
     code = course["code"] if course else ""
     rows = conn.execute(
-        "SELECT * FROM course_file WHERE course_id = ? AND category = 'slides' ORDER BY title COLLATE NOCASE",
+        "SELECT * FROM course_file WHERE course_id = ? AND category = 'slides' "
+        "ORDER BY COALESCE(learn_order, 1000000), title COLLATE NOCASE",
         (course_id,),
     ).fetchall()
     keyed: dict[int, Proposed] = {}
     loose: list[Proposed] = []
     notes: list[Proposed] = []
     for r in _newest(rows):
-        n = lecture_number(r["title"])
-        named_notes = bool(_NOTES.search(PurePath(r["title"]).stem))
+        # Main's reading of the material (the prompt compiler) comes first; names otherwise.
+        organized = r["learn_order"] is not None
+        n = (r["lecture_no"] or None) if organized else lecture_number(r["title"])
+        named_notes = (
+            r["material_role"] == "course_notes" if organized else bool(_NOTES.search(PurePath(r["title"]).stem))
+        )
         # A file of one lecture is never split, even when it is long or has an outline.
         chapters: list[tuple[str, int, int]] = []
         if n is None or named_notes:

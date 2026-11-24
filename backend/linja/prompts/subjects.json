@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "note": "LINJA's subject library (ARCHITECTURE 9.1). Drafted by AI, not yet reviewed line by line. 'keywords' feed the similarity search; 'distill', 'questions' and 'pitfalls' are put into the Coach's prompts for courses of this subject.",
+  "subjects": [
+    {
+      "id": "calculus",
+      "en": "Calculus and Analysis",
+      "zh": "微积分与数学分析",
+      "keywords": "calculus limit derivative integral series convergence continuity differentiable taylor epsilon delta real analysis multivariable gradient jacobian 微积分 极限 导数 积分 级数 收敛 连续 泰勒 数学分析",
+      "distill": "Each point states a definition or theorem exactly (hypotheses first, then conclusion), the formula in LaTeX, one worked example with every step, and the condition students forget. Group by concept, not by slide.",
+      "questions": "Prefer calculation questions with concrete functions and numbers, true/false on whether a theorem's hypotheses hold, and fill-in of a missing step in a derivation. Counterexample questions (a function that is continuous but not differentiable) test understanding well.",
+      "pitfalls": "Dropping hypotheses of a theorem; mixing pointwise and uniform convergence; sign errors in integration by parts; forgetting the constant or the chain rule."
+    },
+    {
+      "id": "linear_algebra",
+      "en": "Linear Algebra",
+      "zh": "线性代数",
+      "keywords": "matrix vector space linear map eigenvalue eigenvector determinant rank basis dimension orthogonal projection svd diagonalization inner product 矩阵 向量空间 特征值 特征向量 行列式 秩 基 正交 投影 奇异值",
+      "distill": "State definitions with their quantifiers, give a small numeric example (2x2 or 3x3) for each operation, and connect the algebraic and geometric views (a map, a change of basis, a projection).",
+      "questions": "Small hand-computable matrices; true/false on general claims (every symmetric matrix is diagonalizable over R); fill-in of dimensions, ranks and eigenvalues; short answers that justify via rank-nullity or spectral theorem.",
+      "pitfalls": "Confusing row and column space; assuming matrices commute; forgetting that eigenvectors must be nonzero; treating similar and congruent as the same."
+    },
+    {
+      "id": "probability_statistics",
+      "en": "Probability and Statistics",
+      "zh": "概率论与数理统计",
+      "keywords": "probability random variable distribution expectation variance bayes conditional independence hypothesis test confidence interval estimator likelihood regression markov chain 概率 随机变量 分布 期望 方差 贝叶斯 条件概率 独立 假设检验 置信区间 估计 似然",
+      "distill": "Each point names the model (what is random, what is fixed), the formula, when it applies, and a worked numeric example. Keep notation consistent: P, E, Var, capital letters for random variables.",
+      "questions": "Calculation questions with concrete numbers (dice, cards, measurements); true/false on independence and conditional statements; interpreting a p-value or interval in words; choosing the right test.",
+      "pitfalls": "P(A|B) vs P(B|A); assuming independence; misreading a p-value as the probability the hypothesis is true; variance of a sum without covariance."
+    },
+    {
+      "id": "discrete_math",
+      "en": "Discrete Mathematics and Logic",
+      "zh": "离散数学与逻辑",
+      "keywords": "logic proof induction set relation function graph combinatorics counting pigeonhole recurrence boolean predicate 离散数学 逻辑 证明 归纳 集合 关系 图论 组合 计数 递推",
+      "distill": "Definitions precisely, proof techniques named (induction, contradiction, pigeonhole) with one short proof each, and counting formulas with an example.",
+      "questions": "Counting problems with exact numeric answers; true/false on logical equivalences and quantifier order; fill-in the induction step; short proofs sketched in 2-4 sentences.",
+      "pitfalls": "Swapping quantifier order; induction without a base case; double counting; confusing implication with equivalence."
+    },
+    {
+      "id": "algorithms",
+      "en": "Algorithms and Data Structures",
+      "zh": "算法与数据结构",
+      "keywords": "algorithm data structure complexity big o sorting search graph tree heap hash dynamic programming greedy divide and conquer recursion shortest path 算法 数据结构 复杂度 排序 搜索 图 树 堆 哈希 动态规划 贪心 分治 递归",
+      "distill": "For each algorithm: the idea in one sentence, the invariant, pseudocode or the key loop, time and space complexity with the reason, and the case where it fails or degrades.",
+      "questions": "Code questions (write the function, with hidden tests); trace questions (state after step k); complexity fill-ins with justification; true/false on stability, worst cases and invariants.",
+      "pitfalls": "Average vs worst case; off-by-one in loops; forgetting the recursion stack in space complexity; greedy where it is not optimal."
+    },
+    {
+      "id": "programming",
+      "en": "Programming and Software Construction",
+      "zh": "程序设计",
+      "keywords": "programming python java c++ javascript function class object loop exception module testing debugging oop variable type 编程 程序设计 函数 类 对象 循环 异常 测试 调试 面向对象",
+      "distill": "Each point shows a minimal runnable snippet, what it prints or returns, and the rule behind it (scoping, mutability, references). Prefer the course's language.",
+      "questions": "Mostly code questions with hidden tests and read-then-write variants; predict-the-output questions; find-the-bug questions; short answers on design choices.",
+      "pitfalls": "Mutable default arguments; reference vs copy; integer division; off-by-one; catching exceptions too broadly."
+    },
+    {
+      "id": "software_engineering",
+      "en": "Software Engineering",
+      "zh": "软件工程",
+      "keywords": "software engineering requirements design pattern architecture testing version control git agile scrum ci cd code review refactoring uml 软件工程 需求 设计模式 架构 测试 版本控制 敏捷",
+      "distill": "Each practice or pattern: the problem it solves, how it looks in code or process, its trade-off, and a small example scenario.",
+      "questions": "Scenario-based choice questions (which pattern or test fits); short answers comparing trade-offs; code questions for testing and refactoring; true/false on process facts.",
+      "pitfalls": "Using a pattern without the problem it solves; confusing unit and integration tests; merge vs rebase effects."
+    },
+    {
+      "id": "systems",
+      "en": "Computer Systems, Architecture and Operating Systems",
+      "zh": "计算机系统、体系结构与操作系统",
+      "keywords": "operating system process thread memory cache virtual memory scheduling concurrency lock file system cpu pipeline instruction assembly interrupt 操作系统 进程 线程 内存 缓存 虚拟内存 调度 并发 锁 文件系统 流水线 汇编",
+      "distill": "Mechanisms explained step by step with a concrete trace (addresses, timelines, queue states) and the numbers that matter (latencies, sizes).",
+      "questions": "Trace and calculation questions (page translation, cache hits, schedules); true/false on guarantees (does a mutex prevent deadlock?); short answers on design trade-offs.",
+      "pitfalls": "Process vs thread memory sharing; race conditions assumed impossible; physical vs virtual addresses; ignoring cache effects."
+    },
+    {
+      "id": "networks",
+      "en": "Computer Networks",
+      "zh": "计算机网络",
+      "keywords": "network tcp ip udp http routing protocol layer socket dns ethernet congestion latency bandwidth packet 网络 协议 路由 分层 套接字 拥塞 时延 带宽",
+      "distill": "Each protocol: what problem it solves, its header fields that matter, the message sequence for a normal case and a failure case, and the numbers (sizes, timers).",
+      "questions": "Calculation questions (delay, throughput, subnetting); sequence questions (what is sent next); true/false on which layer does what; short answers on design reasons.",
+      "pitfalls": "Bandwidth vs latency; which layer guarantees delivery; TCP connection states; bits vs bytes."
+    },
+    {
+      "id": "databases",
+      "en": "Databases",
+      "zh": "数据库",
+      "keywords": "database sql relational query join index transaction acid normalization schema er model nosql 数据库 关系 查询 连接 索引 事务 范式 模式",
+      "distill": "Each point with a tiny example table and the SQL or algebra that operates on it, and the guarantee or cost involved.",
+      "questions": "Write-the-query questions on a given small schema (checked by result); normal-form identification; true/false on isolation levels; short answers on index trade-offs.",
+      "pitfalls": "NULL semantics; join vs subquery results; isolation anomalies; over-normalization."
+    },
+    {
+      "id": "machine_learning",
+      "en": "Machine Learning",
+      "zh": "机器学习",
+      "keywords": "machine learning regression classification loss gradient descent overfitting regularization cross validation svm decision tree clustering bias variance feature 机器学习 回归 分类 损失 梯度下降 过拟合 正则化 交叉验证 聚类 偏差 方差",
+      "distill": "Each method: the model, the loss, how it is trained, its assumptions, its hyperparameters and their effect, and a small numeric or geometric example.",
+      "questions": "Calculation (one gradient step, a loss value); true/false on what increases or decreases bias/variance; code questions implementing a small piece (a loss, one update); short answers diagnosing a learning curve.",
+      "pitfalls": "Test data leaking into training; accuracy on imbalanced data; confusing parameters and hyperparameters; regularization direction."
+    },
+    {
+      "id": "deep_learning",
+      "en": "Deep Learning and Neural Networks",
+      "zh": "深度学习与神经网络",
+      "keywords": "deep learning neural network backpropagation convolution cnn rnn transformer attention embedding optimizer adam dropout batch normalization pytorch 深度学习 神经网络 反向传播 卷积 循环 注意力 嵌入 优化器",
+      "distill": "Each layer or technique: the computation with tensor shapes, why it helps, its cost, and a shape-level worked example.",
+      "questions": "Shape and parameter-count calculations; true/false on what a technique fixes; code questions for a forward pass or a loss in NumPy/PyTorch style; short answers on training failures.",
+      "pitfalls": "Tensor shape mismatches; forgetting bias parameters in counts; train vs eval mode; vanishing gradients causes."
+    },
+    {
+      "id": "computer_vision",
+      "en": "Computer Vision and Image Processing",
+      "zh": "计算机视觉与图像处理",
+      "keywords": "image vision filter convolution edge detection feature matching camera calibration segmentation detection optical flow gaussian sift 图像 视觉 滤波 边缘检测 特征匹配 相机标定 分割 检测 光流",
+      "distill": "Each operation with its kernel or formula, what it does to a small example image patch, and where it fails (noise, scale, illumination).",
+      "questions": "Compute a filter response on a small grid; true/false on invariances; code questions on array operations; short answers choosing a method for a scenario.",
+      "pitfalls": "Correlation vs convolution; border handling; coordinate conventions (row, column); scale assumptions."
+    },
+    {
+      "id": "nlp_ai",
+      "en": "Natural Language Processing and AI Agents",
+      "zh": "自然语言处理与智能体",
+      "keywords": "natural language processing language model token llm prompt agent retrieval embedding text generation parsing translation 自然语言处理 语言模型 智能体 检索 生成 提示词",
+      "distill": "Each technique: input and output, the core computation, evaluation metric, typical failure, and a short example input.",
+      "questions": "Choice questions on which approach fits; calculation of simple metrics; true/false on model behaviour; short answers on designing a pipeline.",
+      "pitfalls": "Tokens vs words; evaluation leakage; hallucination treated as retrieval failure only."
+    },
+    {
+      "id": "quantum_computing",
+      "en": "Quantum Computing and Quantum Information",
+      "zh": "量子计算与量子信息",
+      "keywords": "quantum qubit superposition entanglement gate circuit hadamard cnot measurement unitary density matrix error correction algorithm shor grover variational 量子 量子比特 叠加 纠缠 量子门 量子电路 测量 酉 密度矩阵 纠错",
+      "distill": "Use Dirac notation consistently. Each point gives the state or operator explicitly (vectors or matrices for one or two qubits), the circuit, and a small worked calculation of amplitudes and measurement probabilities.",
+      "questions": "Compute the state after a short circuit; measurement probabilities; true/false on properties (is this state entangled, is this gate unitary); fill-in of matrix entries; code questions in Python/NumPy for small simulations.",
+      "pitfalls": "Global vs relative phase; qubit ordering conventions; forgetting normalization; measuring destroys superposition."
+    },
+    {
+      "id": "data_science",
+      "en": "Data Science and Analytics",
+      "zh": "数据科学与数据分析",
+      "keywords": "data analysis pandas visualization cleaning exploratory statistics dashboard sql dataset feature engineering 数据分析 可视化 数据清洗 探索性分析 数据集",
+      "distill": "Each technique with a small example table, the code to do it, and how to read the result honestly.",
+      "questions": "Code questions on small data frames (checked by output); interpret-a-chart questions; true/false on what a summary statistic shows.",
+      "pitfalls": "Correlation vs causation; Simpson's paradox; mishandled missing values."
+    },
+    {
+      "id": "physics",
+      "en": "Physics",
+      "zh": "物理学",
+      "keywords": "physics mechanics force energy momentum electromagnetism field wave optics thermodynamics relativity newton maxwell 物理 力学 力 能量 动量 电磁 波 光学 热力学 相对论",
+      "distill": "Each law with its equation, units, assumptions and range of validity, plus one worked problem with a diagram description and units carried through.",
+      "questions": "Calculation questions with units and realistic numbers; true/false on conceptual claims; fill-in of a symbol or unit; short answers explaining a phenomenon.",
+      "pitfalls": "Unit errors; sign conventions; applying a law outside its assumptions; vector vs scalar."
+    },
+    {
+      "id": "chemistry",
+      "en": "Chemistry",
+      "zh": "化学",
+      "keywords": "chemistry reaction bond molecule stoichiometry equilibrium acid base thermochemistry kinetics organic electrochemistry 化学 反应 化学键 分子 计量 平衡 酸碱 动力学 有机",
+      "distill": "Each concept with a balanced equation or structure, the governing formula, and a worked example with significant figures and units.",
+      "questions": "Stoichiometry and equilibrium calculations; predict-the-product questions; true/false on trends; short answers on mechanisms.",
+      "pitfalls": "Unbalanced equations; limiting reagent; units of concentration; equilibrium vs rate."
+    },
+    {
+      "id": "biology",
+      "en": "Biology and Life Sciences",
+      "zh": "生物学与生命科学",
+      "keywords": "biology cell gene dna rna protein evolution ecology physiology genetics enzyme metabolism 生物 细胞 基因 蛋白质 进化 生态 遗传 酶 代谢",
+      "distill": "Each process as an ordered sequence of steps with the key molecules, where it happens, and why it matters; include one diagram-style description.",
+      "questions": "Ordering and sequence questions; true/false on mechanisms; genetics calculations (crosses); short answers predicting the effect of a change.",
+      "pitfalls": "Confusing similar processes (mitosis/meiosis, transcription/translation); correlation as causation in experiments."
+    },
+    {
+      "id": "medicine",
+      "en": "Medicine and Health Sciences",
+      "zh": "医学与健康科学",
+      "keywords": "medicine anatomy physiology pathology pharmacology diagnosis disease clinical patient epidemiology public health 医学 解剖 生理 病理 药理 诊断 疾病 临床 流行病学 公共卫生",
+      "distill": "Each condition or mechanism: cause, mechanism, signs, diagnosis, management, with the key numbers; mark clinical red flags.",
+      "questions": "Case-vignette choice questions; true/false on mechanisms; short answers on reasoning from findings to diagnosis.",
+      "pitfalls": "Sensitivity vs specificity; relative vs absolute risk; mixing similar presentations."
+    },
+    {
+      "id": "electrical_engineering",
+      "en": "Electrical and Electronic Engineering",
+      "zh": "电子电气工程",
+      "keywords": "circuit voltage current resistor capacitor inductor signal amplifier digital logic transistor control system fourier laplace 电路 电压 电流 电阻 电容 信号 放大器 数字逻辑 晶体管 控制",
+      "distill": "Each element or law with its equation and units, a small circuit described in words, and the analysis steps.",
+      "questions": "Circuit calculations with numbers; true/false on behaviours; fill-in of transfer functions or truth tables; short answers on design choices.",
+      "pitfalls": "Sign and direction conventions; series vs parallel; AC phase; units (dB, rad/s vs Hz)."
+    },
+    {
+      "id": "signals_control",
+      "en": "Signals, Systems and Control",
+      "zh": "信号、系统与控制",
+      "keywords": "signal system fourier transform laplace z transform convolution frequency response filter sampling stability feedback controller pid 信号 系统 傅里叶 拉普拉斯 卷积 频率响应 滤波 采样 稳定性 反馈 控制",
+      "distill": "Each transform or concept with its definition, key property, and a worked example on a simple signal; state stability criteria explicitly.",
+      "questions": "Compute transforms and responses; stability checks; true/false on properties (linearity, causality); short answers on effects of parameters.",
+      "pitfalls": "Aliasing and the sampling theorem; region of convergence; sign of feedback."
+    },
+    {
+      "id": "mechanical_engineering",
+      "en": "Mechanical and Civil Engineering",
+      "zh": "机械与土木工程",
+      "keywords": "statics dynamics stress strain beam material fluid mechanics heat transfer structure load design 静力学 动力学 应力 应变 梁 材料 流体力学 传热 结构 荷载",
+      "distill": "Each principle with its equation, a free-body or system description, units, and a worked numeric problem.",
+      "questions": "Calculation problems with units; true/false on assumptions; short answers on design reasoning.",
+      "pitfalls": "Free-body diagrams missing forces; unit conversions; assuming linear behaviour beyond limits."
+    },
+    {
+      "id": "environmental_science",
+      "en": "Environmental and Earth Sciences",
+      "zh": "环境与地球科学",
+      "keywords": "environment climate ecology earth geology atmosphere ocean sustainability pollution carbon energy 环境 气候 生态 地质 大气 海洋 可持续 污染 碳 能源",
+      "distill": "Each process or issue: mechanism, scale, key data, and human factors; one concrete case.",
+      "questions": "Data-interpretation questions; true/false on mechanisms; short answers evaluating a policy or scenario.",
+      "pitfalls": "Weather vs climate; units and scales; single-cause explanations."
+    },
+    {
+      "id": "economics",
+      "en": "Economics",
+      "zh": "经济学",
+      "keywords": "economics supply demand market equilibrium elasticity utility cost game theory macroeconomics inflation gdp monetary fiscal 经济学 供给 需求 市场 均衡 弹性 效用 成本 博弈 宏观 通胀 货币 财政",
+      "distill": "Each model: assumptions, the equations or graph described in words, the comparative statics (what moves when X changes), and a numeric example.",
+      "questions": "Calculation (equilibrium, elasticity, surplus); shift-the-curve questions; true/false on model predictions; short answers applying a model to news.",
+      "pitfalls": "Movement along vs shift of a curve; nominal vs real; ignoring assumptions."
+    },
+    {
+      "id": "finance_accounting",
+      "en": "Finance and Accounting",
+      "zh": "金融与会计",
+      "keywords": "finance accounting investment portfolio risk return interest present value bond stock option balance sheet income statement 金融 会计 投资 组合 风险 收益 利率 现值 债券 股票 期权 资产负债表",
+      "distill": "Each concept with its formula, a worked numeric example, and the intuition (who pays whom, when).",
+      "questions": "Calculations (NPV, returns, ratios, entries); true/false on relationships; short answers interpreting statements.",
+      "pitfalls": "Compounding periods; nominal vs effective rates; debit/credit direction."
+    },
+    {
+      "id": "business_management",
+      "en": "Business and Management",
+      "zh": "商科与管理",
+      "keywords": "management business strategy marketing organization leadership operations supply chain entrepreneurship 管理 商业 战略 市场营销 组织 领导 运营 供应链 创业",
+      "distill": "Each framework: its parts, when to use it, and one applied company example.",
+      "questions": "Case-based choice questions; short answers applying a framework; true/false on definitions.",
+      "pitfalls": "Applying frameworks mechanically; vague answers without evidence."
+    },
+    {
+      "id": "sociology",
+      "en": "Sociology and Demography",
+      "zh": "社会学与人口学",
+      "keywords": "sociology society demography population migration fertility marriage family inequality class urbanization social mobility labor market 社会学 社会 人口 迁移 生育 婚姻 家庭 不平等 城镇化 社会流动 劳动力",
+      "distill": "Each concept with its definition, the main theory or author, the evidence (key figures, trends, studies) and one concrete case, preferably from the course's own region.",
+      "questions": "Concept-to-case matching; interpret-the-data questions; true/false on trends and definitions; short answers comparing explanations.",
+      "pitfalls": "Individual anecdotes as evidence; confusing rates and counts; correlation as causation."
+    },
+    {
+      "id": "psychology",
+      "en": "Psychology and Cognitive Science",
+      "zh": "心理学与认知科学",
+      "keywords": "psychology cognition memory learning perception behavior emotion development personality experiment 心理学 认知 记忆 学习 知觉 行为 情绪 发展 人格 实验",
+      "distill": "Each theory with the key experiment (design and result), what it explains, and its limits.",
+      "questions": "Identify the design or the variable; true/false on findings; short answers applying a theory.",
+      "pitfalls": "Correlation vs experiment; independent vs dependent variable; overgeneralizing."
+    },
+    {
+      "id": "political_science",
+      "en": "Political Science and International Relations",
+      "zh": "政治学与国际关系",
+      "keywords": "politics government state democracy policy international relations institution election power governance 政治 政府 国家 民主 政策 国际关系 制度 选举 治理",
+      "distill": "Each concept or theory with definition, key thinkers, and a historical or current case.",
+      "questions": "Case-to-theory questions; true/false on facts; short argumentative answers.",
+      "pitfalls": "Normative vs empirical claims; anachronism."
+    },
+    {
+      "id": "law",
+      "en": "Law",
+      "zh": "法学",
+      "keywords": "law legal contract tort constitution criminal civil court case statute rights liability 法学 法律 合同 侵权 宪法 刑法 民法 法院 案例 权利 责任",
+      "distill": "Each rule: its source, the elements to prove, exceptions, and a short case illustrating it.",
+      "questions": "Fact-pattern questions (which rule applies, which element is missing); true/false on rules; short answers applying elements.",
+      "pitfalls": "Missing an element; mixing jurisdictions; rule vs exception."
+    },
+    {
+      "id": "history",
+      "en": "History",
+      "zh": "历史",
+      "keywords": "history historical period war revolution empire dynasty century colonial modern ancient source 历史 时期 战争 革命 帝国 王朝 世纪 殖民 近代 古代 史料",
+      "distill": "Each topic with dates, actors, causes, consequences and the main historiographical debate; one primary-source detail.",
+      "questions": "Ordering and cause-effect questions; source-interpretation questions; short answers comparing explanations.",
+      "pitfalls": "Anachronism; single-cause narratives; dates without context."
+    },
+    {
+      "id": "philosophy",
+      "en": "Philosophy and Ethics",
+      "zh": "哲学与伦理学",
+      "keywords": "philosophy ethics moral argument epistemology metaphysics logic mind justice virtue utilitarianism kant 哲学 伦理 道德 论证 认识论 形而上学 心灵 正义 功利主义",
+      "distill": "Each position stated as an argument (premises to conclusion), its main objection, and a reply; key terms defined.",
+      "questions": "Identify the premise or the fallacy; true/false on what a thinker claims; short argumentative answers.",
+      "pitfalls": "Strawmanning; confusing descriptive and normative claims."
+    },
+    {
+      "id": "literature_writing",
+      "en": "Literature, Writing and Rhetoric",
+      "zh": "文学、写作与修辞",
+      "keywords": "literature novel poetry drama author text interpretation theme narrative writing essay rhetoric composition 文学 小说 诗歌 戏剧 作者 文本 解读 主题 叙事 写作 修辞",
+      "distill": "Each work or technique with context, the device and its effect, and a short quoted example (from the course material) with interpretation.",
+      "questions": "Identify the device and its effect; interpretation short answers backed by evidence; true/false on context facts.",
+      "pitfalls": "Summary instead of analysis; claims without textual evidence."
+    },
+    {
+      "id": "languages",
+      "en": "Foreign Languages and Linguistics",
+      "zh": "外语与语言学",
+      "keywords": "language grammar vocabulary pronunciation linguistics syntax phonology semantics translation english chinese 语言 语法 词汇 发音 语言学 句法 音系 语义 翻译",
+      "distill": "Each rule with correct and incorrect examples side by side, exceptions, and usage notes.",
+      "questions": "Fill-in of forms; correct-the-sentence; choice between near-synonyms; short translation questions.",
+      "pitfalls": "False friends; exceptions to rules; register."
+    },
+    {
+      "id": "arts_design",
+      "en": "Arts, Design and Music",
+      "zh": "艺术、设计与音乐",
+      "keywords": "art design music visual composition color typography architecture film media history of art 艺术 设计 音乐 视觉 构图 色彩 字体 建筑 电影 媒体",
+      "distill": "Each principle or movement with defining features, key works or makers, and how to recognise it.",
+      "questions": "Recognise-the-feature questions; short answers analysing a described work; true/false on facts.",
+      "pitfalls": "Vague vocabulary; ignoring context."
+    },
+    {
+      "id": "education",
+      "en": "Education and Pedagogy",
+      "zh": "教育学",
+      "keywords": "education teaching learning curriculum assessment pedagogy classroom student development 教育 教学 学习 课程 评价 教学法 课堂",
+      "distill": "Each theory or method with its claim, evidence and a classroom example.",
+      "questions": "Scenario questions choosing a method; short answers designing an activity; true/false on findings.",
+      "pitfalls": "Myths (learning styles); generalising from one context."
+    },
+    {
+      "id": "general_education",
+      "en": "Interdisciplinary and General Education",
+      "zh": "通识与跨学科",
+      "keywords": "seminar interdisciplinary general education first year communication critical thinking research methods interview survey project 通识 跨学科 研讨 沟通 批判性思维 研究方法 访谈 调查 项目",
+      "distill": "Each idea with a plain definition, why it matters, a concrete example, and how to use it in the course's project or discussion.",
+      "questions": "Concept-application short answers; scenario-based choice; true/false on definitions; avoid trivia.",
+      "pitfalls": "Memorising terms without using them; vague answers."
+    }
+  ]
+}

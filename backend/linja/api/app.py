@@ -82,6 +82,15 @@ class UnitPartsBody(BaseModel):
     parts: list[UnitPartBody] = Field(max_length=200)
 
 
+class SubjectBody(BaseModel):
+    subject: str
+    secondary: list[str] = Field(default_factory=list, max_length=2)
+
+
+class LabBody(BaseModel):
+    folder: str = Field(min_length=1, max_length=300)
+
+
 class FileCategoryBody(BaseModel):
     category: str
 
@@ -462,6 +471,35 @@ def create_app(
     @app.patch("/api/library/{file_id}", dependencies=[Auth])
     def file_category(file_id: int, body: FileCategoryBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.set_file_category(c, file_id, body.category))  # type: ignore[no-any-return]
+
+    # ---- the prompt compiler (ARCHITECTURE 9.1)
+    @app.get("/api/subjects", dependencies=[Auth])
+    def subjects() -> list[dict[str, str]]:
+        return services.subjects_list()
+
+    @app.get("/api/courses/{course_id}/subject", dependencies=[Auth])
+    def course_subject(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.course_subject(c, course_id))  # type: ignore[no-any-return]
+
+    @app.patch("/api/courses/{course_id}/subject", dependencies=[Auth])
+    def set_course_subject(course_id: int, body: SubjectBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.set_course_subject(c, course_id, body.subject, body.secondary))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/organize", status_code=202, dependencies=[Auth])
+    def organize_course(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        _call(lambda: services.course_subject(c, course_id))  # 404 for an unknown course
+        services.organize_course(ctx, course_id)
+        return {"started": True}
+
+    @app.get("/api/courses/{course_id}/labs", dependencies=[Auth])
+    def course_labs(course_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return _call(lambda: services.course_labs(c, course_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/courses/{course_id}/labs/brief", status_code=202, dependencies=[Auth])
+    def rewrite_lab(course_id: int, body: LabBody, c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        _call(lambda: services.course_subject(c, course_id))
+        services.rewrite_lab_brief(ctx, course_id, body.folder)
+        return {"started": True}
 
     @app.get("/api/courses/{course_id}/knowledge", dependencies=[Auth])
     def knowledge(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:

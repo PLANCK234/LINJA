@@ -575,5 +575,17 @@
   "split.resize": "拖动调整栏宽",
   "split.hint": "拖动调整宽度，双击恢复默认",
   "ws.preview": "预览",
-  "ws.pickFile": "在左边点一份资料，在这里阅读。"
+  "ws.pickFile": "在左边点一份资料，在这里阅读。",
+  "ws.subject": "学科",
+  "ws.subjectNone": "未定",
+  "ws.subjectBy.main": "Main 根据课程内容判断的学科，可以改",
+  "ws.subjectBy.similarity": "按课程名和大纲的相似度判断的学科（Main 当时不可用），可以改",
+  "ws.subjectBy.user": "你选的学科",
+  "ws.subjectBy.none": "还没判断学科：Coach 开始学这门课时会判断",
+  "ws.organize": "让 Main 重新整理",
+  "ws.organizing": "Main 在整理…",
+  "library.labBrief": "Coach 写的 lab 说明",
+  "library.labBriefWrite": "让 Coach 写说明",
+  "library.labBriefRewrite": "重写说明",
+  "library.labBriefQueued": "Coach 在写，稍后刷新"
 }

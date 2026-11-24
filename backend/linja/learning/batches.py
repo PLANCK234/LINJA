@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from linja import prompts
 from linja.backends import ChatBackend, Usage
 from linja.core.db import record_event, utcnow
 from linja.i18n import t
@@ -328,6 +329,9 @@ def run_batch(
     conn.execute("UPDATE learning_batch SET status = 'running' WHERE id = ?", (batch_id,))
     record_event(conn, "learning_started", "course", course_id, batch=batch_id)
     budget = _Budget(max_tokens)
+    secondary = json.loads(course["subject_secondary"] or "[]")
+    guide_points = prompts.subject_guidance("points", course["subject"], secondary)
+    guide_questions = prompts.subject_guidance("questions", course["subject"], secondary)
     items = json.loads(batch["files_json"])
     if batch["reason"] == "user" and not items:
         # "Give me more": the slides the Coach has not learned yet, else all slides.
@@ -386,7 +390,9 @@ def run_batch(
             ]
             focus = "\n".join(x for x in [user_focus, *dict.fromkeys(p.focus for p in chunk if p.focus)] if x)
             focus = "\n".join(x for x in [focus, POINTS_LIMIT_NOTE] if x)
-            points, usage = coach.extract_points(chat, [(p.title, p.text) for p in chunk], titles, language, focus)
+            points, usage = coach.extract_points(
+                chat, [(p.title, p.text) for p in chunk], titles, language, focus, guide_points
+            )
             points.sort(key=lambda pt: -int(pt.get("importance") or 0))  # the cap keeps the most important
             known = set(titles)
             only_fid = {p.fid for p in chunk} if len({p.fid for p in chunk}) == 1 else set()
@@ -429,6 +435,7 @@ def run_batch(
                     scale,
                     scratch,
                     asked=batch["reason"] == "user",
+                    subject=guide_questions,
                 )
             else:
                 status = "partial"
@@ -556,6 +563,7 @@ def _questions_for(
     scale: float = 1.0,
     scratch: Path | None = None,
     asked: bool = False,
+    subject: str = "",
 ) -> int:
     """Questions for new or changed points, most important first. Returns how many.
     ``asked``: the student asked for more, so the usual caps give way to ASKED_PER_*."""
@@ -623,7 +631,7 @@ def _questions_for(
             )
         ]
         low = [g["title"] for g in group if g["id"] in friction]
-        questions, usage = coach.make_questions(chat, group, existing, language, low)
+        questions, usage = coach.make_questions(chat, group, existing, language, low, subject)
         budget.add(usage)
         by_title = {g["title"]: g for g in group}
         per_point: dict[int, int] = {}
