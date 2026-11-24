@@ -1,6 +1,6 @@
 """AI backend interfaces (ARCHITECTURE §8).
 
-ChatBackend: text in, text or JSON out. Used by Main and Teacher.
+ChatBackend: text in, text or JSON out. Used by Main, Coach and Translator.
 SolverBackend: runs an agent in a working directory. Used by the Solver.
 """
 

@@ -47,7 +47,7 @@ def test_add_start_execute_and_read_back(client: TestClient, ctx: services.Conte
     detail = client.get(f"/api/assignments/{aid}", headers=H).json()
     assert detail["state"] == "READY"
     assert [v["version"] for v in detail["versions"]] == [1]
-    assert detail["reviews"][0]["estimated_score"] == "8/10"
+    assert "reviews" not in detail  # no Teacher any more (2026-11-23)
     assert detail["runs"][0]["status"] == "done"
     assert "description_html" not in detail
 

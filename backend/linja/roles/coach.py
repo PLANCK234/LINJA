@@ -220,27 +220,6 @@ def weekly(
     return result.text, result.usage
 
 
-TRANSLATE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["text_zh", "key_en", "key_zh"],
-    "properties": {
-        "text_zh": {"type": "string"},
-        "key_en": {"type": "array", "items": {"type": "string"}},
-        "key_zh": {"type": "array", "items": {"type": "string"}},
-    },
-}
-
-
-def translate(chat: ChatBackend, title: str, text: str) -> tuple[dict[str, Any], Usage]:
-    _, block = data_block([("Title", title), ("Assignment", text)])
-    task = prompts.coach("translate", language="Simplified Chinese")
-    data, usage = _structured(chat, f"{task}\n\n{block}\n", TRANSLATE_SCHEMA)
-    if not str(data.get("text_zh", "")).strip():
-        raise BackendError("translation returned empty text")
-    return data, usage
-
-
 # ---------------------------------------------------------------- course chat
 # REQUIREMENTS §4.10.0: the course window. The student's messages are their own
 # requests (trusted); course text sits in the data block.

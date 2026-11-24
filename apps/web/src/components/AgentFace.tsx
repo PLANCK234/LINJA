@@ -34,21 +34,6 @@ const FACES: Record<Role, string[]> = {
     "...HHHHHH...",
     "............",
   ],
-  // Teacher, the marker: mortarboard with a tassel, and glasses.
-  teacher: [
-    "...AAAAAA...",
-    ".AAAAAAAAAA.",
-    "....HHHH..Y.",
-    "..HHHHHHHHY.",
-    ".HHHHHHHHHH.",
-    ".HAAAHHAAAH.",
-    ".HAEAAAAEAH.",
-    ".HAAAHHAAAH.",
-    ".HHHHHHHHHH.",
-    ".HHHMMMMHHH.",
-    "..HHHHHHHH..",
-    "............",
-  ],
   // Coach, the trainer: a cap with a brim and a whistle.
   coach: [
     "..AAAAAAA...",
@@ -63,6 +48,21 @@ const FACES: Record<Role, string[]> = {
     "..HHHHHHHH..",
     "....Y.......",
     "...YYY......",
+  ],
+  // Translator, the go-between: headphones, and a mouth in two colours.
+  translator: [
+    "...AAAAAA...",
+    "..A......A..",
+    "..HHHHHHHH..",
+    ".HHHHHHHHHH.",
+    "AAHEHHHHEHAA",
+    "AAHHHHHHHHAA",
+    "AAHHHHHHHHAA",
+    ".HHHHHHHHHH.",
+    ".HHHMMYYHHH.",
+    ".HHHHHHHHHH.",
+    "..HHHHHHHH..",
+    "............",
   ],
 };
 

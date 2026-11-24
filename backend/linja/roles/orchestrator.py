@@ -30,9 +30,7 @@ from linja.library.sync import read_index, text_of
 from linja.packs import loader
 from linja.roles import coach as coach_role
 from linja.roles import main as main_role
-from linja.roles import teacher as teacher_role
 from linja.roles.solver import StatusReview, review_status
-from linja.roles.teacher import TeacherReview
 from linja.workspace import paths
 from linja.workspace.extract import extract_text
 
@@ -53,7 +51,6 @@ TOOL_CACHE_DIRS = (
     ".ruff_cache",
 )
 DELIVERABLE_BUDGET_CHARS = 30_000
-MAX_LISTED_FILES = 300  # a TeX or Python tool cache can hold thousands of files
 TEXT_DELIVERABLE_SUFFIXES = {".md", ".txt", ".py", ".tex", ".java", ".c", ".cpp", ".js", ".ts", ".ipynb", ".csv"}
 
 
@@ -180,16 +177,6 @@ def manifest_of(vdir: Path) -> list[dict[str, object]]:
                 }
             )
     return out
-
-
-def file_listing(vdir: Path) -> str:
-    """The version's file names for the Teacher, capped: a dependency folder the Solver
-    left in out/ can hold tens of thousands of files (seen: a 4.8M-character prompt)."""
-    names = [str(m["path"]) for m in manifest_of(vdir)]
-    listing = "\n".join(names[:MAX_LISTED_FILES])
-    if len(names) > MAX_LISTED_FILES:
-        listing += f"\n[... and {len(names) - MAX_LISTED_FILES} more files]"
-    return listing
 
 
 def deliverable_sections(vdir: Path, budget: int = DELIVERABLE_BUDGET_CHARS) -> list[tuple[str, str]]:
@@ -321,7 +308,6 @@ class Orchestrator:
         fetch_file: FileFetcher | None = None,
         max_run_tokens: int = 0,
         max_run_minutes: int = 0,
-        teacher: ChatBackend | None = None,
         coach: ChatBackend | None = None,
         on_distilled: Callable[[int, Path], None] | None = None,
         student_context: Callable[[int], str] | None = None,
@@ -338,7 +324,6 @@ class Orchestrator:
         self.scratch_root = scratch_root
         self.solver_timeout_s = solver_timeout_s
         # REQUIREMENTS §7: every role may use its own backend and model.
-        self.teacher = teacher or chat
         self.coach = coach or chat
         # (assignment id, study notes path) -> None: feeds the course knowledge base.
         self.on_distilled = on_distilled
@@ -642,7 +627,7 @@ class Orchestrator:
         old_status = prev_dir / "status.json"
         report = old_status.read_text(encoding="utf-8-sig")[:8000] if old_status.is_file() else ""
         rnd = self._solve_round(
-            run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, Path(prev["vpath"]), None, report
+            run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, Path(prev["vpath"]), report
         )
         if rnd.backend_failed:
             raise BackendError(f"solver produced no status ({rnd.failure})")
@@ -691,7 +676,6 @@ class Orchestrator:
             for role, b in (
                 ("main", self.chat),
                 ("solver", self.solver),
-                ("teacher", self.teacher),
                 ("coach", self.coach),
             )
         }
@@ -781,7 +765,7 @@ class Orchestrator:
 
         # SOLVING (round 1) ----------------------------------------------------
         self._step(run_id, aid, State.SOLVING)
-        rnd = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, None, None)
+        rnd = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, 1, None)
         if rnd.backend_failed:
             # No status and the backend died or hit the limit: LINJA failed, not the assignment.
             raise BackendError(f"solver produced no status ({rnd.failure})")
@@ -804,52 +788,33 @@ class Orchestrator:
         """The relay after a Solver round: Main judges each step (REQUIREMENTS §4.12.0);
         LINJA enforces the rounds and limits and never lets a failed revision replace a
         usable version (§7)."""
-        teacher: TeacherReview | None = None
         revisions = 0
 
         def rounds_left() -> int:
             return 0 if self._limit_reason() else max(0, pack.max_rounds - revisions)
 
         while True:
-            # After a Solver round -------------------------------------------------
             blocked = review.final == "BLOCKED"
             self._finalize_todos(
                 run_id, aid, analysis, review,
                 blocked_reason=(review.summary or "; ".join(review.problems)) if blocked else None,
             )  # fmt: skip
-            allowed = ["stop", "revise"] if blocked else ["review", "revise"]
+            # "distill" hands over what there is; it never turns PARTIAL into DONE.
+            allowed = ["stop", "revise"] if blocked else ["distill", "revise"]
             if not rounds_left():
                 allowed = allowed[:1]
             d = self._judge(run_id, aid, "solver_returned", allowed, allowed[0], rounds_left(),
-                            self._facts(analysis, review, vdir, None))  # fmt: skip
+                            self._facts(analysis, review, vdir))  # fmt: skip
             if d.action == "stop":
                 self._ensure(run_id, aid, State.BLOCKED, reason="main: stop after the Solver")
                 self._finish(run_id, "blocked")
                 return RunOutcome(run_id, State.BLOCKED, version, review.summary)
-            if d.action == "revise":
-                nxt = self._revise_round(run_id, aid, adir, rdir, pack, analysis, assignment_text,
-                                         revisions, vdir, None)  # fmt: skip
-                revisions += 1
-                if nxt is not None:
-                    review, version, vdir = nxt.review, nxt.version, nxt.vdir
-                continue
-
-            # Teacher ----------------------------------------------------------------
-            self._ensure(run_id, aid, State.REVIEWING)
-            teacher = self._teacher_round(
-                run_id, adir, analysis, assignment_text, review, version, vdir, pack, revisions
-            )
-            suggested = "revise" if teacher is not None and teacher.wants_revision and rounds_left() else "distill"
-            allowed = ["distill", "revise"] if rounds_left() else ["distill"]
-            d = self._judge(run_id, aid, "teacher_reviewed", allowed, suggested, rounds_left(),
-                            self._facts(analysis, review, vdir, teacher))  # fmt: skip
-            if d.action != "revise":
+            if d.action == "distill":
                 break
-            nxt = self._revise_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions, vdir, teacher)
+            nxt = self._revise_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions, vdir)
             revisions += 1
-            if nxt is None:
-                break  # a failed revision keeps the version the Teacher saw
-            review, version, vdir = nxt.review, nxt.version, nxt.vdir
+            if nxt is not None:
+                review, version, vdir = nxt.review, nxt.version, nxt.vdir
 
         if self._limit_reason():
             todos.add(
@@ -861,7 +826,7 @@ class Orchestrator:
         # DISTILLING ------------------------------------------------------------
         self._ensure(run_id, aid, State.REVIEWING)  # distillation follows a review step
         self._step(run_id, aid, State.DISTILLING)
-        return self._distill_and_finish(run_id, aid, adir, assignment_text, pack, review, version, vdir, teacher)
+        return self._distill_and_finish(run_id, aid, adir, assignment_text, pack, review, version, vdir)
 
     def _revise_round(
         self,
@@ -874,12 +839,11 @@ class Orchestrator:
         assignment_text: str,
         revisions: int,
         vdir: Path | None,
-        teacher: TeacherReview | None,
     ) -> SolveRound | None:
         """One revision round on the current version. None when it failed: the
         version the run already had stays (§7)."""
         self._ensure(run_id, aid, State.SOLVING, reason=f"revision {revisions + 1}")
-        nxt = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions + 2, vdir, teacher)
+        nxt = self._solve_round(run_id, aid, adir, rdir, pack, analysis, assignment_text, revisions + 2, vdir)
         if nxt.backend_failed or nxt.review.reported is None or nxt.review.final == "BLOCKED":
             record_event(self.conn, "revision_failed", "run", run_id, reason=nxt.failure or "blocked")
             self._step(run_id, aid, State.REVIEWING, reason="revision failed, keeping the version")
@@ -887,9 +851,7 @@ class Orchestrator:
         return nxt
 
     @staticmethod
-    def _facts(
-        analysis: main_role.Analysis, review: StatusReview, vdir: Path | None, teacher: TeacherReview | None
-    ) -> list[tuple[str, str]]:
+    def _facts(analysis: main_role.Analysis, review: StatusReview, vdir: Path | None) -> list[tuple[str, str]]:
         """What Main sees when it judges a step. LINJA's own checks are labelled as such."""
         facts = [
             ("Assignment (Main's analysis)", json.dumps(
@@ -904,8 +866,6 @@ class Orchestrator:
         ]  # fmt: skip
         if vdir is not None:
             facts.append(("Files in the AI version", "\n".join(str(m["path"]) for m in manifest_of(vdir)[:200])))
-        if teacher is not None:
-            facts.append(("Teacher review", teacher.feedback_text()[:8000]))
         return facts
 
     # ---------------------------------------------------------------- rounds
@@ -935,7 +895,6 @@ class Orchestrator:
         assignment_text: str,
         round_no: int,
         base: Path | None,
-        feedback: TeacherReview | None,
         previous_report: str = "",
     ) -> SolveRound:
         data = [("Assignment", assignment_text)]
@@ -953,10 +912,6 @@ class Orchestrator:
         if analysis.rubric_excerpts:
             criteria = "\n\n".join(q["quote"] for q in analysis.rubric_excerpts)
             data.append(("Grading criteria quoted from course material", criteria))
-        if feedback is not None:
-            data.append(
-                ("Teacher feedback on your previous version (revise ./out/ accordingly)", feedback.feedback_text())
-            )
         student = self.student_context(aid) if self.student_context else ""
         prompt = loader.compile_solver_prompt(pack, data, analysis.extra_instructions, student)
         suffix = "" if round_no == 1 else f"-r{round_no}"
@@ -1049,71 +1004,6 @@ class Orchestrator:
         )
         return SolveRound(review, version, vdir, died and review.reported is None, failure)
 
-    def _teacher_round(
-        self,
-        run_id: int,
-        adir: Path,
-        analysis: main_role.Analysis,
-        assignment_text: str,
-        review: StatusReview,
-        version: int | None,
-        vdir: Path | None,
-        pack: loader.Pack,
-        revisions: int,
-    ) -> TeacherReview | None:
-        sections = [("Assignment", assignment_text)]
-        if analysis.rubric_excerpts:
-            sections.append(("Grading criteria", "\n\n".join(q["quote"] for q in analysis.rubric_excerpts)))
-        report = {
-            "status": review.final,
-            "summary": review.summary,
-            "unfinished": review.unfinished,
-            "needs_user": review.needs_user,
-        }
-        sections.append(("Solver report", json.dumps(report, ensure_ascii=False)))
-        if vdir is not None:
-            sections.append(("Files in the submission draft", file_listing(vdir)))
-            sections += deliverable_sections(vdir)
-        try:
-            teacher = teacher_role.review(self.teacher, sections, pack.review)
-        except BackendError as err:
-            # Grading is advisory: a failed Teacher never discards the answer (§7).
-            record_event(self.conn, "teacher_failed", "run", run_id, error=str(err)[:300])
-            return None
-        self.usage.add(teacher.usage)
-        artifact = self.conn.execute(
-            "SELECT id FROM artifact WHERE run_id = ? AND version IS ? AND origin = 'ai'", (run_id, version)
-        ).fetchone()
-        self.conn.execute(
-            "INSERT INTO review (artifact_id, run_id, round, estimated_score, needs_revision, summary, issues_json, "
-            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                artifact["id"] if artifact else None,
-                run_id,
-                revisions + 1,
-                teacher.estimated_score,
-                int(teacher.needs_revision),
-                teacher.summary,
-                json.dumps(teacher.issues, ensure_ascii=False),
-                utcnow(),
-            ),
-        )
-        out = adir / ".linja" / "runs" / str(run_id) / f"teacher-{revisions + 1}.json"
-        out.write_text(json.dumps(asdict(teacher), ensure_ascii=False, indent=2), "utf-8")
-        record_event(self.conn, "teacher_reviewed", "run", run_id, round=revisions + 1, revise=teacher.wants_revision)
-        aid_row = self.conn.execute("SELECT assignment_id FROM run WHERE id = ?", (run_id,)).fetchone()
-        self._progress(
-            int(aid_row[0]),
-            run_id,
-            "reviewed",
-            round=revisions + 1,
-            score=teacher.estimated_score,
-            summary=teacher.summary,
-            issues=[f"[{i.get('severity')}] {i.get('problem')}" for i in teacher.issues[:5]],
-            revise=teacher.wants_revision,
-        )
-        return teacher
-
     def _compile_distill(
         self,
         run_id: int,
@@ -1123,7 +1013,6 @@ class Orchestrator:
         pack: loader.Pack,
         review: StatusReview,
         vdir: Path | None,
-        teacher: TeacherReview | None,
     ) -> str:
         """Everything the Coach needs to teach this assignment well, in budgeted sections
         (owner, 2026-11-17: distillation needs substance). Archived with the run."""
@@ -1151,9 +1040,6 @@ class Orchestrator:
             {"status": review.final, "summary": review.summary, "unfinished": review.unfinished}, ensure_ascii=False
         )
         pc.add_data("Solver report", status_text, 5_000)
-        if teacher is not None:
-            # REQUIREMENTS §4.6: "where marks are easily lost" draws on the Teacher's view.
-            pc.add_data("Teacher review", teacher.feedback_text(), 10_000)
         if vdir is not None:
             for title, text in deliverable_sections(vdir, budget=120_000):
                 pc.add_data(title, text, 60_000)
@@ -1180,9 +1066,8 @@ class Orchestrator:
         review: StatusReview,
         version: int | None,
         vdir: Path | None,
-        teacher: TeacherReview | None = None,
     ) -> RunOutcome:
-        prompt = self._compile_distill(run_id, aid, adir, assignment_text, pack, review, vdir, teacher)
+        prompt = self._compile_distill(run_id, aid, adir, assignment_text, pack, review, vdir)
         text, usage = coach_role.distill(self.coach, prompt)
         self.usage.add(usage)
         learn = adir / "learn"

@@ -3,8 +3,8 @@ import { api, type FlowStep } from "../api";
 import { t } from "../i18n";
 import { useData } from "../useData";
 
-/** The multi-agent relay of the latest run (DESIGN 作业详情): Main -> Solver -> Teacher
- * -> Coach, each with the model it used. Display only. */
+/** The multi-agent relay of the latest run (DESIGN 作业详情): Main -> Solver -> Coach,
+ * each with the model it used. Display only. */
 export function FlowStrip({ id }: { id: number }) {
   const { data } = useData(() => api.flow(id), [id]);
   if (!data) return null;

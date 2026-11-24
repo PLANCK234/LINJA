@@ -311,7 +311,7 @@ def test_calls_switch_off_the_users_own_codex_extras(tmp_path: Path, monkeypatch
         assert "--ignore-user-config" not in cmd  # the user's model and effort still apply
     chat_pairs = {chat[i + 1] for i, a in enumerate(chat) if a == "-c"}
     solver_pairs = {solver[i + 1] for i, a in enumerate(solver) if a == "-c"}
-    assert "features.shell_tool=false" in chat_pairs  # Main, Teacher, Coach only read
+    assert "features.shell_tool=false" in chat_pairs  # Main, Coach, Translator only read
     assert "features.shell_tool=false" not in solver_pairs  # the Solver runs commands
 
     # A server name that cannot be a bare config key: leave the user's config out entirely.
@@ -477,5 +477,3 @@ def test_repository_packs_load_and_share_the_status_contract() -> None:
     contracts = {p: loader.load(repo_packs, p).contract for p in loader.available(repo_packs)}
     assert len(set(contracts.values())) == 1  # one set of status rules for every category
     assert all("BLOCKED" in c and "needs_user" in c for c in contracts.values())
-    for p in contracts:
-        assert loader.load(repo_packs, p).review.strip(), f"{p} has no Teacher guidance"

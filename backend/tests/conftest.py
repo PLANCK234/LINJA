@@ -120,8 +120,6 @@ class FakeChat:
         analysis: dict[str, Any] | None = None,
         fail: int = 0,
         distill_text: str = "# Notes",
-        teacher: list[dict[str, Any]] | None = None,
-        teacher_fail: bool = False,
     ) -> None:
         self.analysis = {
             "category": "general",
@@ -140,10 +138,6 @@ class FakeChat:
         }
         self.fail = fail
         self.distill_text = distill_text
-        # Successive Teacher replies; the last one repeats. Default: nothing to revise.
-        self.teacher = teacher or [{"estimated_score": "", "needs_revision": False, "summary": "ok", "issues": []}]
-        self.teacher_fail = teacher_fail
-        self.teacher_calls = 0
         self.prompts: list[str] = []
         # Main's decisions at each step (REQUIREMENTS §4.12.0); empty: take LINJA's default.
         self.decisions: list[dict[str, Any]] = []
@@ -162,12 +156,6 @@ class FakeChat:
         if self.fail > 0:
             self.fail -= 1
             raise BackendError("fake failure")
-        if schema is not None and "estimated_score" in schema.get("properties", {}):
-            if self.teacher_fail:
-                raise BackendError("teacher down")
-            reply = self.teacher[min(self.teacher_calls, len(self.teacher) - 1)]
-            self.teacher_calls += 1
-            return ChatResult(json.dumps(reply), reply, Usage(7, 0, 3, 0))
         if schema is not None and "items" in schema.get("properties", {}) and "Sort a course" in prompt:
             import re
 
@@ -252,9 +240,7 @@ class FakeBackend:
     model = None
 
     def __init__(self) -> None:
-        self.chat = FakeChat(
-            teacher=[{"estimated_score": "8/10", "needs_revision": False, "summary": "fine", "issues": []}]
-        )
+        self.chat = FakeChat()
         self.solver = FakeSolver(DONE_STATUS, {"out/a.md": "answer"})
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> Any:

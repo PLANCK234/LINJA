@@ -36,6 +36,11 @@ def coach(task: str, subject: str = "", **values: str) -> str:
     return fill(f"{_read('coach/common.md')}{guidance}\n\n{_read(f'coach/{task}.md')}", values)
 
 
+def translator(task: str, **values: str) -> str:
+    """One of the Translator's prompts (``translator/<task>.md``)."""
+    return fill(_read(f"translator/{task}.md"), values)
+
+
 def main(task: str, **values: str) -> str:
     """One of Main's prompts (``main/<task>.md``)."""
     return fill(_read(f"main/{task}.md"), values)

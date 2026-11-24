@@ -157,7 +157,7 @@ def test_the_chat_shows_the_runs_work_log(client: TestClient, ctx: services.Cont
     assert log["queue"] is None and log["run"]["status"] == "done"
     steps = [(s["role"], s["kind"], s["detail"].get("state")) for s in log["steps"]]
     assert steps[0] == ("main", "run_started", None)
-    for expected in (("main", "step", "ANALYZING"), ("solver", "step", "SOLVING"), ("teacher", "step", "REVIEWING")):
+    for expected in (("main", "step", "ANALYZING"), ("solver", "step", "SOLVING"), ("main", "step", "REVIEWING")):
         assert expected in steps
     assert steps[-1] == ("main", "ended", "READY")
     assert any(s["kind"] == "decided" and s["detail"]["action"] for s in log["steps"])

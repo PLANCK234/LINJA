@@ -34,15 +34,6 @@ export type Version = {
   created_at: string;
 };
 
-export type Review = {
-  id: number;
-  round: number;
-  estimated_score: string;
-  needs_revision: number;
-  summary: string;
-  issues: { severity: "major" | "minor"; criterion: string; problem: string; suggestion: string }[];
-};
-
 export type Fallback = {
   mode: "off" | "on_done" | "before_deadline";
   minutes: number;
@@ -57,7 +48,6 @@ export type AssignmentDetail = AssignmentSummary & {
   can_start: boolean;
   active: boolean;
   versions: Version[];
-  reviews: Review[];
   todos: Todo[];
   submission: { id: number; status: string } | null;
   fallback: Fallback;
@@ -118,18 +108,17 @@ export type BackendInfo = {
   model_hint?: string;
 };
 
-export type Role = "main" | "solver" | "teacher" | "coach";
-export const ROLES: Role[] = ["main", "solver", "teacher", "coach"];
+export type Role = "main" | "solver" | "coach" | "translator";
+export const ROLES: Role[] = ["main", "solver", "coach", "translator"];
 export type RoleChoice = { kind: string; model: string; effective_kind: string; effective_model: string | null };
 
 export type FlowStep = {
   role: Role;
-  step: "analyze" | "solve" | "review" | "distill";
+  step: "analyze" | "solve" | "distill";
   status: "pending" | "active" | "done" | "failed" | "blocked" | "skipped";
   model: string | null;
   backend?: string | null;
   rounds?: number;
-  reviews?: number;
 };
 export type Flow = { run_id: number | null; run_status?: string; steps: FlowStep[] };
 
@@ -276,10 +265,10 @@ export type ChatMessage = {
 /** One line of the work log in the chat (REQUIREMENTS §4.12, ARCHITECTURE §13). */
 export type WorkStep = {
   at: string;
-  role: "main" | "solver" | "teacher" | "coach";
+  role: Role;
   kind: string;
   text: string;
-  detail: { state?: string; round?: number; action?: string; node?: string; what?: string; revise?: boolean };
+  detail: { state?: string; round?: number; action?: string; node?: string; what?: string };
 };
 export type RunActivity = {
   run: { id: number; status: string; started_at: string; finished_at: string | null } | null;
@@ -531,7 +520,6 @@ export const api = {
   mine: (id: number) => call<MineStatus>("GET", `/api/assignments/${id}/mine`),
   mineSeed: (id: number, artifactId: number) => call<MineStatus>("POST", `/api/assignments/${id}/mine/seed/${artifactId}`),
   mineSnapshot: (id: number) => call<{ artifact_id: number; version: number }>("POST", `/api/assignments/${id}/mine/snapshot`),
-  requestReview: (artifactId: number) => call<{ request_id: number }>("POST", `/api/artifacts/${artifactId}/review`),
 };
 
 /** Re-run `onChange` whenever the backend records an event (SSE, no polling). */
@@ -605,8 +593,6 @@ const EVENT_TYPES = [
   "quotes_rejected",
   "referenced_file_failed",
   "referenced_file_fetched",
-  "review_failed",
-  "review_requested",
   "revision_failed",
   "revision_skipped_limit",
   "run_finished",
@@ -623,8 +609,6 @@ const EVENT_TYPES = [
   "sync_auth_failed",
   "sync_completed",
   "sync_failed",
-  "teacher_failed",
-  "teacher_reviewed",
   "todo_added",
   "todo_resolved",
   "translation_failed",

@@ -36,7 +36,7 @@ class CanvasSettings:
     auth: AuthKind = "cookie"
 
 
-ROLES = ("main", "solver", "teacher", "coach")  # REQUIREMENTS §4.1
+ROLES = ("main", "solver", "coach", "translator")  # REQUIREMENTS §4.1
 BackendKind = str  # "codex" or one of API_KINDS
 # docs/spikes/openai-compat.md: every one checked against its provider's docs (OpenAI's page refused us).
 API_KINDS: tuple[str, ...] = (

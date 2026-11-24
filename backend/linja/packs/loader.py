@@ -40,7 +40,6 @@ class Pack:
     instruct: str
     contract: str
     distill: str = ""
-    review: str = ""
     deliverables: list[str] = field(default_factory=list)
     max_rounds: int = 2
 
@@ -71,7 +70,6 @@ def load(packs_dir: Path, pack_id: str) -> Pack:
         instruct=(pdir / "instruct.md").read_text(encoding="utf-8"),
         contract=(pdir / "contract.md").read_text(encoding="utf-8"),
         distill=opt("distill.md"),
-        review=opt("review.md"),
         deliverables=list(meta.get("deliverables", [])),
         max_rounds=int(meta.get("max_rounds", 2)),
     )

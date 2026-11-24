@@ -7,12 +7,12 @@ import { AgentFace } from "./AgentFace";
  * and types; a hand-over sends a dot along the line; idle ones doze with floating Zs.
  * Every state is also written out in words, never only animated. */
 
-const X: Record<Role, number> = { main: 125, solver: 375, teacher: 625, coach: 875 };
+const X: Record<Role, number> = { main: 125, solver: 375, coach: 625, translator: 875 };
 const Y = 70;
 
 function path(from: Role, to: Role): string {
   if ((from === "main" && to === "coach") || (from === "coach" && to === "main")) {
-    // The long way round, arching over Solver and Teacher.
+    // The long way round, arching over the Solver.
     return `M ${X[from]} ${Y - 30} C ${X[from] + 150} -40, ${X[to] - 150} -40, ${X[to]} ${Y - 30}`;
   }
   return `M ${X[from] + 55} ${Y} L ${X[to] - 55} ${Y}`;
@@ -124,8 +124,8 @@ function flowEdges(flow: Flow): Agents["edges"] {
   const active = flow.steps.find((s) => s.status === "active");
   const edges: Agents["edges"] = [
     { from: "main", to: "solver", active: false, back: false },
-    { from: "solver", to: "teacher", active: false, back: false },
-    { from: "teacher", to: "coach", active: false, back: false },
+    { from: "solver", to: "coach", active: false, back: false },
+    { from: "coach", to: "translator", active: false, back: false },
     { from: "main", to: "coach", active: false, back: false },
   ];
   if (!active) return edges;
@@ -135,9 +135,7 @@ function flowEdges(flow: Flow): Agents["edges"] {
     if (e) Object.assign(e, { active: true, back });
   };
   if (active.step === "solve") {
-    if ((solve?.rounds ?? 0) > 1) on("solver", "teacher", true);
-    else on("main", "solver");
-  } else if (active.step === "review") on("solver", "teacher");
-  else if (active.step === "distill") on("teacher", "coach");
+    on("main", "solver", (solve?.rounds ?? 0) > 1); // Main sent it back
+  } else if (active.step === "distill") on("solver", "coach");
   return edges;
 }

@@ -1,4 +1,4 @@
-"""The student's own versions and Teacher review on request (ARCHITECTURE §10)."""
+"""The student's own versions (ARCHITECTURE §10)."""
 
 from __future__ import annotations
 
@@ -70,33 +70,6 @@ def test_seeded_drafts_snapshot_as_mixed(client, ctx) -> None:
     client.post(f"/api/assignments/{aid}/mine/snapshot", headers=H)
     origins = [v["origin"] for v in client.get(f"/api/assignments/{aid}", headers=H).json()["versions"]]
     assert origins == ["ai", "mixed"]
-
-
-def test_review_request_is_processed_by_the_executor(client, ctx) -> None:
-    aid, adir, _ = _ready_with_ai_version(client, ctx)
-    draft = adir / "mine" / "draft"
-    draft.mkdir(parents=True)
-    (draft / "essay.md").write_text("mine", "utf-8")
-    snap = client.post(f"/api/assignments/{aid}/mine/snapshot", headers=H).json()
-    r1 = client.post(f"/api/artifacts/{snap['artifact_id']}/review", headers=H).json()
-    r2 = client.post(f"/api/artifacts/{snap['artifact_id']}/review", headers=H).json()
-    assert r1 == r2  # one pending request per version
-    assert client.post("/api/artifacts/9999/review", headers=H).status_code == 404
-
-    assert Executor(ctx).tick() == -r1["request_id"]
-    reviews = client.get(f"/api/assignments/{aid}", headers=H).json()["reviews"]
-    mine_review = [r for r in reviews if r["origin"] == "user"]
-    assert len(mine_review) == 1 and mine_review[0]["run_id"] is None and mine_review[0]["estimated_score"] == "8/10"
-    assert Executor(ctx).tick() is None
-
-
-def test_failed_review_is_recorded_not_lost(client, ctx) -> None:
-    _aid, _adir, ai_id = _ready_with_ai_version(client, ctx)
-    ctx.extra["backend"].chat.teacher_fail = True
-    rid = client.post(f"/api/artifacts/{ai_id}/review", headers=H).json()["request_id"]
-    Executor(ctx).tick()
-    row = ctx.connect().execute("SELECT status, error FROM review_request WHERE id = ?", (rid,)).fetchone()
-    assert row["status"] == "failed" and "teacher down" in row["error"]
 
 
 def test_scheduler_notices_draft_edits_once(client, ctx) -> None:

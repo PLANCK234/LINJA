@@ -13,14 +13,14 @@ from linja.i18n import t
 from linja.settings.config import ROLES
 
 AWAKE_FOR = timedelta(minutes=10)  # after this long without work an agent dozes off
-EDGES = [("main", "solver"), ("solver", "teacher"), ("teacher", "coach"), ("main", "coach")]
-STEP_ROLE = {"QUEUED": "main", "ANALYZING": "main", "SOLVING": "solver", "REVIEWING": "teacher", "DISTILLING": "coach"}
+EDGES = [("main", "solver"), ("solver", "coach"), ("coach", "translator"), ("main", "coach")]
+STEP_ROLE = {"QUEUED": "main", "ANALYZING": "main", "SOLVING": "solver", "REVIEWING": "main", "DISTILLING": "coach"}
 # Events that show a role did something, by role (the latest one counts).
 ACTIVITY = {
     "main": ("library_changed", "sync_completed", "run_started"),
     "solver": ("revision_failed",),
-    "teacher": ("teacher_reviewed",),
     "coach": ("learning_finished",),
+    "translator": ("translation_ready",),
 }
 
 
@@ -74,13 +74,11 @@ def state(conn: sqlite3.Connection, sync_running: bool = False, now: datetime | 
         work(role, t(f"agents.task.{role}", title=run["title"]), assignment_id=run["assignment_id"])
         if role == "solver":
             if run["rounds"] > 1:
-                flow("solver", "teacher", back=True)  # sent back for revision
+                flow("main", "solver", back=True)  # sent back for revision
             else:
                 flow("main", "solver")
-        elif role == "teacher":
-            flow("solver", "teacher")
         elif role == "coach":
-            flow("teacher", "coach")
+            flow("solver", "coach")
 
     batch = conn.execute(
         "SELECT b.*, c.code FROM learning_batch b JOIN course c ON c.id = b.course_id "
@@ -93,9 +91,5 @@ def state(conn: sqlite3.Connection, sync_running: bool = False, now: datetime | 
 
     if sync_running and agents["main"]["state"] != "working":
         work("main", t("agents.task.sync"))
-
-    pending_reviews = conn.execute("SELECT COUNT(*) FROM review_request WHERE status = 'pending'").fetchone()[0]
-    if pending_reviews and agents["teacher"]["state"] != "working":
-        agents["teacher"]["task"] = t("agents.queued_reviews", n=pending_reviews)
 
     return {"agents": [agents[r] for r in ROLES], "edges": edges}

@@ -174,18 +174,6 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
             (aid,),
         )
     ]
-    detail["reviews"] = [
-        {**dict(r), "issues": json.loads(r["issues_json"])}
-        for r in conn.execute(
-            "SELECT rv.id, rv.artifact_id, rv.run_id, rv.round, rv.estimated_score, rv.needs_revision, rv.summary, "
-            "rv.issues_json, rv.created_at, ar.origin, ar.version FROM review rv "
-            "LEFT JOIN artifact ar ON ar.id = rv.artifact_id LEFT JOIN run ON run.id = rv.run_id "
-            "WHERE ar.assignment_id = ? OR run.assignment_id = ? ORDER BY rv.id",
-            (aid, aid),
-        )
-    ]
-    for r in detail["reviews"]:
-        r.pop("issues_json")
     detail["runs"] = [
         dict(r)
         for r in conn.execute(
@@ -319,7 +307,7 @@ def make_orchestrator(
     ctx: Context, conn: sqlite3.Connection, timeout_s: int | None = None, work_name: str = "solver"
 ) -> Orchestrator:
     cfg = ctx.load_config()
-    main_backend, solver_backend, teacher_backend, coach_backend = (ctx.backend(cfg, r) for r in cfgmod.ROLES)
+    main_backend, solver_backend, coach_backend = (ctx.backend(cfg, r) for r in ("main", "solver", "coach"))
     canvas = ctx.canvas(cfg)
 
     def fetch_file(ref: str, dest: Path) -> Path:
@@ -336,7 +324,6 @@ def make_orchestrator(
         fetch_file if canvas is not None else None,
         cfg.backend.max_run_tokens,
         cfg.backend.max_run_minutes,
-        teacher=teacher_backend,
         coach=coach_backend,
         on_distilled=_on_distilled(conn) if cfg.learning.auto else None,
         student_context=lambda aid: student_context(ctx, conn, aid),
@@ -421,10 +408,10 @@ EDITABLE = {
     "backend.roles.main.model": ("backend.roles.main.model", None),
     "backend.roles.solver.kind": ("backend.roles.solver.kind", None),
     "backend.roles.solver.model": ("backend.roles.solver.model", None),
-    "backend.roles.teacher.kind": ("backend.roles.teacher.kind", None),
-    "backend.roles.teacher.model": ("backend.roles.teacher.model", None),
     "backend.roles.coach.kind": ("backend.roles.coach.kind", None),
     "backend.roles.coach.model": ("backend.roles.coach.model", None),
+    "backend.roles.translator.kind": ("backend.roles.translator.kind", None),
+    "backend.roles.translator.model": ("backend.roles.translator.model", None),
     "canvas.base_url": ("canvas.base_url", None),
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
@@ -706,15 +693,6 @@ def mine_snapshot(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
     return {"artifact_id": artifact_id, "version": version}
 
 
-def request_review(conn: sqlite3.Connection, artifact_id: int) -> dict[str, Any]:
-    from linja.roles import user_review
-
-    try:
-        return {"request_id": user_review.request(conn, artifact_id)}
-    except user_review.ReviewRequestError as err:
-        raise NotFound(str(err)) from err
-
-
 def list_files(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Every archived version across assignments (DESIGN.md "文件" page)."""
     return [
@@ -833,13 +811,13 @@ def test_api_backend(ctx: Context, kind: str) -> dict[str, Any]:
 
 # ------------------------------------------------------------ relay flow
 
-FLOW_STEPS = [("main", "analyze"), ("solver", "solve"), ("teacher", "review"), ("coach", "distill")]
-_STEP_INDEX = {"QUEUED": 0, "ANALYZING": 0, "SOLVING": 1, "REVIEWING": 2, "DISTILLING": 3}
+FLOW_STEPS = [("main", "analyze"), ("solver", "solve"), ("coach", "distill")]
+_STEP_INDEX = {"QUEUED": 0, "ANALYZING": 0, "SOLVING": 1, "REVIEWING": 1, "DISTILLING": 2}
 
 
 def flow(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
     """The multi-agent relay of the latest run (REQUIREMENTS §7, DESIGN §5): Main
-    analyses, the Solver completes, the Teacher reviews, the Coach distils."""
+    analyses, the Solver completes (LINJA checks, Main judges), the Coach distils."""
     if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
         raise NotFound(f"assignment {aid}")
     run = conn.execute("SELECT * FROM run WHERE assignment_id = ? ORDER BY id DESC LIMIT 1", (aid,)).fetchone()
@@ -854,7 +832,6 @@ def flow(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
     for s in steps:
         s["model"] = (roles.get(s["role"]) or {}).get("model")
         s["backend"] = (roles.get(s["role"]) or {}).get("backend")
-    reviews = conn.execute("SELECT COUNT(*) FROM review WHERE run_id = ?", (run["id"],)).fetchone()[0]
     current = _STEP_INDEX.get(run["step"] or "QUEUED", 0)
     status = run["status"]
     for i, s in enumerate(steps):
@@ -868,10 +845,7 @@ def flow(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
             s["status"] = "done" if i < at else "blocked" if i == at else "pending"
         else:  # failed
             s["status"] = "done" if i < current else "failed" if i == current else "pending"
-    if status in ("done", "partial") and reviews == 0:
-        steps[2]["status"] = "skipped"  # the Teacher call failed or was not reached
     steps[1]["rounds"] = run["rounds"]
-    steps[2]["reviews"] = reviews
     return {"run_id": run["id"], "run_status": status, "steps": steps}
 
 
@@ -1610,12 +1584,12 @@ def assignment_brief(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[s
 
 
 def translate_brief(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
-    """Chinese by the Coach, once; later calls read the saved translation."""
+    """Chinese by the Translator, once; later calls read the saved translation."""
     from linja import brief
 
     cfg = ctx.load_config()
     try:
-        return brief.translate(conn, aid, ctx.backend(cfg, "coach"), _canvas_origin(ctx))
+        return brief.translate(conn, aid, ctx.backend(cfg, "translator"), _canvas_origin(ctx))
     except LookupError as err:
         raise NotFound(str(err)) from err
 
@@ -1736,7 +1710,7 @@ def student_context(ctx: Context, conn: sqlite3.Connection, aid: int) -> str:
 
 # ------------------------------------------------------- work log in the chat
 
-WORK_STEPS = {"ANALYZING": "main", "SOLVING": "solver", "REVIEWING": "teacher", "DISTILLING": "coach"}
+WORK_STEPS = {"ANALYZING": "main", "SOLVING": "solver", "REVIEWING": "main", "DISTILLING": "coach"}
 RUN_ENDS = ("READY", "READY_PARTIAL", "BLOCKED", "FAILED")
 MAX_ACTIVITY_STEPS = 200  # the newest; older Solver steps are only counted
 
@@ -1787,10 +1761,6 @@ def run_activity(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[str, 
             kind, detail = "decided", {"node": p.get("node"), "action": p.get("action")}
         elif kind == "solver_activity":
             role, kind, text, detail = "solver", "activity", str(p.get("text") or ""), {"what": p.get("kind")}
-        elif kind == "teacher_reviewed":
-            role, kind, detail = "teacher", "reviewed", {"revise": bool(p.get("revise"))}
-        elif kind == "teacher_failed":
-            role, kind = "teacher", "failed"
         elif kind == "revision_failed":
             role = "solver"
         elif kind not in ("run_started", "run_interrupted", "run_resumed", "run_reread", "run_revising"):
@@ -1881,7 +1851,7 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
             sections.append(
                 ("Open to-do items (id: text)", "\n".join(f"{t['id']}: [{t['level']}] {t['body']}" for t in open_items))
             )
-        sections.append(("What happened recently (runs, reviews, problems)", activity_digest(conn, aid)))
+        sections.append(("What happened recently (runs, problems)", activity_digest(conn, aid)))
         history = [(r["speaker"], r["body"]) for r in conn.execute(
             "SELECT speaker, body FROM chat_message WHERE assignment_id = ? AND status = 'done' ORDER BY id", (aid,)
         )]  # fmt: skip
@@ -1957,7 +1927,7 @@ def translate_next(ctx: Context, conn: sqlite3.Connection, skip: set[int]) -> in
         if not text or brief.cached_translation(adir, text) is not None:
             continue
         try:
-            brief.translate(conn, aid, ctx.backend(ctx.load_config(), "coach"), origin)
+            brief.translate(conn, aid, ctx.backend(ctx.load_config(), "translator"), origin)
             db.record_event(conn, "translation_ready", "assignment", aid)
         except Exception as err:  # noqa: BLE001 - the student can still ask again on the page
             skip.add(aid)
@@ -2254,11 +2224,6 @@ def _run_summary(conn: sqlite3.Connection, aid: int, run_id: int, status: str) -
             if left:
                 parts.append(tr("main.done.left", items="; ".join(left[:6])))
             break
-    review = conn.execute(
-        "SELECT estimated_score, summary FROM review WHERE run_id = ? ORDER BY round DESC LIMIT 1", (run_id,)
-    ).fetchone()
-    if review is not None:
-        parts.append(tr("main.done.review", score=review["estimated_score"] or "-", summary=review["summary"][:300]))
     return "\n".join(parts)
 
 
@@ -2273,18 +2238,12 @@ def activity_digest(conn: sqlite3.Connection, aid: int) -> str:
         lines.append(
             f"run {r['id']}: {r['status']} at step {r['step']}" + (f"; error: {r['error'][:400]}" if r["error"] else "")
         )
-    for r in conn.execute(
-        "SELECT r.round, r.estimated_score, r.summary FROM review r JOIN artifact a ON a.id = r.artifact_id "
-        "WHERE a.assignment_id = ? ORDER BY r.id DESC LIMIT 2",
-        (aid,),
-    ):
-        lines.append(f"Teacher review round {r['round']}: score {r['estimated_score'] or '-'}; {r['summary'][:300]}")
     run_ids = [r[0] for r in conn.execute("SELECT id FROM run WHERE assignment_id = ?", (aid,))]
     if run_ids:
         marks = ",".join("?" for _ in run_ids)
         for e in conn.execute(
             f"SELECT type, payload, at FROM event WHERE entity = 'run' AND entity_id IN ({marks}) AND type IN "
-            "('teacher_failed', 'revision_failed', 'revision_skipped_limit', 'library_download_failed', "
+            "('revision_failed', 'revision_skipped_limit', 'library_download_failed', "
             "'referenced_file_failed', 'quotes_rejected') ORDER BY id DESC LIMIT 8",
             run_ids,
         ):
@@ -2300,7 +2259,7 @@ def main_narrates(conn: sqlite3.Connection, aid: int, run_id: int, what: str, d:
     def items(xs: list[str]) -> str:
         return tr("main.sep").join(x for x in xs if x) or tr("main.none")
 
-    if what in ("solved", "reviewed"):
+    if what == "solved":
         return  # Main's decision at that step reports instead (main_decides)
     if what == "analyzed" and str(d.get("report") or "").strip():
         _main_says(conn, aid, run_id, str(d["report"]))
@@ -2326,11 +2285,6 @@ def main_narrates(conn: sqlite3.Connection, aid: int, run_id: int, what: str, d:
             text += "\n" + tr("main.progress.problems", items=items(d["problems"]))
         if d["failure"]:
             text += "\n" + tr("main.progress.failure", failure=d["failure"][:300])
-    elif what == "reviewed":
-        text = tr("main.progress.reviewed", round=d["round"], score=d["score"] or "-", summary=d["summary"] or "-")
-        if d["issues"]:
-            text += "\n" + "\n".join(f"- {i}" for i in d["issues"])
-        text += "\n" + tr("main.progress.revise" if d["revise"] else "main.progress.noRevise")
     else:
         return
     _main_says(conn, aid, run_id, text)

@@ -69,7 +69,7 @@
   /* The four agents' signature colours (DESIGN §2 exception): characters only. */
   --agent-main: #5b7cfa;
   --agent-solver: #f2a33a;
-  --agent-teacher: #2bb39a;
+  --agent-translator: #2bb39a;
   --agent-coach: #f2706b;
   --agent-ink: #1a1a1a;
   --agent-gear: #2a2a2a;

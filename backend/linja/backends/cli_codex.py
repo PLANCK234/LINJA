@@ -5,7 +5,7 @@ collect usage.
 Flags verified in M0 against ``codex exec --help`` (codex-cli 0.155.1) and the
 official docs (docs/spikes/m0-cli-agent.md):
 
-* ``--sandbox read-only`` for Main/Teacher/Coach, ``workspace-write`` for the Solver.
+* ``--sandbox read-only`` for Main/Coach/Translator, ``workspace-write`` for the Solver.
 * ``-c sandbox_workspace_write.network_access=false`` always. On Windows the
   sandbox did not block every process from the network in M0, so this is a
   best effort and prompt-data isolation (§9) remains the main defence.
@@ -47,7 +47,7 @@ from linja.workspace.paths import safe_rmtree_within
 
 NETWORK_OFF = "sandbox_workspace_write.network_access=false"
 MAX_PROMPT_CHARS = 900_000  # Codex rejects inputs over 1,048,576 characters (seen on a real run)
-# Chat calls run concurrently (course chat, assignment chat, Main and Teacher of parallel
+# Chat calls run concurrently (course chat, assignment chat, Main and Coach of parallel
 # runs, the Coach's batch). Enough folders that a chat never waits for one in practice.
 CHAT_SLOTS = 8
 # docs/spikes/codex-calls.md. Written as config overrides, not --disable: an unknown key

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from linja import agents, brief, services
 from linja.api.app import create_app
 from linja.backends import BackendError, ChatResult, Usage
-from linja.roles import coach
+from linja.roles import translator
 from linja.scheduler.executor import Executor
 from linja.workspace import paths
 from tests.conftest import TOKEN, H
@@ -53,7 +53,7 @@ class FakeTranslator:
         self.calls = 0
 
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
-        assert schema is coach.TRANSLATE_SCHEMA
+        assert schema is translator.TRANSLATE_SCHEMA
         self.calls += 1
         data = {
             "text_zh": "独立完成任务 1-3，满分 100 分。",
@@ -109,7 +109,7 @@ def test_open_folder_only_inside_the_workspace_and_only_locally(ctx: services.Co
 
 def test_workbench_follows_the_run(client: TestClient, ctx: services.Context) -> None:
     state = client.get("/api/agents", headers=H).json()
-    assert [a["role"] for a in state["agents"]] == ["main", "solver", "teacher", "coach"]
+    assert [a["role"] for a in state["agents"]] == ["main", "solver", "coach", "translator"]
     assert {a["state"] for a in state["agents"]} == {"sleeping"}
     assert not any(e["active"] for e in state["edges"])
 
@@ -125,7 +125,7 @@ def test_workbench_follows_the_run(client: TestClient, ctx: services.Context) ->
     assert [e for e in s["edges"] if e["active"]] == [{"from": "main", "to": "solver", "active": True, "back": False}]
     conn.execute("UPDATE run SET rounds = 2")
     edge = next(e for e in agents.state(conn)["edges"] if e["active"])
-    assert (edge["from"], edge["to"], edge["back"]) == ("solver", "teacher", True)  # sent back to revise
+    assert (edge["from"], edge["to"], edge["back"]) == ("main", "solver", True)  # sent back to revise
     conn.execute("UPDATE run SET status = 'done'")
 
 
@@ -134,7 +134,7 @@ def test_agents_wake_after_work_then_doze_off(client: TestClient, ctx: services.
     client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
     Executor(ctx).tick()
     by = {a["role"]: a["state"] for a in agents.state(ctx.connect())["agents"]}
-    assert by["teacher"] == "idle" and by["main"] == "idle"
+    assert by["coach"] == "idle" and by["main"] == "idle"
     from datetime import UTC, datetime, timedelta
 
     later = datetime.now(UTC) + timedelta(hours=1)
@@ -435,8 +435,8 @@ def test_main_retries_a_temporary_failure_and_reports_in_the_chat(client: TestCl
     assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
     said = [m["body"] for m in client.get(f"/api/assignments/{aid}/chat", headers=H).json() if m["speaker"] == "main"]
     # Main's own words at each step (the fake Main names the step and its choice).
-    for expected in ("Main on run_failed: retry", "Main on solver_returned: review",
-                     "Main on teacher_reviewed: distill", "Main on run_finished: finish"):  # fmt: skip
+    for expected in ("Main on run_failed: retry", "Main on solver_returned: distill",
+                     "Main on run_finished: finish"):  # fmt: skip
         assert expected in said, expected
     assert all(chr(92) + "n" not in m for m in said)
 
@@ -668,7 +668,7 @@ def test_out_of_bounds_choices_and_a_silent_main_fall_back_to_defaults(
     Executor(ctx).tick()
     conn = ctx.connect()
     assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
-    assert len(backend.solver.prompts) == 1  # "submit_now" is not an action: LINJA's default (review) held
+    assert len(backend.solver.prompts) == 1  # "submit_now" is not an action: LINJA's default (distill) held
 
     from linja.roles import main as main_role
 
@@ -679,7 +679,7 @@ def test_out_of_bounds_choices_and_a_silent_main_fall_back_to_defaults(
             raise BackendError("Main is offline")
 
     ctx.backend_factory = lambda cfg, scratch: Broken()
-    d = services.main_decides(ctx, conn, 1, aid, "teacher_reviewed", ["distill", "revise"], "distill", 1, [])
+    d = services.main_decides(ctx, conn, 1, aid, "solver_returned", ["distill", "revise"], "distill", 1, [])
     assert isinstance(d, main_role.Decision) and d.action == "distill" and not d.by_main
     last = client.get(f"/api/assignments/{aid}/chat", headers=H).json()[-1]["body"]
     assert "Main 这次没能做出判断" in last and "Main is offline" in last

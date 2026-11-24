@@ -242,12 +242,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         _err(t("cli.cannot_start", state=str(err)))
         return 2
     _out(t("cli.run_result." + outcome.state.value, version=outcome.version or "-"))
-    last_review = conn.execute(
-        "SELECT estimated_score, summary FROM review WHERE run_id = ? ORDER BY id DESC LIMIT 1", (outcome.run_id,)
-    ).fetchone()
-    if last_review is not None:
-        # The Teacher's score is an estimate only (REQUIREMENTS §4.1).
-        _out(t("cli.run_review", score=last_review["estimated_score"] or "-", summary=last_review["summary"]))
     if outcome.message and outcome.state in (State.BLOCKED, State.FAILED):
         _out(t("cli.run_reason", reason=outcome.message))
     blocking = [r for r in todos.open_todos(conn, args.assignment) if r["level"] == "blocking"]
@@ -271,14 +265,6 @@ def cmd_show(args: argparse.Namespace) -> int:
         "SELECT version, origin, path, created_at FROM artifact WHERE assignment_id = ? ORDER BY id", (a["id"],)
     ):
         _out(t("cli.show_version", origin=v["origin"], version=v["version"], at=local_time(v["created_at"])))
-    r = conn.execute(
-        "SELECT rv.estimated_score, rv.summary FROM review rv LEFT JOIN artifact ar ON ar.id = rv.artifact_id "
-        "LEFT JOIN run ON run.id = rv.run_id WHERE ar.assignment_id = ? OR run.assignment_id = ? "
-        "ORDER BY rv.id DESC LIMIT 1",
-        (a["id"], a["id"]),
-    ).fetchone()
-    if r is not None:
-        _out(t("cli.run_review", score=r["estimated_score"] or "-", summary=r["summary"]))
     open_items = todos.open_todos(conn, a["id"])
     blocking = sum(1 for x in open_items if x["level"] == "blocking")
     _out(t("cli.show_todos", blocking=blocking, info=len(open_items) - blocking))

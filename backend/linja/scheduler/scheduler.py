@@ -224,7 +224,7 @@ class Scheduler:
         return done
 
     def _watch_drafts(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
-        """ARCHITECTURE §10: notice edits in mine/draft (no snapshot, no Teacher)."""
+        """ARCHITECTURE §10: notice edits in mine/draft (no snapshot)."""
         done = []
         for a in conn.execute("SELECT id, dir FROM assignment").fetchall():
             draft = Path(a["dir"]) / "mine" / "draft"

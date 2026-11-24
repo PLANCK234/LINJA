@@ -76,7 +76,7 @@ def test_v9_migration_keeps_learning_data(tmp_path: Path) -> None:
 
 
 def test_coach_prompts_are_files_with_the_shared_rules() -> None:
-    for task in ("points", "questions", "check", "weekly", "distill", "translate"):
+    for task in ("points", "questions", "check", "weekly", "distill", "lab"):
         text = prompts.coach(task, language="中文", focus="", friction="", course="C", week="W", pack_guidance="")
         assert "You are the Coach of LINJA" in text and "{language}" not in text
     assert "true_false (about 30%)" in prompts.coach("questions", language="x", friction="")

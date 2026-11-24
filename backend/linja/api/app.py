@@ -306,13 +306,6 @@ def create_app(
         except Exception as err:
             raise translate(err) from err
 
-    @app.post("/api/artifacts/{artifact_id}/review", status_code=202, dependencies=[Auth])
-    def review(artifact_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        try:
-            return services.request_review(c, artifact_id)
-        except Exception as err:
-            raise translate(err) from err
-
     @app.get("/api/files", dependencies=[Auth])
     def files(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
         out = []

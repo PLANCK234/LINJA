@@ -1385,7 +1385,7 @@ a.row:hover {
   gap: 0; /* rows are divided by hairlines, not gaps */
 }
 
-/* ---- relay flow: Main -> Solver -> Teacher -> Coach (DESIGN 作业详情) ---- */
+/* ---- relay flow: Main -> Solver -> Coach (DESIGN 作业详情) ---- */
 .flow {
   display: flex;
   align-items: center;
@@ -2034,8 +2034,8 @@ a.stage-agent:hover .face {
   color: var(--agent-solver);
 }
 
-.bubble-teacher {
-  color: var(--agent-teacher);
+.bubble-translator {
+  color: var(--agent-translator);
 }
 
 .bubble-coach {
@@ -2638,7 +2638,7 @@ a.stage-agent:hover .face {
 }
 
 .file-image {
-  background: var(--agent-teacher);
+  background: var(--agent-translator);
 }
 
 .viewer-pane {

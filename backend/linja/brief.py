@@ -195,8 +195,8 @@ def attachment_documents(adir: Path) -> list[tuple[str, str]]:
 
 
 def translate(conn: sqlite3.Connection, aid: int, chat: ChatBackend, origin: str | None) -> dict[str, Any]:
-    """Coach translates once; the result is cached next to the run records."""
-    from linja.roles import coach
+    """The Translator translates once; the result is cached next to the run records."""
+    from linja.roles import translator
 
     a = conn.execute("SELECT * FROM assignment WHERE id = ?", (aid,)).fetchone()
     if a is None:
@@ -204,7 +204,7 @@ def translate(conn: sqlite3.Connection, aid: int, chat: ChatBackend, origin: str
     adir = Path(a["dir"])
     text = english_text(a, adir, origin)
     if cached_translation(adir, text) is None and text:
-        data, _ = coach.translate(chat, a["title"], text)
+        data, _ = translator.translate(chat, a["title"], text)
         out = {
             "source_hash": source_hash(text),
             "text": data["text_zh"],

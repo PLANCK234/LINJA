@@ -1,4 +1,4 @@
-import { Rich, RichInline } from "../components/Rich";
+import { Rich } from "../components/Rich";
 import { useState } from "react";
 import { api, type AssignmentDetail, type Documents, type Fallback } from "../api";
 import { AssignmentBrief } from "../components/AssignmentBrief";
@@ -13,7 +13,7 @@ import { Feedback } from "./Feedback";
 import { dueClass } from "./Today";
 
 // Fixed order, TODO first (DESIGN.md §5).
-const TABS = ["todo", "chat", "task", "answers", "review", "learn", "submit"] as const;
+const TABS = ["todo", "chat", "task", "answers", "learn", "submit"] as const;
 type Tab = (typeof TABS)[number];
 
 export function AssignmentDetailPage({ id }: { id: number }) {
@@ -91,7 +91,6 @@ export function AssignmentDetailPage({ id }: { id: number }) {
         {tab === "chat" && <SolverChat id={a.id} canRevise={a.versions.some((v) => v.origin === "ai") && a.can_start} />}
         {tab === "task" && <AssignmentBrief id={a.id} />}
         {tab === "answers" && <AnswersTab a={a} reload={detail.reload} />}
-        {tab === "review" && <ReviewTab a={a} />}
         {tab === "learn" && <LearnTab docs={docs.data} />}
         {tab === "submit" && <SubmitTab a={a} reload={detail.reload} />}
       </div>
@@ -151,9 +150,6 @@ function AnswersTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) 
                 {t("mine.seed")}
               </button>
             )}
-            <button className="button" type="button" onClick={() => run(api.requestReview(v.id), t("mine.reviewQueued"))}>
-              {t("mine.requestReview")}
-            </button>
           </div>
         </li>
       ))}
@@ -190,34 +186,6 @@ function MinePanel({ aid, onAction }: { aid: number; onAction: (p: Promise<unkno
         </button>
       </div>
     </div>
-  );
-}
-
-function ReviewTab({ a }: { a: AssignmentDetail }) {
-  if (a.reviews.length === 0) return <p className="muted">{t("detail.noReview")}</p>;
-  return (
-    <ul className="list">
-      {[...a.reviews].reverse().map((r) => (
-        <li key={r.id} className="card">
-          <div className="card-row">
-            <h2>{t("detail.round", { n: r.round })}</h2>
-            {r.estimated_score && <span className="muted">{t("detail.score", { score: r.estimated_score })}</span>}
-          </div>
-          <Rich text={r.summary} />
-          <ul className="list">
-            {r.issues.map((i, n) => (
-              <li key={n}>
-                <span className={i.severity === "major" ? "attention" : "muted"}>[{i.criterion}]</span>{" "}
-                <RichInline text={i.problem} />
-                <div className="muted small">
-                  <RichInline text={i.suggestion} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </li>
-      ))}
-    </ul>
   );
 }
 

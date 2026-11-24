@@ -58,8 +58,6 @@ function stepText(s: WorkStep): string {
       return t("work.decided", {
         action: t(`work.action.${s.detail.action ?? ""}`),
       });
-    case "reviewed":
-      return t(s.detail.revise ? "work.reviewedRevise" : "work.reviewedOk");
     case "ended":
       return t(`work.ended.${s.detail.state ?? ""}`);
     default:

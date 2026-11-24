@@ -1,7 +1,7 @@
 """Background executor (ARCHITECTURE §11 后台执行器): lanes that never wait for each other.
 
 * Assignments: up to ``executor.parallel_runs`` threads (1-4), each taking the next
-  QUEUED assignment, or else one Teacher review request.
+  QUEUED assignment.
 * Learning: one thread for learning batches, then weekly packs, then translations.
 
 The database is the queue, so a restart loses nothing. Locks are held by the operating
@@ -19,10 +19,9 @@ import threading
 from linja import services
 from linja.core import activity
 from linja.core.db import record_event
-from linja.core.locks import LockBusy, assignment_lock, learning_lock, slot_lock, take_solver_slot
+from linja.core.locks import LockBusy, assignment_lock, learning_lock, take_solver_slot
 from linja.core.states import State
 from linja.learning import batches, weekly
-from linja.roles import user_review
 from linja.roles.orchestrator import recover_interrupted
 
 log = logging.getLogger(__name__)
@@ -52,8 +51,8 @@ class Executor:
         return done if done is not None else self.tick_learning()
 
     def tick_runs(self) -> int | None:
-        """The next queued assignment nobody is running (returns its id), else a Teacher
-        review request (minus its id). None when idle or everything is taken."""
+        """The next queued assignment nobody is running (returns its id). None when idle or
+        everything is taken."""
         conn = self.ctx.connect()
         try:
             recover_interrupted(conn, self.ctx.data_dir)
@@ -67,7 +66,7 @@ class Executor:
                 done = self._run_one(conn, int(row["id"]))
                 if done is not None:
                     return done
-            return self._review_one(conn)
+            return None
         except Exception as err:
             log.exception("executor: assignment lane failed")
             self._failed(conn, "runs", err)
@@ -93,19 +92,6 @@ class Executor:
                 slot.release()
             log.info("assignment %s finished as %s", aid, outcome.state)
             return aid
-        finally:
-            lock.release()
-
-    def _review_one(self, conn: sqlite3.Connection) -> int | None:
-        # One Teacher review request at a time, so two threads never take the same one.
-        try:
-            lock = slot_lock(self.ctx.data_dir, "review").acquire()
-        except LockBusy:
-            return None
-        try:
-            cfg = self.ctx.load_config()
-            done = user_review.process_one(conn, self.ctx.backend(cfg, "teacher"), self.ctx.packs_dir(cfg))
-            return -done if done else None
         finally:
             lock.release()
 

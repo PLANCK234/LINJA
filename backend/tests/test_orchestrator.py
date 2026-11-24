@@ -11,6 +11,7 @@ import pytest
 from linja.core import todos
 from linja.core.locks import FileLock, LockBusy, assignment_lock, take_solver_slot
 from linja.core.states import State
+from linja.roles.main import Decision
 from linja.roles.orchestrator import Orchestrator, SolverActivity, recover_interrupted
 from tests.conftest import FakeChat, FakeSolver, make_assignment, make_course
 
@@ -65,7 +66,7 @@ def test_done_run_produces_version_study_material_and_policy_todo(conn, tmp_path
     assert POLICY in (adir / "TODO.md").read_text("utf-8")
     run = conn.execute("SELECT * FROM run").fetchone()
     assert run["status"] == "done" and run["pack_id"] == "general" and run["pack_version"] == "test-1"
-    assert json.loads(run["usage_json"])["input_tokens"] == 10 + 100 + 7 + 3  # main, solver, teacher, distill
+    assert json.loads(run["usage_json"])["input_tokens"] == 10 + 100 + 3  # main, solver, distill
     artifact = conn.execute("SELECT * FROM artifact").fetchone()
     assert artifact["origin"] == "ai" and json.loads(artifact["manifest_json"])[0]["path"] == "essay.md"
 
@@ -444,13 +445,17 @@ def test_fresh_or_non_distill_failures_do_not_resume(conn, tmp_path, packs_dir) 
     assert orch(conn, tmp_path, FakeChat(), FakeSolver(DONE), packs_dir).resumable(aid2) is None
 
 
-MAJOR = {
-    "estimated_score": "6/10",
-    "needs_revision": True,
-    "summary": "Missing analysis.",
-    "issues": [{"severity": "major", "criterion": "Analysis", "problem": "no complexity", "suggestion": "add it"}],
-}
-GOOD = {"estimated_score": "9/10", "needs_revision": False, "summary": "Good.", "issues": []}
+def sends_back(times: int):  # type: ignore[no-untyped-def]
+    """Main sends the work back to the Solver this many times, then takes LINJA's default."""
+    left = [times]
+
+    def decide(run_id, aid, node, allowed, suggested, rounds_left, facts):  # type: ignore[no-untyped-def]
+        if node == "solver_returned" and left[0] > 0 and "revise" in allowed:
+            left[0] -= 1
+            return Decision("revise")
+        return Decision(suggested)
+
+    return decide
 
 
 class RevisingSolver(FakeSolver):
@@ -470,45 +475,54 @@ class RevisingSolver(FakeSolver):
         return super().run(workdir, prompt, timeout_s, log_dir)
 
 
-def test_teacher_feedback_drives_one_revision(conn, tmp_path, packs_dir) -> None:
+def test_main_sends_the_work_back_once(conn, tmp_path, packs_dir) -> None:
     aid, adir = setup(conn, tmp_path)
-    chat = FakeChat(teacher=[MAJOR, GOOD])
     solver = RevisingSolver([DONE])
-    out = orch(conn, tmp_path, chat, solver, packs_dir).run(aid)
+    o = orch(conn, tmp_path, FakeChat(), solver, packs_dir)
+    o.decide = sends_back(1)
+    out = o.run(aid)
     assert out.state is State.READY and out.version == 1
     assert solver.started_with == [[], ["essay.md"]]  # round 2 starts from v1
-    assert "no complexity" in solver.prompts[1] and "Teacher feedback" in solver.prompts[1]
     # Revised in place; round 1's content is in the history.
     (backup,) = (adir / ".linja" / "history").iterdir()
     assert (backup / "essay.md").read_text("utf-8") == "v1"
-    reviews = conn.execute("SELECT round, needs_revision, estimated_score FROM review ORDER BY id").fetchall()
-    assert [tuple(r) for r in reviews] == [(1, 1, "6/10"), (2, 0, "9/10")]
     assert conn.execute("SELECT rounds FROM run").fetchone()[0] == 2
-    distill_prompt = chat.prompts[-1]
-    assert "Teacher review" in distill_prompt and "9/10" in distill_prompt
     assert (adir / ".linja" / "runs" / "1" / "final_prompt-r2.md").exists()
+    assert conn.execute("SELECT COUNT(*) FROM review").fetchone()[0] == 0  # no Teacher any more (2026-11-23)
 
 
 def test_revisions_stop_at_pack_max_rounds(conn, tmp_path, packs_dir) -> None:
     aid, _ = setup(conn, tmp_path)
     solver = RevisingSolver([DONE])
-    out = orch(conn, tmp_path, FakeChat(teacher=[MAJOR]), solver, packs_dir).run(aid)
+    o = orch(conn, tmp_path, FakeChat(), solver, packs_dir)
+    o.decide = sends_back(99)
+    out = o.run(aid)
     assert solver.calls == 1 + 2  # fixture pack: max_rounds = 2
     assert out.version == 1  # still the one AI version
 
 
-def test_minor_issues_or_no_flag_do_not_trigger_revision(conn, tmp_path, packs_dir) -> None:
+def test_without_main_sending_it_back_there_is_one_round(conn, tmp_path, packs_dir) -> None:
     aid, _ = setup(conn, tmp_path)
-    minor_only = {**MAJOR, "issues": [{**MAJOR["issues"][0], "severity": "minor"}]}
     solver = RevisingSolver([DONE])
-    orch(conn, tmp_path, FakeChat(teacher=[minor_only]), solver, packs_dir).run(aid)
+    orch(conn, tmp_path, FakeChat(), solver, packs_dir).run(aid)
     assert solver.calls == 1
+
+
+def test_handing_partial_work_to_the_coach_does_not_make_it_done(conn, tmp_path, packs_dir) -> None:
+    """Hard rule 4: "distill" never turns PARTIAL into DONE, and what is left stays a TODO."""
+    aid, _ = setup(conn, tmp_path)
+    partial = {**DONE, "status": "PARTIAL", "unfinished": [{"item": "Q2", "reason": "time"}]}
+    out = orch(conn, tmp_path, FakeChat(), RevisingSolver([partial]), packs_dir).run(aid)
+    assert out.state is State.READY_PARTIAL
+    assert "solver_unfinished" in open_kinds(conn, aid)
 
 
 def test_failed_revision_keeps_previous_version(conn, tmp_path, packs_dir) -> None:
     aid, _ = setup(conn, tmp_path)
     solver = RevisingSolver([DONE, {**DONE, "status": "BLOCKED", "deliverables": []}])
-    out = orch(conn, tmp_path, FakeChat(teacher=[MAJOR]), solver, packs_dir).run(aid)
+    o = orch(conn, tmp_path, FakeChat(), solver, packs_dir)
+    o.decide = sends_back(1)
+    out = o.run(aid)
     assert out.state is State.READY and out.version == 1
     assert "revision_failed" in [r["type"] for r in conn.execute("SELECT type FROM event")]
 
@@ -525,21 +539,16 @@ def test_crashed_revision_keeps_previous_version(conn, tmp_path, packs_dir) -> N
         return res
 
     solver.run = run  # type: ignore[method-assign]
-    out = orch(conn, tmp_path, FakeChat(teacher=[MAJOR]), solver, packs_dir).run(aid)
+    o = orch(conn, tmp_path, FakeChat(), solver, packs_dir)
+    o.decide = sends_back(1)
+    out = o.run(aid)
     assert out.state is State.READY and out.version == 1
-
-
-def test_teacher_failure_skips_review_but_keeps_answer(conn, tmp_path, packs_dir) -> None:
-    aid, _ = setup(conn, tmp_path)
-    out = orch(conn, tmp_path, FakeChat(teacher_fail=True), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
-    assert out.state is State.READY
-    assert "teacher_failed" in [r["type"] for r in conn.execute("SELECT type FROM event")]
 
 
 def test_token_limit_stops_revisions_with_a_reminder(conn, tmp_path, packs_dir) -> None:
     aid, _ = setup(conn, tmp_path)
     solver = RevisingSolver([DONE])
-    o = Orchestrator(conn, FakeChat(teacher=[MAJOR]), solver, packs_dir, tmp_path / "s", 60, max_run_tokens=100)
+    o = Orchestrator(conn, FakeChat(), solver, packs_dir, tmp_path / "s", 60, max_run_tokens=100, decide=sends_back(9))
     out = o.run(aid)
     assert solver.calls == 1 and out.state is State.READY
     assert [r["kind"] for r in todos.open_todos(conn, aid)] == ["limit"]
@@ -555,31 +564,19 @@ def test_limit_reached_before_solving_fails(conn, tmp_path, packs_dir) -> None:
 def test_revision_replaces_round_one_todos(conn, tmp_path, packs_dir) -> None:
     aid, _ = setup(conn, tmp_path)
     partial = {**DONE, "status": "PARTIAL", "unfinished": [{"item": "Q2", "reason": "time"}]}
-    solver = RevisingSolver([partial, DONE])
-    orch(conn, tmp_path, FakeChat(teacher=[MAJOR, GOOD]), solver, packs_dir).run(aid)
+    o = orch(conn, tmp_path, FakeChat(), RevisingSolver([partial, DONE]), packs_dir)
+    o.decide = sends_back(1)
+    o.run(aid)
     assert open_kinds(conn, aid) == []  # Q2 was finished in the revision
 
 
-def test_cli_show_reports_versions_and_review(conn, tmp_path, packs_dir, monkeypatch, capsys) -> None:
+def test_cli_show_reports_versions(conn, tmp_path, packs_dir, monkeypatch, capsys) -> None:
     from linja import cli
 
     aid, _ = setup(conn, tmp_path)
-    orch(conn, tmp_path, FakeChat(teacher=[GOOD]), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    orch(conn, tmp_path, FakeChat(), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
     monkeypatch.setattr(cli, "_conn", lambda: conn)
     assert cli.main(["show", str(aid)]) == 0
     out = capsys.readouterr().out
-    assert "ai v1" in out and "9/10" in out
+    assert "ai v1" in out
     assert cli.main(["show", "999"]) == 2
-
-
-def test_the_teachers_file_list_is_capped(tmp_path) -> None:
-    """A user-requested review once built a 4.8M-character prompt from a dependency folder."""
-    from linja.roles.orchestrator import MAX_LISTED_FILES, file_listing
-
-    deps = tmp_path / "v1" / "_deps"
-    deps.mkdir(parents=True)
-    for i in range(MAX_LISTED_FILES + 50):
-        (deps / f"m{i}.py").write_text("x", encoding="utf-8")
-    listing = file_listing(tmp_path / "v1")
-    assert len(listing.splitlines()) == MAX_LISTED_FILES + 1
-    assert listing.endswith("[... and 50 more files]")

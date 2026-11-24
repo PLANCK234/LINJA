@@ -85,7 +85,7 @@ def test_scratch_lives_next_to_the_course_files(ctx: services.Context, tmp_path:
 
 def test_role_choices_fall_back_and_round_trip(client: TestClient, ctx: services.Context) -> None:
     roles = client.get("/api/settings", headers=H).json()["backend"]["roles"]
-    assert set(roles) == {"main", "solver", "teacher", "coach"}
+    assert set(roles) == {"main", "solver", "coach", "translator"}
     assert roles["solver"] == {"kind": "", "model": "", "effective_kind": "codex", "effective_model": None}
 
     r = client.patch(
@@ -112,12 +112,14 @@ def test_role_choices_fall_back_and_round_trip(client: TestClient, ctx: services
 def test_old_config_with_plain_role_models_still_loads(home: Path) -> None:
     home.mkdir(parents=True, exist_ok=True)
     (home / "config.json").write_text(
-        json.dumps({"backend": {"model": "m", "roles": {"solver": "s", "ghost": "x"}}}), encoding="utf-8"
+        json.dumps({"backend": {"model": "m", "roles": {"solver": "s", "teacher": "old", "ghost": "x"}}}),
+        encoding="utf-8",
     )
     cfg = cfgmod.load()
     assert cfg.backend.for_role("solver") == ("codex", "s")
-    assert cfg.backend.for_role("teacher") == ("codex", "m")
-    assert "ghost" not in cfg.backend.roles
+    assert cfg.backend.for_role("translator") == ("codex", "m")
+    # The Teacher of an older config (removed 2026-11-23) is ignored, not an error.
+    assert "ghost" not in cfg.backend.roles and "teacher" not in cfg.backend.roles
 
 
 def test_relay_flow_before_and_after_a_run(client: TestClient, ctx: services.Context) -> None:
@@ -127,7 +129,6 @@ def test_relay_flow_before_and_after_a_run(client: TestClient, ctx: services.Con
     assert [(s["role"], s["status"]) for s in flow["steps"]] == [
         ("main", "pending"),
         ("solver", "pending"),
-        ("teacher", "pending"),
         ("coach", "pending"),
     ]
 
@@ -135,8 +136,8 @@ def test_relay_flow_before_and_after_a_run(client: TestClient, ctx: services.Con
     assert Executor(ctx).tick() == aid
     flow = client.get(f"/api/assignments/{aid}/flow", headers=H).json()
     assert flow["run_status"] == "done"
-    assert [s["status"] for s in flow["steps"]] == ["done"] * 4
-    assert flow["steps"][1]["rounds"] == 1 and flow["steps"][2]["reviews"] == 1
+    assert [s["status"] for s in flow["steps"]] == ["done"] * 3
+    assert flow["steps"][1]["rounds"] == 1
     assert all(s["backend"] == "fake" for s in flow["steps"])
     assert client.get("/api/assignments/9999/flow", headers=H).status_code == 404
 
@@ -147,10 +148,10 @@ def test_relay_flow_marks_where_a_run_stopped(client: TestClient, ctx: services.
     db.execute(
         "INSERT INTO run (assignment_id, status, step, started_at) VALUES (?, 'failed', 'REVIEWING', 'x')", (aid,)
     )
-    assert [s["status"] for s in services.flow(db, aid)["steps"]] == ["done", "done", "failed", "pending"]
+    assert [s["status"] for s in services.flow(db, aid)["steps"]] == ["done", "failed", "pending"]
     db.execute(
         "INSERT INTO run (assignment_id, status, step, pack_id, started_at) "
         "VALUES (?, 'blocked', 'BLOCKED', 'general', 'x')",
         (aid,),
     )
-    assert [s["status"] for s in services.flow(db, aid)["steps"]] == ["done", "blocked", "pending", "pending"]
+    assert [s["status"] for s in services.flow(db, aid)["steps"]] == ["done", "blocked", "pending"]
