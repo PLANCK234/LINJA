@@ -212,8 +212,30 @@ export type Question = {
   review_due?: string;
   cause?: "misconception" | "careless";
   analysis?: string;
+  saved_to_mistakes?: boolean;
+  detail?: MistakeDetail | null;
   attempt?: Attempt;
   tr?: QuestionTr | null;
+};
+export type MistakeVariant = {
+  kind: Question["kind"];
+  stem: string;
+  options: string[];
+  answer: string;
+  explanation: string;
+  language: string;
+  starter: string;
+  solution: string;
+  example: string;
+  verified: boolean;
+};
+export type MistakeDetail = {
+  manual: boolean;
+  status: "pending" | "done" | "failed";
+  summary: string;
+  lesson: string;
+  variants: MistakeVariant[];
+  error: string;
 };
 /** Shown instead of the original; what is sent and graded stays the original. */
 export type QuestionTr = { lang: Lang; stem: string; options: string[]; point?: string; answer?: string; explanation?: string };
@@ -490,6 +512,8 @@ export const api = {
   practiceSummary: () => call<{ today: number; reviews: number; exams: Exam[] }>("GET", "/api/practice/summary"),
   mistakes: (courseId?: number) =>
     call<Question[]>("GET", `/api/practice/mistakes${courseId ? `?course_id=${courseId}` : ""}`),
+  saveMistake: (pid: number, qid: number) => call<{ saved: boolean }>("POST", `/api/practice/${pid}/mistakes/${qid}`),
+  retryMistake: (qid: number) => call<{ saved: boolean }>("POST", `/api/practice/mistakes/${qid}/retry`),
   subjects: () => call<Subject[]>("GET", "/api/subjects"),
   courseSubject: (courseId: number) => call<CourseSubject>("GET", `/api/courses/${courseId}/subject`),
   setCourseSubject: (courseId: number, subject: string) =>
@@ -584,6 +608,9 @@ const EVENT_TYPES = [
   "language_changed",
   "learning_planned",
   "practice_checked",
+  "mistake_saved",
+  "mistake_explained",
+  "mistake_explanation_failed",
   "weekly_pack_failed",
   "weekly_pack_queued",
   "weekly_pack_ready",

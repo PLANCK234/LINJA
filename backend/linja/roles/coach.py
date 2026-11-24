@@ -86,6 +86,16 @@ QUESTIONS_SCHEMA: dict[str, Any] = {
     "properties": {"questions": {"type": "array", "items": _QUESTION}},
 }
 ERROR_TYPES = ["none", "misconception", "careless", "unanswered"]
+MISTAKE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["summary", "lesson", "variants"],
+    "properties": {
+        "summary": _TEXT,
+        "lesson": _TEXT,
+        "variants": {"type": "array", "items": _QUESTION, "minItems": 2, "maxItems": 2},
+    },
+}
 CHECK_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -177,6 +187,12 @@ def lab_brief(chat: ChatBackend, sections: list[tuple[str, str]], language: str)
     if not result.text.strip():
         raise BackendError("the lab description came back empty")
     return result.text.strip(), result.usage
+
+
+def explain_mistake(chat: ChatBackend, sections: list[tuple[str, str]], language: str) -> tuple[dict[str, Any], Usage]:
+    _, block = data_block(sections)
+    data, usage = _structured(chat, f"{prompts.coach('mistake', language=language)}\n\n{block}\n", MISTAKE_SCHEMA)
+    return dict(data), usage
 
 
 def check(chat: ChatBackend, items: list[dict[str, Any]], language: str) -> tuple[dict[str, dict[str, Any]], Usage]:

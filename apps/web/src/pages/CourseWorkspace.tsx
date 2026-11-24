@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type LibraryFile, type Slide, type Unit, type UnitPart, type UnitPartInput, type Units } from "../api";
-import { asMath, Rich, RichInline } from "../components/Rich";
+import { Rich, RichInline } from "../components/Rich";
+import { MistakeCard } from "../components/MistakeCard";
 import { LangSwitch } from "../components/LangSwitch";
 import { FileView } from "../components/FileView";
 import { OpenFolder } from "../components/OpenFolder";
 import { Split } from "../components/Split";
-import { inLang, lang, localTime, t, waiting } from "../i18n";
-import { questionShown } from "../question";
+import { inLang, lang, t, waiting } from "../i18n";
 import { useData } from "../useData";
 import { LibraryTab, PdfViewer, PracticeTab } from "./Courses";
 import { CoachChat } from "./CourseStudy";
@@ -616,23 +616,12 @@ function UnitPractice({ courseId, unit, onStart }: { courseId: number; unit: Uni
 }
 
 function UnitMistakes({ unitId }: { unitId: number }) {
-  const { data, error, authError } = useData(() => api.unitMistakes(unitId), [unitId]);
+  const { data, error, authError, reload } = useData(() => api.unitMistakes(unitId), [unitId]);
   if (!data) return <Feedback error={error} authError={authError} />;
   if (data.length === 0) return <p className="muted">{t("ws.noMistakes")}</p>;
   return (
-    <ul className="group">
-      {data.map(questionShown).map((q) => (
-        <li key={q.id} className="row">
-          <div className="row-main stack stack-tight">
-            <Rich text={q.stem} />
-            {q.analysis && <Rich className="muted" text={q.analysis} />}
-            <span className="row-meta">
-              <RichInline text={t("mistakes.answer", { answer: asMath(q.shownAnswer ?? "") })} /> ·{" "}
-              {t("mistakes.due", { due: localTime(q.review_due) })}
-            </span>
-          </div>
-        </li>
-      ))}
+    <ul className="stack">
+      {data.map((q) => <MistakeCard key={q.id} question={q} onChanged={reload} />)}
     </ul>
   );
 }

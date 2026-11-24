@@ -449,6 +449,13 @@ def view(conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
         # Mock exams reveal answers only after hand-in (DESIGN "练习").
         reveal = a is not None and (p["kind"] != "mock" or finished)
         q = question_view(row, reveal)
+        q["saved_to_mistakes"] = bool(
+            conn.execute(
+                "SELECT 1 FROM review_item ri JOIN mistake_detail d ON d.question_id = ri.question_id "
+                "WHERE ri.question_id = ? AND ri.graduated = 0 AND d.manual = 1",
+                (qid,),
+            ).fetchone()
+        )
         if a is not None:
             q["attempt"] = _attempt_view(a, reveal)
         questions.append(q)
@@ -615,6 +622,9 @@ def _settle(conn: sqlite3.Connection, attempt_id: int, now: datetime) -> None:
         )
         return
     cause = a["error_type"] or "misconception"
+    manual = conn.execute("SELECT manual FROM mistake_detail WHERE question_id = ?", (qid,)).fetchone()
+    if manual is not None and manual[0] and cause == "careless":
+        cause = "misconception"
     open_item = item is not None and not item["graduated"]
     if cause == "unanswered" or (cause == "careless" and open_item):
         if open_item:  # still not mastered; ask again tomorrow, keep its place otherwise
@@ -657,6 +667,8 @@ def finish(conn: sqlite3.Connection, pid: int, now: datetime | None = None) -> d
 
 
 def mistakes(conn: sqlite3.Connection, course_id: int | None = None) -> list[dict[str, Any]]:
+    from linja.learning.mistakes import detail
+
     sql = (
         "SELECT q.*, ri.due_at AS review_due, ri.stage, ri.streak, ri.cause, ri.analysis AS cause_analysis "
         "FROM review_item ri JOIN question q ON q.id = ri.question_id WHERE ri.graduated = 0"
@@ -674,6 +686,7 @@ def mistakes(conn: sqlite3.Connection, course_id: int | None = None) -> list[dic
             "streak": r["streak"],
             "cause": r["cause"],
             "analysis": r["cause_analysis"],
+            "detail": detail(conn, int(r["id"])),
         }
         out.append(q)
     return translate.add_question_tr(conn, out)

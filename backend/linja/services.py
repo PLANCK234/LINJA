@@ -1340,6 +1340,68 @@ def mistakes(conn: sqlite3.Connection, course_id: int | None = None) -> list[dic
     return practice.mistakes(conn, course_id)
 
 
+_MISTAKES: set[tuple[str, int]] = set()
+_MISTAKES_LOCK = threading.Lock()
+
+
+def start_mistake(ctx: Context, qid: int) -> None:
+    from linja.i18n import t
+    from linja.learning import mistakes as notes
+
+    key = (str(ctx.data_dir.resolve()), qid)
+    with _MISTAKES_LOCK:
+        if key in _MISTAKES:
+            return
+        _MISTAKES.add(key)
+
+    def run() -> None:
+        c: sqlite3.Connection | None = None
+        try:
+            c = ctx.connect()
+            row = c.execute("SELECT status FROM mistake_detail WHERE question_id = ?", (qid,)).fetchone()
+            if row is not None and row[0] == "pending":
+                cfg = ctx.load_config()
+                notes.generate(
+                    c,
+                    qid,
+                    ctx.backend(cfg, "coach"),
+                    t("ai.output_language"),
+                    ctx.scratch if cfg.learning.run_code else None,
+                )
+        except Exception as err:  # backend configuration can fail before the Coach call
+            log.exception("mistake explanation failed")
+            if c is not None:
+                notes.fail(c, qid, err)
+        finally:
+            if c is not None:
+                c.close()
+            with _MISTAKES_LOCK:
+                _MISTAKES.discard(key)
+
+    if ctx.run_inline:
+        run()
+    else:
+        threading.Thread(target=run, name=f"linja-mistake-{qid}", daemon=True).start()
+
+
+def save_mistake(ctx: Context, conn: sqlite3.Connection, qid: int, pid: int | None = None) -> dict[str, Any]:
+    from linja.learning import mistakes as notes
+
+    _practice_call(lambda: notes.request(conn, qid, pid))
+    start_mistake(ctx, qid)
+    return {"saved": True}
+
+
+def resume_mistakes(ctx: Context, conn: sqlite3.Connection, course_id: int | None = None) -> None:
+    rows = conn.execute(
+        "SELECT d.question_id FROM mistake_detail d JOIN question q ON q.id = d.question_id "
+        "WHERE d.status = 'pending'" + (" AND q.course_id = ?" if course_id is not None else ""),
+        (course_id,) if course_id is not None else (),
+    ).fetchall()
+    for row in rows:
+        start_mistake(ctx, int(row[0]))
+
+
 def practice_summary(conn: sqlite3.Connection) -> dict[str, Any]:
     from linja.learning import practice
 

@@ -461,6 +461,7 @@ def create_app(
 
     @app.get("/api/units/{unit_id}/mistakes", dependencies=[Auth])
     def unit_mistakes(unit_id: int, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        services.resume_mistakes(ctx, c)
         return _call(lambda: services.unit_mistakes(c, unit_id))  # type: ignore[no-any-return]
 
     @app.patch("/api/library/{file_id}", dependencies=[Auth])
@@ -607,7 +608,16 @@ def create_app(
 
     @app.get("/api/practice/mistakes", dependencies=[Auth])
     def practice_mistakes(course_id: int | None = None, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        services.resume_mistakes(ctx, c, course_id)
         return services.mistakes(c, course_id)
+
+    @app.post("/api/practice/mistakes/{qid}/retry", dependencies=[Auth])
+    def retry_mistake(qid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.save_mistake(ctx, c, qid))  # type: ignore[no-any-return]
+
+    @app.post("/api/practice/{pid}/mistakes/{qid}", dependencies=[Auth])
+    def save_mistake(pid: int, qid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.save_mistake(ctx, c, qid, pid))  # type: ignore[no-any-return]
 
     @app.post("/api/practice", status_code=201, dependencies=[Auth])
     def practice_start(body: PracticeBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api, type AnswerInput, type Practice, type Question } from "../api";
 import { AgentFace } from "../components/AgentFace";
+import { SaveMistake } from "../components/MistakeCard";
 import { asMath, Rich } from "../components/Rich";
 import { questionShown } from "../question";
 import { t } from "../i18n";
@@ -216,6 +217,7 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
               </div>
             )}
             {q.attempt && <Outcome q={q} mock={mock && !finished} />}
+            {(!mock || finished) && <SaveMistake pid={id} q={q} onSaved={reload} />}
           </li>
           );
         })}
