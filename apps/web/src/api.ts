@@ -164,6 +164,7 @@ export type LibraryFile = {
   downloaded: boolean;
   canvas_url: string | null;
   user_category: boolean; // the student chose this category (REQUIREMENTS §4.10.0)
+  ext: string; // the saved copy's real extension ("md" for the syllabus), "" when not downloaded
   units: string[]; // the learning units this file belongs to
 };
 export type Library = {

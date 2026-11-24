@@ -1047,6 +1047,9 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
             # Read inside LINJA only for slides that are PDFs (REQUIREMENTS §4.9).
             "viewable": r["category"] in pdf and bool(r["path"]) and str(r["path"]).lower().endswith(".pdf"),
             "user_category": bool(r["user_category"]),
+            # What the file really is: the title of a page or the syllabus has no extension,
+            # its saved copy does (2026-11-23: "课程大纲" could not be read).
+            "ext": Path(r["path"]).suffix.lower().lstrip(".") if r["path"] else "",
             "units": unit_names.get(int(r["id"]), []),
         }
         for r in conn.execute(
@@ -1689,12 +1692,13 @@ def agents(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def slide_pdf(conn: sqlite3.Connection, file_id: int) -> Path:
-    """The PDF of a slides file. PPTX conversion is not done yet (owner, 2026-11-17)."""
+    """The PDF of a library file, whatever its category. PPTX conversion is not done yet
+    (owner, 2026-11-17)."""
     r = conn.execute("SELECT category, path FROM course_file WHERE id = ?", (file_id,)).fetchone()
     if r is None or not r["path"]:
         raise NotFound(f"library file {file_id}")
     path = Path(r["path"])
-    if r["category"] != "slides" or path.suffix.lower() != ".pdf" or not path.is_file():
+    if path.suffix.lower() != ".pdf" or not path.is_file():
         raise NotFound("no PDF to show for this file")
     return path
 

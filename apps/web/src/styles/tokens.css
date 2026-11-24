@@ -81,6 +81,7 @@
   --pdf-height: 78vh;
   --study-chat-width: 400px; /* the Coach column of the course workspace */
   --ws-units-width: 248px; /* the unit list of the course workspace */
+  --split-gutter: 8px; /* the draggable line between workspace columns */
   /* The desk pet (DESIGN §6 形象, 2026-11-22): shared parts, then 莓莓 and 汐汐. */
   --pet-size: 212px; /* 1.2x the first size (owner, 2026-11-22) */
   --girl-white: #ffffff;

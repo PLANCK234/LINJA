@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { FileView } from "../components/FileView";
 import { OpenFolder } from "../components/OpenFolder";
-import { Rich } from "../components/Rich";
 import { t } from "../i18n";
 import { activate, closeTab, kindOf, onViewerChange, viewerState, type ViewTab } from "../viewer";
 
@@ -37,57 +36,15 @@ export function ViewerPage() {
 }
 
 function Pane({ tab }: { tab: ViewTab }) {
-  const kind = kindOf(tab.title);
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [text, setText] = useState<{ text: string; format: string } | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let url: string | null = null;
-    if (kind === "pdf" || kind === "image") {
-      api
-        .viewBlob(tab.src)
-        .then((u) => {
-          url = u;
-          setBlobUrl(u);
-        })
-        .catch(() => setFailed(true));
-    } else if (kind !== "none") {
-      api.viewText(tab.src).then(setText, () => setFailed(true));
-    }
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [tab.key, kind]);
-
   const reveal =
     tab.src.kind === "library" ? <OpenFolder kind="library" id={tab.src.id} /> : <OpenFolder kind="assignment" id={tab.src.id} area={tab.src.area} />;
-
   return (
     <div className="viewer-pane">
       <div className="viewer-bar">
         <span className="muted small">{tab.title}</span>
         {reveal}
       </div>
-      {failed ? (
-        <p className="muted">{t("viewer.failed")}</p>
-      ) : kind === "none" ? (
-        <p className="muted">{t("viewer.unsupported")}</p>
-      ) : kind === "pdf" ? (
-        blobUrl ? <iframe className="viewer-frame" src={blobUrl} title={tab.title} /> : <p className="loading">{t("loading")}</p>
-      ) : kind === "image" ? (
-        blobUrl ? <img className="viewer-image" src={blobUrl} alt={tab.title} /> : <p className="loading">{t("loading")}</p>
-      ) : !text ? (
-        <p className="loading">{t("loading")}</p>
-      ) : text.format === "markdown" ? (
-        <article className="viewer-doc">
-          <Rich text={text.text} />
-        </article>
-      ) : text.format === "code" ? (
-        <pre className="viewer-code">{text.text}</pre>
-      ) : (
-        <article className="viewer-doc viewer-plain">{text.text}</article>
-      )}
+      <FileView src={tab.src} name={tab.title} />
     </div>
   );
 }

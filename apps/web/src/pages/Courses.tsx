@@ -75,7 +75,17 @@ export function CoursesPage() {
 
 /** The library (DESIGN 课程工作台 资料库): every file by category; the student can move a
  * file to another category (REQUIREMENTS §4.10.0), and that choice is kept. */
-export function LibraryTab({ lib, onChanged }: { lib: Library; onChanged?: () => void }) {
+export function LibraryTab({
+  lib,
+  onChanged,
+  onOpen,
+  selected,
+}: {
+  lib: Library;
+  onChanged?: () => void;
+  onOpen?: (f: Library["files"][number]) => void;
+  selected?: number | null;
+}) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const files = useMemo(() => {
@@ -119,10 +129,14 @@ export function LibraryTab({ lib, onChanged }: { lib: Library; onChanged?: () =>
             ) : (
               <div className="group">
                 {group.map((f) => (
-                  <div key={f.id} className="row">
+                  <div key={f.id} className={`row${selected === f.id ? " is-selected" : ""}`}>
                     <div className="row-main">
                       {f.downloaded ? (
-                        <button type="button" className="file-link" onClick={() => openFile(f.title, { kind: "library", id: f.id })}>
+                        <button
+                          type="button"
+                          className="file-link"
+                          onClick={() => (onOpen ? onOpen(f) : openFile(f.ext ? `${f.title}.${f.ext}` : f.title, { kind: "library", id: f.id }))}
+                        >
                           {f.title}
                         </button>
                       ) : (
@@ -148,7 +162,11 @@ export function LibraryTab({ lib, onChanged }: { lib: Library; onChanged?: () =>
                     </div>
                     <span className="row-end">
                       <CategoryPick file={f} categories={lib.categories} onChanged={onChanged} />
-                      {f.viewable ? (
+                      {onOpen && f.downloaded ? (
+                        <button className="button button-primary" type="button" onClick={() => onOpen(f)}>
+                          {t("library.read")}
+                        </button>
+                      ) : f.viewable ? (
                         <button className="button button-primary" type="button" onClick={() => setOpen(open === f.id ? null : f.id)}>
                           {open === f.id ? t("library.close") : t("library.read")}
                         </button>
@@ -302,7 +320,7 @@ export function PdfViewer({ id, page = 1 }: { id: number; page?: number }) {
   return <iframe className="pdf-frame" src={page > 1 ? `${url}#page=${page}` : url} title={t("library.read")} />;
 }
 
-export function PracticeTab({ id }: { id: number }) {
+export function PracticeTab({ id, onStart }: { id: number; onStart?: (practiceId: number) => void }) {
   const { data } = useData(() => api.knowledge(id), [id]);
   const weekly = useData(() => api.weekly(id), [id]);
   const exams = useData(() => api.exams(id), [id]);
@@ -311,7 +329,8 @@ export function PracticeTab({ id }: { id: number }) {
     void api
       .startPractice(body)
       .then((p) => {
-        window.location.hash = `#/practice/${p.id}`;
+        if (onStart) onStart(p.id); // inside the course workspace: practice there
+        else window.location.hash = `#/practice/${p.id}`;
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const next = (exams.data ?? []).find((e) => new Date(e.at).getTime() - Date.now() < 14 * 86_400_000);

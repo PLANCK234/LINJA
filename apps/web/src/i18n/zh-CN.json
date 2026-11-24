@@ -571,5 +571,9 @@
   "ws.backToMaterial": "回到课件",
   "library.inUnits": "属于：{units}",
   "library.category": "{name} 的类别",
-  "library.yourCategory": "你改过"
+  "library.yourCategory": "你改过",
+  "split.resize": "拖动调整栏宽",
+  "split.hint": "拖动调整宽度，双击恢复默认",
+  "ws.preview": "预览",
+  "ws.pickFile": "在左边点一份资料，在这里阅读。"
 }

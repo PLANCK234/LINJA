@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type LibraryFile, type Slide, type Unit, type UnitPart, type UnitPartInput, type Units } from "../api";
 import { asMath, Rich, RichInline } from "../components/Rich";
+import { FileView } from "../components/FileView";
 import { OpenFolder } from "../components/OpenFolder";
+import { Split } from "../components/Split";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { LibraryTab, PdfViewer, PracticeTab } from "./Courses";
@@ -43,6 +45,9 @@ export function CourseWorkspacePage({ id }: { id: number }) {
     return Number.isFinite(v) ? v : null;
   });
   const [data, setData] = useState<Units | null>(null);
+  // Practice runs inside the workspace, in the middle column, wherever it was started.
+  const [practiceId, setPracticeId] = useState<number | null>(null);
+  const [opened, setOpened] = useState<LibraryFile | null>(null);
   useEffect(() => {
     setData(units.data);
   }, [units.data]);
@@ -83,6 +88,8 @@ export function CourseWorkspacePage({ id }: { id: number }) {
           data={data}
           files={lib.data.files}
           unit={unit}
+          practiceId={practiceId}
+          onPractice={setPracticeId}
           onPick={setUnitId}
           onChange={(next) => {
             setData(next);
@@ -91,9 +98,32 @@ export function CourseWorkspacePage({ id }: { id: number }) {
         />
       )}
       {view === "library" && (
-        <div className="ws-page">
-          <LibraryTab lib={lib.data} onChanged={() => lib.reload()} />
-        </div>
+        <Split
+          storeKey="linja.ws.split.library"
+          defaults={{ left: 520 }}
+          min={260}
+          className="ws-library"
+          left={
+            <div className="ws-library-list">
+              <LibraryTab lib={lib.data} onChanged={() => lib.reload()} onOpen={setOpened} selected={opened?.id ?? null} />
+            </div>
+          }
+          middle={
+            <section className="ws-library-view" aria-label={t("ws.preview")}>
+              {opened ? (
+                <>
+                  <div className="viewer-bar">
+                    <strong className="small">{opened.title}</strong>
+                    <OpenFolder kind="library" id={opened.id} />
+                  </div>
+                  <FileView src={{ kind: "library", id: opened.id }} name={opened.ext ? `${opened.title}.${opened.ext}` : opened.title} />
+                </>
+              ) : (
+                <p className="muted ws-empty">{t("ws.pickFile")}</p>
+              )}
+            </section>
+          }
+        />
       )}
       {view === "plan" && (
         <div className="ws-page">
@@ -102,7 +132,13 @@ export function CourseWorkspacePage({ id }: { id: number }) {
       )}
       {view === "exams" && (
         <div className="ws-page">
-          <PracticeTab id={id} />
+          <PracticeTab
+            id={id}
+            onStart={(pid) => {
+              setPracticeId(pid);
+              setView("learn");
+            }}
+          />
         </div>
       )}
     </div>
@@ -116,6 +152,8 @@ function Learn({
   data,
   files,
   unit,
+  practiceId,
+  onPractice,
   onPick,
   onChange,
 }: {
@@ -123,12 +161,13 @@ function Learn({
   data: Units;
   files: LibraryFile[];
   unit: Unit | null;
+  practiceId: number | null;
+  onPractice: (id: number | null) => void;
   onPick: (id: number) => void;
   onChange: (u: Units) => void;
 }) {
   const [part, setPart] = useState(0);
   const [extra, setExtra] = useState<Slide | null>(null); // a file the Coach opened
-  const [practiceId, setPracticeId] = useState<number | null>(null);
   const [side, setSide] = useState<Side>(() => remember(`linja.ws.side`, "coach", SIDE));
   useEffect(() => {
     store("linja.ws.side", side);
@@ -136,19 +175,34 @@ function Learn({
   useEffect(() => {
     setPart(0);
     setExtra(null);
-    setPracticeId(null);
   }, [unit?.id]);
 
   const current: UnitPart | null = unit?.parts[Math.min(part, (unit?.parts.length ?? 1) - 1)] ?? null;
   const activeSlide: Slide | null = extra ?? (current ? { id: current.file_id, title: current.title } : null);
 
   return (
-    <div className="ws-learn">
-      <UnitList courseId={courseId} data={data} files={files} selected={unit?.id ?? null} onPick={onPick} onChange={onChange} />
+    <Split
+      storeKey="linja.ws.split.learn"
+      defaults={{ left: 248, right: 400 }}
+      className="ws-learn"
+      left={
+        <UnitList
+          courseId={courseId}
+          data={data}
+          files={files}
+          selected={unit?.id ?? null}
+          onPick={(id) => {
+            onPractice(null);
+            onPick(id);
+          }}
+          onChange={onChange}
+        />
+      }
+      middle={
       <section className="ws-center" aria-label={t("ws.material")}>
         {practiceId !== null ? (
           <div className="ws-practice">
-            <PracticePage id={practiceId} onLeave={() => setPracticeId(null)} />
+            <PracticePage id={practiceId} onLeave={() => onPractice(null)} />
           </div>
         ) : !unit ? (
           <p className="muted ws-empty">{t("ws.noUnits")}</p>
@@ -197,6 +251,8 @@ function Learn({
           </>
         )}
       </section>
+      }
+      right={
       <aside className="ws-side" aria-label={t("ws.side")}>
         <div className="segmented ws-side-tabs" role="tablist">
           {SIDE.map((s) => (
@@ -209,13 +265,14 @@ function Learn({
           {side === "coach" && <CoachChat id={courseId} activeSlide={activeSlide} onOpen={(s) => setExtra(s)} />}
           {side === "points" && unit && <UnitPoints unitId={unit.id} />}
           {side === "practice" && unit && (
-            <UnitPractice courseId={courseId} unit={unit} onStart={setPracticeId} />
+            <UnitPractice courseId={courseId} unit={unit} onStart={onPractice} />
           )}
           {side === "mistakes" && unit && <UnitMistakes unitId={unit.id} />}
           {side !== "coach" && !unit && <p className="muted">{t("ws.noUnits")}</p>}
         </div>
       </aside>
-    </div>
+      }
+    />
   );
 }
 

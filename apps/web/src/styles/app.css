@@ -3097,11 +3097,88 @@ a.stage-agent:hover .face {
   white-space: nowrap;
 }
 
-.ws-learn {
+/* Resizable columns (components/Split.tsx): side widths come from the drag, as variables. */
+.split {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: var(--ws-units-width) minmax(0, 1fr) var(--study-chat-width);
+}
+
+.split-3 {
+  grid-template-columns: var(--split-left) var(--split-gutter) minmax(0, 1fr) var(--split-gutter) var(--split-right);
+}
+
+.split-2 {
+  grid-template-columns: var(--split-left) var(--split-gutter) minmax(0, 1fr);
+}
+
+.split > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.split-gutter {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+/* A thin line, darker while hovered or dragged; the hit area is the whole gutter. */
+.split-gutter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--color-border);
+  transition:
+    background var(--duration-ui) var(--ease),
+    box-shadow var(--duration-ui) var(--ease);
+}
+
+.split-gutter:hover::after,
+.split-gutter:focus-visible::after,
+.is-resizing .split-gutter::after {
+  background: var(--color-text-muted);
+  box-shadow: 0 0 0 1px var(--color-text-muted);
+}
+
+.split-gutter:focus-visible {
+  outline: none;
+}
+
+/* While dragging, a PDF frame must not swallow the pointer. */
+.is-resizing,
+.is-resizing * {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.is-resizing iframe {
+  pointer-events: none;
+}
+
+.ws-library-list {
+  overflow-y: auto;
+  padding: var(--space-4);
+}
+
+.ws-library-view {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
+}
+
+.ws-library-view .viewer-frame {
+  flex: 1;
+  min-height: var(--pdf-height);
+}
+
+.row.is-selected {
+  background: var(--color-surface-2);
+  box-shadow: inset 3px 0 0 var(--color-primary);
 }
 
 .ws-page {
@@ -3119,7 +3196,6 @@ a.stage-agent:hover .face {
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-3);
-  border-right: 1px solid var(--color-border);
 }
 
 .ws-units-head {
@@ -3292,7 +3368,6 @@ a.stage-agent:hover .face {
   flex-direction: column;
   min-height: 0;
   padding: var(--space-2) var(--space-3);
-  border-left: 1px solid var(--color-border);
 }
 
 .ws-side-tabs {
@@ -3330,20 +3405,24 @@ a.stage-agent:hover .face {
 }
 
 @media (max-width: 1100px) {
-  .ws-learn {
-    grid-template-columns: var(--ws-units-width) minmax(0, 1fr);
+  .ws-learn.split-3 {
+    grid-template-columns: var(--split-left) var(--split-gutter) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 45vh);
+  }
+
+  .ws-learn > .split-gutter:nth-of-type(2) {
+    display: none;
   }
 
   .ws-side {
     grid-column: 1 / -1;
-    border-left: 0;
     border-top: 1px solid var(--color-border);
   }
 }
 
 @media (max-width: 760px) {
-  .ws-learn {
+  .ws-learn,
+  .ws-library {
     display: flex;
     flex-direction: column;
     overflow-y: auto;

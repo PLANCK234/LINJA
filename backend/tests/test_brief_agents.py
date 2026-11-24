@@ -183,7 +183,8 @@ def test_a_run_leaves_the_ai_version_read_only(client: TestClient, ctx: services
     assert all(os.access(p, os.W_OK) for p in draft.rglob("*") if p.is_file())
 
 
-def test_only_slide_pdfs_are_served(client: TestClient, ctx: services.Context, tmp_path: Path) -> None:
+def test_pdfs_of_any_category_are_served(client: TestClient, ctx: services.Context, tmp_path: Path) -> None:
+    """REQUIREMENTS §4.9 (owner, 2026-11-23): whatever LINJA can show is read in the workspace."""
     from linja.scheduler.sync import LibraryOptions, sync_all
     from tests.test_library import fake_main_classify
     from tests.test_sync import FakeClient
@@ -194,10 +195,15 @@ def test_only_slide_pdfs_are_served(client: TestClient, ctx: services.Context, t
     slides, syllabus = rows["Lecture 1.pdf"]["id"], rows["Course Syllabus.pdf"]["id"]
     r = client.get(f"/api/library/{slides}/pdf", headers=H)
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    # The syllabus is not downloaded by itself (only slides are): nothing to serve yet.
     assert client.get(f"/api/library/{syllabus}/pdf", headers=H).status_code == 404
+    saved = tmp_path / "syllabus.pdf"
+    saved.write_bytes(b"%PDF-1.4 fictional")
+    conn.execute("UPDATE course_file SET path = ? WHERE id = ?", (str(saved), syllabus))
+    assert client.get(f"/api/library/{syllabus}/pdf", headers=H).status_code == 200
     lib = client.get(f"/api/courses/{rows['Lecture 1.pdf']['course_id']}/library", headers=H).json()
-    viewable = {f["title"] for f in lib["files"] if f["viewable"]}
-    assert "Lecture 1.pdf" in viewable and "Course Syllabus.pdf" not in viewable
+    exts = {f["title"]: f["ext"] for f in lib["files"] if f["downloaded"]}
+    assert exts["Lecture 1.pdf"] == "pdf" and exts["Course Syllabus.pdf"] == "pdf"
 
 
 def test_a_report_that_could_not_be_read_is_reread_not_resolved(client: TestClient, ctx: services.Context) -> None:

@@ -36,6 +36,24 @@ const NAV = [
   { href: "#/settings", key: "nav.settings", match: (r: string) => r === "/settings" },
 ];
 
+const HOME = "linja.window.home";
+
+function rememberHome(route: string): void {
+  try {
+    window.sessionStorage.setItem(HOME, route);
+  } catch {
+    // without storage the window just does not remember
+  }
+}
+
+function homeOf(): string | null {
+  try {
+    return window.sessionStorage.getItem(HOME);
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const route = useRoute();
   // null = unknown yet; the wizard shows only when the backend says setup is not done.
@@ -58,7 +76,17 @@ export function App() {
   // The course workspace (DESIGN 课程工作台, 2026-11-23): its own window, no navigation.
   // #/courses/<id> is the old address of the course page, now the same workspace.
   const workspace = study ?? route.match(/^\/courses\/(\d+)$/);
-  if (workspace?.[1]) return <CourseWorkspacePage id={Number(workspace[1])} />;
+  if (workspace?.[1]) {
+    rememberHome(`/study/${workspace[1]}`);
+    return <CourseWorkspacePage id={Number(workspace[1])} />;
+  }
+  // A workspace window that was sent somewhere else (an old link, a stray back) returns to
+  // its course instead of turning into a second Dashboard (owner, 2026-11-23).
+  const home = homeOf();
+  if (home && route !== "/viewer") {
+    window.location.replace(`#${home}`);
+    return null;
+  }
   if (onboarded === false)
     return (
       <main className="content">
