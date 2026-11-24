@@ -25,7 +25,7 @@ use tauri::{
 use crate::{
     Shell,
     local_http::{self, Endpoint},
-    notify,
+    notify, pet,
     support::{data_dir, t, t_with},
 };
 
@@ -55,8 +55,16 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
         // started from Rust while the button is still down, so the remote page needs
         // no window permission (DESIGN §6: the pet's position is the user's choice).
         if url.scheme() == "linja" && url.host_str() == Some("drag") {
-            if let Some(pet) = app.get_webview_window(PET) {
-                let _ = pet.start_dragging();
+            if let Some(window) = app.get_webview_window(PET) {
+                app.state::<pet::PetLink>().end_walk();
+                let _ = window.start_dragging();
+            }
+            return false;
+        }
+        // linja://pet/hit and linja://pet/walk (DESIGN §6, 2026-11-24).
+        if url.scheme() == "linja" && url.host_str() == Some("pet") {
+            if let Some(request) = pet::parse(url) {
+                pet::handle(&app, request);
             }
             return false;
         }
@@ -298,6 +306,7 @@ pub fn show_pet(app: &AppHandle) {
     let Ok(url) = page_url(&ep, &route, &extra) else {
         return;
     };
+    app.state::<pet::PetLink>().new_page();
     let built = WebviewWindowBuilder::new(app, PET, WebviewUrl::External(url))
         // Browser data lives with LINJA's data (LINJA_HOME), not in the system profile.
         .data_directory(webview_data_dir())
@@ -310,6 +319,7 @@ pub fn show_pet(app: &AppHandle) {
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false) // DESIGN §6: never takes keyboard focus
+        .accept_first_mouse(true) // macOS: the click that wakes her counts (other systems: always)
         .on_navigation(intercept_open(app.clone()))
         .build();
     match built {
@@ -318,20 +328,43 @@ pub fn show_pet(app: &AppHandle) {
     }
 }
 
+/// Whether enough of the window is on some monitor to take hold of it: the screen it was left
+/// on may be gone (a laptop away from its desk).
+fn within_reach(at: (i32, i32), size: (i32, i32), screens: &[(i32, i32, i32, i32)]) -> bool {
+    let (cx, cy) = (at.0 + size.0 / 2, at.1 + size.1 * 3 / 4); // she stands in the lower half
+    screens
+        .iter()
+        .any(|&(x, y, w, h)| cx >= x && cx < x + w && cy >= y && cy < y + h)
+}
+
 /// Last position the user dragged it to, else the bottom-right corner of the screen.
 fn place_pet(window: &WebviewWindow) {
     let saved = std::fs::read_to_string(pet_place_file())
         .ok()
         .and_then(|raw| serde_json::from_str::<PetPlace>(&raw).ok());
-    if let Some(p) = saved {
+    let size = window.outer_size().unwrap_or_default();
+    let size = (size.width as i32, size.height as i32);
+    let screens: Vec<_> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let (p, s) = (m.position(), m.size());
+            (p.x, p.y, s.width as i32, s.height as i32)
+        })
+        .collect();
+    if let Some(p) = saved
+        && (screens.is_empty() || within_reach((p.x, p.y), size, &screens))
+    {
         let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
         return;
     }
-    if let (Ok(Some(monitor)), Ok(size)) = (window.primary_monitor(), window.outer_size()) {
-        let area = monitor.size();
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        // The work area leaves out the taskbar, the Dock and the menu bar.
+        let area = monitor.work_area();
         let margin = (24.0 * monitor.scale_factor()) as i32;
-        let x = area.width as i32 - size.width as i32 - margin;
-        let y = area.height as i32 - size.height as i32 - margin * 3; // above the taskbar
+        let x = area.position.x + area.size.width as i32 - size.0 - margin;
+        let y = area.position.y + area.size.height as i32 - size.1 - margin;
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
 }
@@ -469,6 +502,19 @@ fn watch_login(app: AppHandle, window: WebviewWindow, base: Url, ep: Endpoint) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_on_a_screen_that_is_gone_is_not_used() {
+        let one = [(0, 0, 1920, 1080)];
+        assert!(within_reach((1500, 600), (360, 460), &one));
+        assert!(!within_reach((2500, 600), (360, 460), &one));
+        assert!(within_reach(
+            (2500, 600),
+            (360, 460),
+            &[(0, 0, 1920, 1080), (1920, 0, 1920, 1080)]
+        ));
+        assert!(!within_reach((100, 1000), (360, 460), &one));
+    }
 
     #[test]
     fn course_window_links_name_a_course() {

@@ -1,51 +1,50 @@
-import { PetGirl, type Character, type PetMicro, type PetPose, type PetZone } from "../components/PetGirl";
+import { useEffect, useState } from "react";
+import { PetGirl, type Character } from "../components/PetGirl";
+import { MOTIONS, ONLY, type MotionId } from "../petMotions";
 
-/* Development only (#/dev/pet, only in the Vite dev server): every pose, small action
- * and mouse reaction of 莓莓 and 汐汐 side by side, for reviewing the design (DESIGN §6). */
-
-const POSES: PetPose[] = [
-  "idle", "sleep", "write", "read", "paper", "watch", "hop", "nod", "question", "wave", "think",
-  "coy", "pout", "pat", "cheer", "shy",
-];
-const ZONES: PetZone[] = ["head", "face", "belly", "hair", "hand"];
-const MICROS: PetMicro[] = ["look", "sway", "tilt", "hum", "yawn", "stretch", "special", "wave", "jump", "spin", "dance"];
+/* Development only (#/dev/pet, only in the Vite dev server): every motion of 莓莓 and 汐汐 side by
+ * side, over and over, for reviewing the design (DESIGN §6). ?only=tide shows one character,
+ * ?motions=huashou,wave only those, ?paint=2d the plain canvas instead of WebGL. */
 
 export function PetGallery() {
-  // #/dev/pet?only=tide shows one character.
-  const only = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("only");
+  const params = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
+  const only = params.get("only");
+  const wanted = params.get("motions")?.split(",") as MotionId[] | undefined;
   return (
     <>
-      {only !== "tide" && <Sheet character="berry" />}
-      {only !== "berry" && <Sheet character="tide" />}
+      {only !== "tide" && <Sheet character="berry" wanted={wanted} />}
+      {only !== "berry" && <Sheet character="tide" wanted={wanted} />}
     </>
   );
 }
 
-function Sheet({ character }: { character: Character }) {
+function Sheet({ character, wanted }: { character: Character; wanted?: MotionId[] }) {
+  const ids = (Object.keys(MOTIONS) as MotionId[]).filter((id) => (!wanted || wanted.includes(id)) && (!ONLY[id] || ONLY[id] === character));
   return (
     <div className="pet-gallery">
-      {POSES.map((p) => (
-        <figure key={p}>
-          <PetGirl character={character} pose={p} look={{ x: 0.4, y: -0.2 }} />
-          <figcaption className="mono small">{p}</figcaption>
+      {!wanted && (
+        <figure>
+          <PetGirl character={character} motion={null} />
+          <figcaption className="mono small">standing</figcaption>
         </figure>
+      )}
+      {ids.map((id) => (
+        <Again key={id} character={character} id={id} />
       ))}
-      {ZONES.map((z) => (
-        <figure key={z}>
-          <PetGirl character={character} pose="idle" zone={z} />
-          <figcaption className="mono small">zone {z}</figcaption>
-        </figure>
-      ))}
-      {MICROS.map((m) => (
-        <figure key={m}>
-          <PetGirl character={character} pose="idle" micro={m} />
-          <figcaption className="mono small">{m}</figcaption>
-        </figure>
-      ))}
-      <figure>
-        <PetGirl character={character} pose="idle" badge="sound-off" />
-        <figcaption className="mono small">muted</figcaption>
-      </figure>
     </div>
+  );
+}
+
+function Again({ character, id }: { character: Character; id: MotionId }) {
+  const [take, setTake] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTake((n) => n + 1), MOTIONS[id].secs * 1000 + 400);
+    return () => window.clearInterval(timer);
+  }, [id]);
+  return (
+    <figure>
+      <PetGirl character={character} motion={id} take={take} />
+      <figcaption className="mono small">{id}</figcaption>
+    </figure>
   );
 }

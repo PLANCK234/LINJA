@@ -406,7 +406,7 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
               onClick={() => save({ "pet.character": c })}
             >
               <span className="pet-pick-figure" aria-hidden="true">
-                <PetGirl character={c} pose="wave" />
+                <PetGirl character={c} motion="huashou" />
               </span>
               <span className="stack stack-tight">
                 <strong>{t(`petSettings.character.${c}`)}</strong>

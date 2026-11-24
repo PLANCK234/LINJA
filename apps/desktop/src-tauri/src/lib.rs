@@ -6,6 +6,7 @@ mod backend;
 mod instance;
 mod local_http;
 mod notify;
+mod pet;
 mod support;
 mod windows;
 
@@ -138,7 +139,22 @@ pub(crate) fn refresh_menu(app: &AppHandle) {
     }
 }
 
+/// A Wayland program may not place its own window, so the pet could not stand where it was left:
+/// through XWayland it can (ARCHITECTURE §14). Wherever there is an X server it is asked first;
+/// WAYLAND_DISPLAY cannot be relied on, because GTK also finds a compositor without it. What the
+/// user chose is left alone.
+fn prefers_x11(gdk_backend: Option<&str>, display: Option<&str>) -> bool {
+    gdk_backend.is_none() && display.is_some_and(|d| !d.is_empty())
+}
+
 pub fn run() {
+    if cfg!(target_os = "linux") {
+        let var = |name: &str| std::env::var(name).ok();
+        if prefers_x11(var("GDK_BACKEND").as_deref(), var("DISPLAY").as_deref()) {
+            // SAFETY: the first thing the program does; no other thread exists yet.
+            unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+        }
+    }
     // Opening LINJA again shows the running one instead of starting a second (ARCHITECTURE §14).
     let _instance_lock = match instance::claim(&data_dir()) {
         instance::Start::Only(lock) => lock,
@@ -150,6 +166,7 @@ pub fn run() {
     support::load_language();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .manage(pet::PetLink::default())
         .manage(Shell {
             supervisor: Arc::new(backend::Supervisor::default()),
             focus: AtomicBool::new(false),
@@ -189,6 +206,7 @@ pub fn run() {
                 match supervisor.ensure(&data_dir(), &backend_dir()) {
                     Ok(_) => {
                         windows::show_pet(&handle);
+                        pet::watch(handle.clone());
                         windows::show_dashboard(&handle, "/");
                         notify::watch_events(handle.clone());
                         notify::watch_wake(handle.clone());
@@ -233,7 +251,10 @@ pub fn run() {
                 windows::blend_title_bar(window)
             }
             WindowEvent::Moved(pos) if window.label() == windows::PET => {
-                windows::save_pet_position(*pos)
+                // A walk is not the user's choice of a place.
+                if !window.state::<pet::PetLink>().is_walking() {
+                    windows::save_pet_position(*pos)
+                }
             }
             _ => {}
         })
@@ -248,4 +269,17 @@ pub fn run() {
         RunEvent::Exit => app.state::<Shell>().supervisor.shutdown(),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prefers_x11;
+
+    #[test]
+    fn xwayland_is_chosen_only_where_it_exists_and_nothing_was_set() {
+        assert!(prefers_x11(None, Some(":0")));
+        assert!(!prefers_x11(Some("wayland"), Some(":0")));
+        assert!(!prefers_x11(None, Some("")));
+        assert!(!prefers_x11(None, None));
+    }
 }

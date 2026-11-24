@@ -577,10 +577,7 @@ a.button {
   transition: opacity calc(var(--duration-ui) * 2) var(--ease);
 }
 
-.pose-shy .girl-blush,
-.pose-coy .girl-blush,
-.pose-pat .girl-blush,
-.zone-face .girl-blush {
+.on-blush .girl-blush {
   opacity: 1;
 }
 
@@ -604,8 +601,20 @@ a.button {
   pointer-events: all;
 }
 
-.girl-zone[data-zone="head"] {
+.girl-zone {
   cursor: pointer;
+}
+
+.girl-zone[data-zone="hair"],
+.girl-zone[data-zone="ear"],
+.girl-zone[data-zone="face"] {
+  cursor: grab;
+}
+
+.girl-zone[data-zone="hair"]:active,
+.girl-zone[data-zone="ear"]:active,
+.girl-zone[data-zone="face"]:active {
+  cursor: grabbing;
 }
 
 /* 汐汐's pool. */
@@ -630,7 +639,7 @@ a.button {
 
 .tide-drop {
   fill: var(--tide-water-hi);
-  stroke: var(--tide-ring);
+  stroke: var(--g-line);
   stroke-width: 0.8;
   opacity: 0;
 }
@@ -732,37 +741,50 @@ a.button {
   stroke-linecap: round;
 }
 
-.micro-special .fx-bubble {
+.fx-bubble {
   transform-box: fill-box;
   transform-origin: center;
-  animation: berry-bubble 1.8s var(--ease) both;
+  animation: berry-bubble 1.8s var(--ease) infinite both;
 }
 
-.micro-special .fx-bubble.b2 {
+.fx-bubble.b2 {
   animation-delay: 0.25s;
 }
 
-.micro-special .fx-bubble.b3 {
+.fx-bubble.b3 {
   animation-delay: 0.5s;
 }
 
-.micro-special .tide-drop,
-.pose-hop .tide-drop,
-.pose-cheer .tide-drop {
-  animation: tide-drop 0.9s var(--ease) 2;
+.on-bubbles .tide-drop,
+.on-dust .tide-drop,
+.on-confetti .tide-drop {
+  animation: tide-drop 0.9s var(--ease) infinite;
+}
+
+.tide-drop {
+  --drop-x: -26px;
 }
 
 .tide-drop.d2,
 .tide-drop.d4 {
+  --drop-x: 34px;
   animation-delay: 0.15s;
 }
 
+.tide-drop.d3 {
+  --drop-x: -44px;
+}
+
+.tide-drop.d4 {
+  --drop-x: 20px;
+}
+
 /* ---- effects and props (the body itself moves in petRig.ts) ---- */
-.pose-pout .fx-tear {
+.fx-tear {
   animation: girl-drip 1.6s ease-in infinite;
 }
 
-.pose-write .prop-pencil {
+.prop-pencil {
   animation: girl-scribble 0.5s ease-in-out infinite alternate;
 }
 
@@ -1026,10 +1048,10 @@ a.button {
     opacity: 1;
   }
   50% {
-    transform: translate(0, -18px);
+    transform: translate(calc(var(--drop-x) * 0.6), -42px);
   }
   100% {
-    transform: translate(0, 0);
+    transform: translate(var(--drop-x), 0);
     opacity: 0;
   }
 }
@@ -4184,4 +4206,198 @@ div.course-card.is-dragging {
 
 .tide-ring {
   animation-timing-function: steps(36, end);
+}
+
+/* Effects, things in her hands and the menu's pages (DESIGN §6, 2026-11-24). */
+.fx-tear.t2 {
+  animation-delay: 0.5s;
+}
+
+.fx-star {
+  fill: var(--girl-spark);
+  stroke: var(--girl-pencil);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: girl-twinkle 1s ease-in-out infinite;
+}
+
+.fx-star.p2,
+.fx-star.o2 {
+  animation-delay: 0.3s;
+}
+
+.fx-star.p3,
+.fx-star.o3 {
+  animation-delay: 0.6s;
+}
+
+.fx-star.wand {
+  animation-duration: 0.7s;
+}
+
+.fx-dizzy {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: girl-dizzy 1.4s linear infinite;
+}
+
+.fx-anger {
+  fill: none;
+  stroke: var(--girl-heart);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: girl-twinkle 0.6s ease-in-out infinite;
+}
+
+.fx-shock {
+  fill: none;
+  stroke: var(--g-line);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: girl-pop calc(var(--duration-ui) * 2) var(--ease-pop) both;
+}
+
+.fx-dots circle {
+  fill: var(--g-line);
+  animation: girl-dots 1.2s ease-in-out infinite;
+}
+
+.fx-dots .o2 {
+  animation-delay: 0.2s;
+}
+
+.fx-dots .o3 {
+  animation-delay: 0.4s;
+}
+
+.fx-dust ellipse {
+  fill: var(--girl-shadow);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: girl-dust 0.6s ease-out infinite;
+}
+
+.fx-heart.kiss {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: girl-kiss 1.3s ease-out both;
+}
+
+.prop-grip {
+  fill: var(--g-line);
+}
+
+.prop-light {
+  fill: var(--girl-confetti-1);
+  stroke: var(--girl-white);
+  stroke-width: 1.5;
+}
+
+.prop-light.l2 {
+  fill: var(--girl-confetti-2);
+}
+
+.prop-stick {
+  fill: none;
+  stroke: var(--girl-pencil);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.prop-mic {
+  fill: var(--girl-shadow);
+  stroke: var(--g-line);
+  stroke-width: 2;
+}
+
+.prop-cup {
+  fill: var(--girl-white);
+  stroke: var(--g-line);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.prop-drink {
+  fill: var(--girl-pencil);
+  opacity: 0.55;
+}
+
+.prop-pearl {
+  fill: var(--g-line);
+}
+
+.prop-straw {
+  fill: none;
+  stroke: var(--girl-heart);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.pet-menu {
+  width: max-content;
+  max-width: calc(100vw - var(--space-2));
+  max-height: calc(100vh - var(--space-2));
+  overflow-y: auto;
+}
+
+.pet-menu-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.pet-menu-grid .context-item {
+  width: 100%;
+}
+
+@keyframes girl-dizzy {
+  from {
+    transform: rotate(-12deg) translateX(-5px);
+  }
+  50% {
+    transform: rotate(12deg) translateX(5px);
+  }
+  to {
+    transform: rotate(-12deg) translateX(-5px);
+  }
+}
+
+@keyframes girl-dots {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes girl-dust {
+  from {
+    transform: scale(0.5);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.7) translateY(-4px);
+    opacity: 0;
+  }
+}
+
+@keyframes girl-kiss {
+  from {
+    transform: scale(0.3) translate(-30px, 12px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.5) translate(8px, -18px);
+    opacity: 0;
+  }
 }

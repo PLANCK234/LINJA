@@ -1,6 +1,6 @@
-"""Take the cleaned pictures apart into the puppet's layers (back hair, body, arms, head) with
+"""Take the cleaned pictures apart into the puppet's layers (hair, hat, bows, clips, body, legs, arms, head) with
 Segment Anything, paint in what is hidden behind the arms and the chin with LaMa, give the arms
-hands, and write the layers for the app as WebP plus ``rig.json`` (their boxes).
+hands in several shapes, and write the layers for the app as WebP plus ``rig.json`` (their boxes).
 
     layers.py <art/pet> <work> <out>      after clean.py <art/pet> <work>
 
@@ -72,7 +72,7 @@ def rgba(img, alpha):
     return np.dstack([img, np.clip(alpha * 255, 0, 255).astype(np.uint8)])
 
 
-def closed_eyes(rgba_, spec, happy):
+def closed_eyes(rgba_, spec, happy, which=(0, 1)):
     """Cover each eye with the skin just below it (soft edge), then draw the closed lid."""
     eyes, ink, lash = spec
     out = rgba_.copy()
@@ -82,13 +82,14 @@ def closed_eyes(rgba_, spec, happy):
     my = (eyes[0][0][1] + eyes[1][0][1]) // 2 + 34
     patch = rgb[my - 14 : my + 14, mx - 22 : mx + 22].reshape(-1, 3)
     skin = np.median(patch[patch.sum(axis=1) >= np.percentile(patch.sum(axis=1), 50)], axis=0)
-    for (cx, cy), (rx, ry) in eyes:
+    shut = [e for i, e in enumerate(eyes) if i in which]
+    for (cx, cy), (rx, ry) in shut:
         mask = np.zeros(rgb.shape[:2], np.float32)
         cv2.ellipse(mask, (cx, cy - ry // 8), (int(rx * 1.18), int(ry * 1.22)), 0, 0, 360, 1.0, -1)
         mask = cv2.GaussianBlur(mask, (0, 0), 5)[:, :, None]
         rgb = rgb * (1 - mask) + skin * mask
     rgb = np.ascontiguousarray(rgb.astype(np.uint8))
-    for (cx, cy), (rx, _ry) in eyes:
+    for (cx, cy), (rx, _ry) in shut:
         if happy:  # arcs bowed upwards
             cv2.ellipse(rgb, (cx, cy + rx // 3), (int(rx * 0.8), int(rx * 0.55)), 0, 200, 340, ink, lash, cv2.LINE_AA)
         else:  # relaxed: arcs bowed downwards
@@ -102,10 +103,11 @@ def dump(char, layers, names):
     layers = dict(layers)
     layers["head-closed"] = closed_eyes(layers["head"], EYES[char], False)
     layers["head-happy"] = closed_eyes(layers["head"], EYES[char], True)
+    layers["head-wink"] = closed_eyes(layers["head"], EYES[char], True, (1,))
     h, w = layers["head"].shape[:2]
     k = HEIGHT / h
     boxes = {}
-    for n in [*names, "head-closed", "head-happy"]:
+    for n in [*names, "head-closed", "head-happy", "head-wink"]:
         lay = layers[n]
         ys, xs = np.where(layers[n.split("-")[0]][:, :, 3] > 4)
         x0, x1 = max(xs.min() - 4, 0), min(xs.max() + 5, w)
@@ -129,6 +131,100 @@ def dump(char, layers, names):
 
 
 RIG: dict = {}
+
+HAND, WRIST = 200, (100, 172)  # the hand pictures: square, wrist at the bottom
+
+
+def hands(char, ink, skin, line):
+    """The hands, drawn in the picture's own line and skin: the source hides them in sleeves.
+    Each finger is a rounded stroke, inked and filled before the next one."""
+    shapes = {
+        "open": [((70, 108), -112, 46, 11), ((128, 108), -62, 44, 11), ((88, 98), -98, 56, 11.5), ((111, 98), -80, 56, 11.5),
+                 ((66, 132), -152, 42, 12)],
+        "fist": [((74, 112), -90, 8, 13), ((91, 106), -90, 8, 13), ((109, 106), -90, 8, 13), ((126, 112), -90, 8, 13)],
+        "peace": [((88, 100), -104, 62, 12), ((112, 100), -76, 62, 12), ((126, 116), -90, 6, 13), ((72, 118), -20, 34, 12)],
+        "point": [((76, 104), -94, 66, 12.5), ((98, 108), -90, 6, 13), ((114, 111), -90, 6, 13), ((129, 117), -90, 6, 13),
+                  ((76, 128), -14, 30, 12)],
+        "thumb": [((82, 102), -98, 48, 14), ((112, 106), -90, 6, 13), ((128, 114), -90, 6, 13)],
+        "heart": [((112, 104), -112, 48, 12), ((84, 108), -58, 46, 12)],
+    }  # fmt: skip
+    ss = 4
+    size = HAND * ss
+
+    def stroke(a_, b_, r, color):
+        pa, pb = ((round(q[0] * ss), round(q[1] * ss)) for q in (a_, b_))
+        cv2.line(out, pa, pb, color, max(1, round(2 * r * ss)))
+        for q in (pa, pb):
+            cv2.circle(out, q, round(r * ss), color, -1)
+
+    for name, fingers in shapes.items():
+        out = np.zeros((size, size, 4), np.uint8)
+        inked, filled = (*ink, 255), (*skin, 255)
+        parts = [(q, (q[0] + n * np.cos(np.radians(ang)), q[1] + n * np.sin(np.radians(ang))), r) for q, ang, n, r in fingers]
+        stroke((100, 124), (100, 184), 21 + line, inked)
+        for q, e, r in parts:
+            stroke(q, e, r + line, inked)
+        cv2.circle(out, (100 * ss, 124 * ss), round((37 + line) * ss), inked, -1)
+        stroke((100, 124), (100, 184), 21, filled)
+        cv2.circle(out, (100 * ss, 124 * ss), 37 * ss, filled, -1)
+        for q, e, r in parts:
+            stroke(q, e, r + line * 0.55, inked)
+            stroke(q, e, r, filled)
+        # The palm closes over the roots of the fingers; folded ones stay on top of it.
+        if name in ("open", "heart"):
+            cv2.circle(out, (100 * ss, 126 * ss), 33 * ss, filled, -1)
+        tip = np.zeros((size, size), np.float32)
+        for _q, e, r in parts:
+            cv2.circle(tip, (round(e[0] * ss), round(e[1] * ss)), round(r * ss), 0.3, -1)
+        tip = cv2.GaussianBlur(tip, (0, 0), 4 * ss) * np.all(out[:, :, :3] == np.array(skin), axis=2)
+        pic = out.astype(np.float32)
+        pic[:, :, :3] = pic[:, :, :3] * (1 - tip[:, :, None]) + np.array((190, 190, 250)) * tip[:, :, None]
+        al = pic[:, :, 3:4] / 255
+        small = cv2.resize(np.dstack([pic[:, :, :3] * al, pic[:, :, 3]]), (HAND, HAND), interpolation=cv2.INTER_AREA)
+        small[:, :, :3] /= np.maximum(small[:, :, 3:4] / 255, 1e-3)
+        cv2.imwrite(str(OUT / f"{char}-hand-{name}.webp"), np.clip(small, 0, 255).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 90])
+    RIG[char]["hand"] = {"size": HAND, "wrist": list(WRIST), "shapes": list(shapes)}
+
+
+def crop_sam(img, box):
+    """SAM on an enlarged part of the picture: finer edges than on the whole."""
+    x0, y0, x1, y1 = box
+    sam = Sam(img[y0:y1, x0:x1])
+
+    def mask(pos, neg=(), b=None):
+        m = sam.mask(
+            [(x - x0, y - y0) for x, y in pos],
+            [(x - x0, y - y0) for x, y in neg],
+            None if b is None else (b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0),
+        )
+        full = np.zeros(img.shape[:2], bool)
+        full[y0:y1, x0:x1] = m
+        return full
+
+    return mask
+
+
+def berry_fine():
+    """The small parts: bow, heart clips, ice creams, legs, mouth."""
+    img = cv2.imread(str(W / "b-clean1.png"))[26 : 26 + 1233, 102 : 102 + 1114]
+    al = cv2.imread(str(A / "berry-mask.png"), 0)[:, :, None] / 255.0
+    img = (img * al + 255 * (1 - al)).astype(np.uint8)
+    top = crop_sam(img, (90, 0, 1010, 600))
+    low = crop_sam(img, (300, 690, 800, 1233))
+    face = crop_sam(img, (260, 480, 760, 780))
+    return {
+        "iceL": top([(350, 100), (340, 150), (390, 60)], [(280, 250), (540, 60), (250, 200)], (285, 5, 430, 230)),
+        "iceR": top([(540, 40), (490, 90), (600, 30)], [(560, 170), (640, 120), (390, 60)], (455, 5, 640, 130)),
+        "bowL": top([(280, 220), (230, 260), (330, 260), (190, 200)], [(430, 250), (350, 80), (250, 400), (340, 340)], (145, 135, 420, 345)),
+        "bowR": top([(560, 170), (640, 110), (520, 230), (600, 200)], [(432, 250), (530, 50), (800, 150), (600, 330)], (445, 45, 690, 290)),
+        "knot": top([(432, 245), (432, 230)], [(350, 250), (520, 230)], (395, 205, 470, 290)),
+        "clipL": top([(200, 440), (190, 510), (150, 470)], [(320, 450), (150, 350)], (105, 405, 285, 590)),
+        "clipR": top([(780, 420), (840, 420), (760, 460)], [(650, 450), (920, 400)], (690, 350, 878, 522)),
+        "mouth": face([(497, 697)], [(497, 650)], (478, 686, 518, 706)),
+        "skirt": low([(530, 1000), (450, 980), (630, 990)], [(530, 850), (450, 1060)], (380, 900, 690, 1035)),
+        "legL": low([(440, 1080), (440, 1050), (420, 1160)], [(580, 1100), (520, 1000)], (362, 1028, 497, 1218)),
+        "legR": low([(560, 1090), (580, 1165), (600, 1120)], [(440, 1100), (520, 1000), (720, 1100)], (488, 1030, 672, 1230)),
+    }  # fmt: skip
 
 
 def berry_parts():
@@ -232,23 +328,60 @@ def berry():
     lay["hairR"] = rgba(under2, soft(fill(dil(hr, 3) & (sil | hr))))
     lay["body"] = rgba(under2, soft(bd))
     skin = (226, 238, 253)
-    for n, c, r in (("armL", (398, 938), 30), ("armR", (640, 925), 32)):
-        base = img.copy()
-        al = np.zeros(sh, np.float32)
-        cv2.circle(base, c, r, skin, -1, cv2.LINE_AA)
-        cv2.circle(base, c, r, ink, 8, cv2.LINE_AA)
-        cv2.circle(al, c, r + 4, 1.0, -1, cv2.LINE_AA)
-        m = soft(P[n])[:, :, None]
-        rgb = base * (1 - m) + img * m
-        lay[n] = rgba(rgb.astype(np.uint8), np.maximum(al, soft(P[n])))
-    lay["head"] = rgba(img, soft(P["head"]))
+    for n in ("armL", "armR"):
+        lay[n] = rgba(img, soft(P[n]))
+
+    F = berry_fine()
+    bows = {"bowL": dil(fill(F["bowL"]), 17), "bowR": dil(fill(F["bowR"]), 17), "knot": dil(fill(F["knot"]), 15)}
+    for n in ("bowL", "bowR"):  # the loops of the knot cut notches into the wings
+        bows[n] = cv2.morphologyEx(bows[n].astype(np.uint8), cv2.MORPH_CLOSE, K(71)) > 0
+    bows["knot"] &= poly(sh, [(392, 195), (472, 195), (472, 300), (392, 300)])
+    bows["bowL"] &= ~poly(sh, [(395, 130), (500, 130), (500, 330), (408, 330)]) & ~poly(sh, [(300, 0), (430, 0), (430, 190), (300, 150)])
+    bows["bowR"] &= ~poly(sh, [(380, 130), (446, 130), (446, 330), (380, 330)])
+    clips = {"clipL": dil(fill(F["clipL"]), 7), "clipR": dil(fill(F["clipR"]), 7)}
+    trinkets = np.logical_or.reduce([*bows.values(), *clips.values()])
+    for n, m in {**bows, **clips}.items():
+        lay[n] = rgba(img, soft(m & (sil | dil(m, 1))))
+    # Below this line is the head with its headband, above it the beret.
+    dome = poly(
+        sh,
+        [(905, 900), (905, 575), (890, 500), (868, 490), (878, 420), (850, 362), (805, 356), (745, 272), (690, 222),
+         (600, 252), (500, 262), (430, 266), (380, 284), (300, 318), (255, 320), (215, 366), (200, 412), (172, 432),
+         (168, 590), (136, 610), (130, 900)],
+    )  # fmt: skip
+    ring = dome & ~ero(dome, 91) & poly(sh, [(150, 180), (950, 180), (950, 480), (150, 480)])
+    mouth = dil(F["mouth"], 11)
+    head_img = inpaint(img, (dil(trinkets, 9) & dome) | dil(mouth, 5), 60)
+    lay["head"] = rgba(head_img, soft(P["head"] & dome))
+    lay["mouth"] = rgba(img, soft(mouth, 1.6))
+    round_ = np.zeros(sh, np.uint8)
+    cv2.ellipse(round_, (549, 380), (440, 340), 0, 0, 360, 1, -1)
+    ices = dil(F["iceL"], 13) | dil(F["iceR"], 13)
+    cap = ((P["head"] & ~dome) & ((round_ > 0) | ices) & ~(dil(trinkets, 3) & ~(round_ > 0))) | (ring & sil)
+    cap_img = inpaint(img, (dil(trinkets, 11) | ring) & dil(cap, 9), 70)
+    lay["beret"] = rgba(cap_img, soft(fill(cap)))
+    # The legs by themselves, and the body without them.
+    hem = dil(fill(F["skirt"]), 15)
+    for n, up in (("legL", [(414, 940), (499, 940), (499, 1060), (404, 1060)]), ("legR", [(493, 940), (648, 940), (668, 1060), (493, 1060)])):
+        leg = cv2.morphologyEx(dil(fill(F[n]), 11).astype(np.uint8), cv2.MORPH_CLOSE, K(35)) > 0
+        leg = fill(leg & sil) & (poly(sh, [(0, 1020), (500, 1020), (500, 1300), (0, 1300)]) if n == "legL" else poly(sh, [(488, 1020), (1114, 1020), (1114, 1300), (488, 1300)]))
+        pic = img.copy()
+        stump = poly(sh, up) & (np.arange(h)[:, None] < 1034)
+        pic[stump] = (232, 241, 252)
+        (xa, _), (xb, _) = up[0], up[1]
+        for x in (xa + 4, xb - 4):
+            cv2.line(pic, (x, 940), (x, 1034), ink, 8, cv2.LINE_AA)
+        lay[n] = rgba(pic, soft(biggest(leg | stump)))
+    by = np.arange(h)[:, None] * np.ones((1, w), int)
+    # Only what is really hidden at rest is painted; the rest is the picture itself.
+    hidden = soft(dil(arms, 5) | dil(P["head"], 5), 2)[:, :, None]
+    body_img = (img * (1 - hidden) + under2 * hidden).astype(np.uint8)
+    lay["body"] = rgba(body_img, soft(biggest(bd & (hem | (by < 985)))))
     # The source cuts the ice creams off at its edge: give them their tops back.
     top = 70
     lay = {n: cv2.copyMakeBorder(v, top, 0, 0, 0, cv2.BORDER_CONSTANT, value=(255, 255, 255, 0)) for n, v in lay.items()}
-    hd = lay["head"].astype(np.float32)
+    hd = lay["beret"].astype(np.float32)
     for (cx, rx, ry) in ((367, 41, 30), (541, 74, 46)):
-        ss = 4
-        big = np.zeros((hd.shape[0] * ss // 4, hd.shape[1]), np.uint8)
         dome, line = np.zeros(hd.shape[:2], np.uint8), np.zeros(hd.shape[:2], np.uint8)
         cv2.ellipse(dome, (cx, top + 16), (rx, ry), 0, 180, 360, 255, -1, cv2.LINE_AA)
         cv2.ellipse(line, (cx, top + 16), (rx, ry), 0, 180, 360, 255, 9, cv2.LINE_AA)
@@ -260,8 +393,13 @@ def berry():
         for dx, dy, ang in ((-rx * 0.4, -ry * 0.35, 20), (rx * 0.15, -ry * 0.6, -30), (rx * 0.5, -ry * 0.2, 50)):
             c = (int(cx + dx), int(top + 14 + dy))
             cv2.ellipse(hd, c, (7, 3), ang, 0, 360, (190, 160, 235, 255), -1, cv2.LINE_AA)
-    lay["head"] = hd.astype(np.uint8)
-    dump("berry", lay, ["hairL", "hairR", "body", "armL", "armR", "head"])
+    lay["beret"] = hd.astype(np.uint8)
+    dump(
+        "berry",
+        lay,
+        ["hairL", "hairR", "beret", "legL", "legR", "body", "head", "mouth", "bowL", "bowR", "knot", "clipL", "clipR", "armL", "armR"],
+    )
+    hands("berry", ink, skin, 8)
 
 
 def tide():
@@ -360,19 +498,61 @@ def tide():
     bd = biggest(bd & ~poly(sh, pt([(0, 400), (284, 400), (284, 640), (250, 690), (0, 690)])) & ~poly(sh, pt([(478, 400), (800, 400), (800, 600), (478, 580)])))
     lay = {"hairL": rgba(under2, soft(hl)), "hairR": rgba(under2, soft(hr)), "body": rgba(under2, soft(bd))}
     ink, skin = (96, 70, 52), (222, 232, 250)
-    spots = {"armL": pt([(238, 512)])[0], "armR": pt([(655, 712)])[0]}
-    for n, c in spots.items():
-        base = img.copy()
-        al = np.zeros(sh, np.float32)
-        cv2.circle(base, c, 20, skin, -1, cv2.LINE_AA)
-        cv2.circle(base, c, 20, ink, 3, cv2.LINE_AA)
-        cv2.circle(al, c, 21, 1.0, -1, cv2.LINE_AA)
-        m = soft(P[n])[:, :, None]
-        lay[n] = rgba((base * (1 - m) + img * m).astype(np.uint8), np.maximum(al, soft(P[n])))
+    for n in ("armL", "armR"):
+        lay[n] = rgba(img, soft(P[n]))
     hd = P["head"] | (P["armL"] & poly(sh, pt([(190, 480), (310, 480), (310, 528), (250, 516), (190, 500)])))
     hd = biggest(hd & ~poly(sh, pt([(150, 528), (290, 531), (290, 640), (150, 640)])))
-    lay["head"] = rgba(under, soft(hd))
-    dump("tide", lay, ["hairL", "hairR", "body", "armR", "head", "armL"])
+    # The cap comes off: hair is painted where it sat.
+    hat = dil(fill(T["hat"]), 11) & sil
+    crown = np.zeros(sh, np.uint8)
+    cv2.ellipse(crown, pt([(345, 320)])[0], (262, 205), 0, 0, 360, 1, -1)
+    bald = (crown > 0) & hat
+    mouth = np.zeros(sh, np.uint8)
+    cv2.circle(mouth, pt([(309, 492)])[0], 13, 1, -1)
+    head_img = under.copy().astype(np.float32)
+    yy = np.arange(h, dtype=np.float32)[:, None, None]
+    y0, y1_ = pt([(0, 110)])[0][1], pt([(0, 300)])[0][1]
+    tone = np.clip((yy - y0) / (y1_ - y0), 0, 1)
+    silver = np.array((240, 226, 222)) * (1 - tone) + np.array((247, 240, 238)) * tone
+    m = cv2.GaussianBlur(dil(hat, 9).astype(np.float32), (0, 0), 4)[:, :, None]
+    head_img = head_img * (1 - m) + silver * m
+    cx, cy = pt([(345, 122)])[0]
+    for k, (ex, bend) in enumerate(((100, -70), (180, -46), (262, -20), (345, 4), (430, 26), (512, 50), (585, 74))):
+        ex_, ey_ = pt([(ex, 300)])[0]
+        pts = [
+            (
+                round((1 - u) ** 2 * cx + 2 * u * (1 - u) * ((cx + ex_) / 2 + bend) + u * u * ex_),
+                round((1 - u) ** 2 * cy + 2 * u * (1 - u) * (cy + 30) + u * u * ey_),
+            )
+            for u in np.linspace(0.08, 0.96, 24)
+        ]
+        strand = np.zeros(sh, np.float32)
+        cv2.polylines(strand, [np.array(pts, np.int32)], False, 0.55 if k % 2 else 0.3, 4 if k % 2 else 12, cv2.LINE_AA)
+        strand = (cv2.GaussianBlur(strand, (0, 0), 0.8 if k % 2 else 5) * hat)[:, :, None]
+        col = np.array((150, 116, 96)) if k % 2 else np.array((252, 250, 250))
+        head_img = head_img * (1 - strand) + col * strand
+    head_img = head_img.astype(np.uint8)
+    head_img = inpaint(head_img, dil(mouth > 0, 5), 40)
+    rim = np.zeros(sh, np.uint8)
+    cv2.ellipse(rim, pt([(345, 320)])[0], (261, 204), 0, 180, 360, 255, 5, cv2.LINE_AA)
+    rim[~dil(hat, 3)] = 0
+    e = rim[:, :, None] / 255.0
+    head_img = (head_img * (1 - e) + np.array((122, 84, 62)) * e).astype(np.uint8)
+    lay["head"] = rgba(head_img, soft(biggest((hd & ~hat) | bald)))
+    lay["mouth"] = rgba(under, soft(mouth > 0, 2.2))
+    lay["hat"] = rgba(img, soft(hat))
+    # The boot by itself with some leg above it, and the body without it.
+    boot = biggest(dil(fill(T["boot"]), 9) & sil & poly(sh, pt([(296, 905), (404, 905), (404, 1030), (296, 1030)])))
+    shaft = poly(sh, pt([(318, 850), (388, 850), (388, 945), (316, 945)]))
+    boot_img = img.copy()
+    tone = np.median(img[boot], axis=0)
+    boot_img[shaft & ~boot] = tone
+    for x in (317, 388):
+        cv2.line(boot_img, pt([(x, 850)])[0], pt([(x, 935)])[0], (122, 84, 62), 5, cv2.LINE_AA)
+    lay["boot"] = rgba(boot_img, soft(boot | shaft))
+    lay["body"] = rgba(under2, soft(biggest(bd & ~(boot & ~dil(T["skirt"], 9)))))
+    dump("tide", lay, ["hairL", "hairR", "boot", "body", "armR", "head", "mouth", "hat", "armL"])
+    hands("tide", ink, skin, 5)
 
 
 OUT.mkdir(parents=True, exist_ok=True)
