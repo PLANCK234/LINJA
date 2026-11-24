@@ -232,10 +232,13 @@ def classify_materials(chat: ChatBackend, items: list[dict[str, str]]) -> dict[s
 ROLES = ["course_notes", "lecture", "lab", "assignment", "reading", "exam", "admin", "other"]
 
 
-def pick_subject(chat: ChatBackend, course_text: str, candidates: list[tuple[str, str]]) -> dict[str, Any]:
-    """Main chooses the course's subject among the similarity search's candidates
-    (ARCHITECTURE 9.1). The schema keeps every id inside the candidates."""
-    ids = [c[0] for c in candidates]
+def pick_subject(
+    chat: ChatBackend, course_text: str, candidates: list[tuple[str, str]], others: list[tuple[str, str]]
+) -> dict[str, Any]:
+    """Main chooses the course's subject (ARCHITECTURE 9.1): the similarity search's
+    candidates come first, the rest of the library after them, so a miss of the search is
+    not the end. The schema keeps every id inside the library."""
+    ids = [c[0] for c in [*candidates, *others]]
     schema: dict[str, Any] = {
         "type": "object",
         "additionalProperties": False,
@@ -247,10 +250,13 @@ def pick_subject(chat: ChatBackend, course_text: str, candidates: list[tuple[str
         },
     }
     _, block = data_block([("Course", course_text)])
-    listing = "\n".join(f"{i}: {name}" for i, name in candidates)
-    result = chat.complete(f"{prompts.main('subject', candidates=listing)}\n\n{block}\n", schema)
+    first, rest = ("\n".join(f"{i}: {name}" for i, name in group) for group in (candidates, others))
+    task = prompts.main("subject", candidates=first or "(none)", others=rest)
+    result = chat.complete(f"{task}\n\n{block}\n", schema)
     data = result.data
-    subject = data["subject"] if data["subject"] in ids else ids[0]
+    subject = data["subject"]
+    if subject not in ids:
+        raise BackendError(f"Main named a subject that is not in the library: {subject!r}")
     secondary = [x for x in data.get("secondary", []) if x in ids and x != subject][:2]
     return {"subject": subject, "secondary": secondary, "reason": str(data.get("reason", ""))[:300]}
 

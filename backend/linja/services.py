@@ -2738,7 +2738,17 @@ def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force
 def subjects_list() -> list[dict[str, str]]:
     from linja import prompts
 
-    return [{"id": s["id"], "en": s["en"], "zh": s["zh"]} for s in prompts.subjects()]
+    areas = prompts.areas()
+    return [
+        {
+            "id": s["id"],
+            "en": s["en"],
+            "zh": s["zh"],
+            "area_en": areas[s["area"]]["en"],
+            "area_zh": areas[s["area"]]["zh"],
+        }
+        for s in prompts.subjects()
+    ]
 
 
 def course_subject(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:

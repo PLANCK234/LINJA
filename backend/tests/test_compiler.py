@@ -48,7 +48,56 @@ def test_the_similarity_search_finds_the_subject() -> None:
         "probability_statistics"
     )
     ids = {s["id"] for s in prompts.subjects()}
-    assert len(ids) == len(prompts.subjects()) >= 30  # unique ids, a broad library
+    assert len(ids) == len(prompts.subjects()) >= 110  # unique ids, a broad library
+
+
+@pytest.mark.parametrize(
+    ("course", "subject"),
+    [
+        ("Physical Education: Wushu", "sports_physical_education"),
+        ("Academic English for University Studies", "english_academic"),
+        ("Introduction to Artificial Intelligence", "artificial_intelligence"),
+        ("Introduction to Modern Social Theories", "social_theory"),
+        ("Cybersecurity and cryptography", "cybersecurity"),
+        ("Nursing care of adults", "nursing"),
+        ("Civil engineering: reinforced concrete", "civil_engineering"),
+        ("Principles of accounting", "accounting"),
+        ("思想政治 马克思主义基本原理", "ideological_political"),
+        ("日语", "foreign_language_asian"),
+        ("书法", "arts_design"),
+        ("Introduction to Computer Science", "programming"),
+        ("Public health epidemiology", "public_health"),
+    ],
+)
+def test_the_library_covers_university_courses(course: str, subject: str) -> None:
+    assert prompts.subject_candidates(course, 1)[0][0] == subject
+
+
+def test_every_subject_is_complete_and_in_an_area() -> None:
+    for s in prompts.subjects():
+        assert s["area"] in prompts.areas()
+        for name in ("en", "zh", "keywords", "distill", "questions", "pitfalls"):
+            assert s[name].strip(), (s["id"], name)
+        assert len(s["distill"]) > 50 and len(s["questions"]) > 50, s["id"]
+
+
+def test_a_course_that_matches_nothing_gets_no_subject(conn, tmp_path) -> None:
+    """It used to become calculus, the first of the list (2026-11-24)."""
+    assert prompts.subject_candidates("1428 zzz") == []
+    cid = _course(conn, tmp_path, "1428 1428")
+    view = compiler.ensure_subject(conn, cid, lambda: Scripted(BackendError("quota")))
+    assert view == {"subject": None, "secondary": [], "by": None}
+    # Main may choose any subject of the library, also one the search did not find.
+    main = Scripted(lambda p, s: {"subject": "astronomy", "secondary": [], "reason": "telescopes"})
+    assert compiler.ensure_subject(conn, cid, lambda: main)["subject"] == "astronomy"
+    assert "All other subjects" in main.prompts[0] and "astronomy: Astronomy" in main.prompts[0]
+
+
+def test_an_unknown_subject_from_main_is_not_taken(conn, tmp_path) -> None:
+    cid = _course(conn, tmp_path, "QC1000 Quantum Programming")
+    main = Scripted(lambda p, s: {"subject": "alchemy", "secondary": [], "reason": ""})
+    view = compiler.ensure_subject(conn, cid, lambda: main)
+    assert view["subject"] == "quantum_computing" and view["by"] == "similarity"
 
 
 def test_main_picks_among_the_candidates_and_the_student_has_the_last_word(conn, tmp_path) -> None:
@@ -131,7 +180,7 @@ def test_subject_api(client: TestClient, ctx) -> None:
     conn = ctx.connect()
     cid = _course(conn, Path(ctx.data_dir))
     listed = client.get("/api/subjects", headers=H).json()
-    assert any(s["id"] == "algorithms" and s["zh"] for s in listed)
+    assert any(s["id"] == "algorithms" and s["zh"] and s["area_en"] == "Computing and AI" for s in listed)
     r = client.patch(
         f"/api/courses/{cid}/subject", json={"subject": "algorithms", "secondary": ["programming"]}, headers=H
     )

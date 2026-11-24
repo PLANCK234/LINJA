@@ -37,6 +37,10 @@ LAB_BRIEFS_PER_RUN = 3
 # ---------------------------------------------------------------- subject
 
 
+SUBJECT_CANDIDATES = 8
+SUBJECT_SURE = 0.1  # below this the search alone decides nothing
+
+
 def course_text(conn: sqlite3.Connection, course: sqlite3.Row) -> str:
     """What is known about a course, for the subject search: code, name, syllabus, file names."""
     cdir = Path(course["dir"])
@@ -65,18 +69,25 @@ def ensure_subject(
     if course["subject_by"] == "user" or (course["subject"] and not force):
         return subject_view(course)
     text = course_text(conn, course)
-    found = prompts.subject_candidates(text, 5)
-    candidates = [(sid, prompts.subject(sid)["en"]) for sid, _ in found]  # type: ignore[index]
-    choice: dict[str, Any] = {"subject": found[0][0], "secondary": [], "reason": ""}
+    found = prompts.subject_candidates(text, SUBJECT_CANDIDATES)
+    names = {s["id"]: s["en"] for s in prompts.subjects()}
+    candidates = [(sid, names[sid]) for sid, _ in found]
+    likely = {sid for sid, _ in found}
+    others = [(sid, name) for sid, name in names.items() if sid not in likely]
+    choice: dict[str, Any] | None = None
+    if found and found[0][1] >= SUBJECT_SURE:
+        choice = {"subject": found[0][0], "secondary": [], "reason": ""}
     by = "similarity"
     if main is not None:
         try:
             from linja.roles import main as main_role
 
-            choice = main_role.pick_subject(main(), text[:6000], candidates)
+            choice = main_role.pick_subject(main(), text[:6000], candidates, others)
             by = "main"
         except Exception as err:  # noqa: BLE001 - no model, a quota, a bad answer: the search's best stays
             log.warning("subject for course %s by similarity only: %s", course_id, err)
+    if choice is None:
+        return subject_view(course)  # the general rules apply; asked again before the next batch
     conn.execute(
         "UPDATE course SET subject = ?, subject_secondary = ?, subject_by = ? WHERE id = ?",
         (choice["subject"], json.dumps(choice["secondary"]), by, course_id),

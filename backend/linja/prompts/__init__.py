@@ -50,11 +50,20 @@ def main(task: str, **values: str) -> str:
 
 
 @cache
-def subjects() -> list[dict[str, str]]:
+def _library() -> dict[str, Any]:
     import json
 
-    data = json.loads((ROOT / "subjects.json").read_text(encoding="utf-8"))
-    return list(data["subjects"])
+    data: dict[str, Any] = json.loads((ROOT / "subjects.json").read_text(encoding="utf-8"))
+    return data
+
+
+def subjects() -> list[dict[str, str]]:
+    return list(_library()["subjects"])
+
+
+def areas() -> dict[str, dict[str, str]]:
+    """The groups the subjects are listed in."""
+    return dict(_library()["areas"])
 
 
 def subject(subject_id: str) -> dict[str, str] | None:
@@ -69,8 +78,9 @@ def _index() -> Any:
 
 
 def subject_candidates(text: str, k: int = 5) -> list[tuple[str, float]]:
-    """Soft retrieval: the subjects whose profiles are most like this course's text."""
-    return list(_index().search(text, k))
+    """Soft retrieval: the subjects whose profiles are most like this course's text. None
+    that share nothing with it: the first of a list of zeros would only look like an answer."""
+    return [(sid, score) for sid, score in _index().search(text, k) if score > 0]
 
 
 def subject_guidance(task: str, primary: str | None, secondary: list[str] | None = None) -> str:

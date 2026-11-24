@@ -668,6 +668,7 @@ function SubjectPick({ courseId }: { courseId: number }) {
   const all = useData(api.subjects, []);
   const mine = useData(() => api.courseSubject(courseId), [courseId]);
   if (!all.data || !mine.data) return null;
+  const zh = lang() === "zh";
   return (
     <label className="subject-pick small" title={t(`ws.subjectBy.${mine.data.by ?? "none"}`)}>
       <span className="muted">{t("ws.subject")}</span>
@@ -677,10 +678,16 @@ function SubjectPick({ courseId }: { courseId: number }) {
         onChange={(e) => void api.setCourseSubject(courseId, e.target.value).then(() => mine.reload())}
       >
         {!mine.data.subject && <option value="">{t("ws.subjectNone")}</option>}
-        {all.data.map((s) => (
-          <option key={s.id} value={s.id}>
-            {lang() === "zh" ? s.zh : s.en}
-          </option>
+        {[...new Set(all.data.map((s) => (zh ? s.area_zh : s.area_en)))].map((area) => (
+          <optgroup key={area} label={area}>
+            {(all.data ?? [])
+              .filter((s) => (zh ? s.area_zh : s.area_en) === area)
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  {zh ? s.zh : s.en}
+                </option>
+              ))}
+          </optgroup>
         ))}
       </select>
     </label>

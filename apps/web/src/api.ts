@@ -320,7 +320,7 @@ export type UnitPart = {
 export type Unit = { id: number; title: string; edited: boolean; points: number; questions: number; due: number; parts: UnitPart[] };
 export type Units = { units: Unit[]; other: { points: number; questions: number; due: number }; created?: number };
 /* The prompt compiler (ARCHITECTURE 9.1). */
-export type Subject = { id: string; en: string; zh: string };
+export type Subject = { id: string; en: string; zh: string; area_en: string; area_zh: string };
 export type CourseSubject = { subject: string | null; secondary: string[]; by: "main" | "similarity" | "user" | null };
 export type LabBrief = { folder: string; body: string; created_at: string; tr?: Tr | null };
 export type UnitPartInput = { file_id: number; page_from?: number | null; page_to?: number | null };
