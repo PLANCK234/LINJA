@@ -26,7 +26,7 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from linja.core.db import utcnow
-from linja.i18n import t
+from linja.i18n import disk, relocalize
 
 NOTES_MIN_PAGES = 60
 _LECTURE = re.compile(
@@ -210,7 +210,7 @@ def propose(conn: sqlite3.Connection, course_id: int) -> list[Proposed]:
     out: list[Proposed] = []
     for n in sorted(keyed):
         unit = keyed[n]
-        label = t("units.week", n=n) if unit.week else t("units.lecture", n=n)
+        label = disk("units.week", n=n) if unit.week else disk("units.lecture", n=n)
         unit.title = f"{label} · {unit.title}" if unit.title else label
         out.append(unit)
     return out + notes + loose
@@ -283,7 +283,7 @@ def create(conn: sqlite3.Connection, course_id: int, title: str) -> int:
     uid = conn.execute(
         "INSERT INTO learning_unit (course_id, title, position, user_edited, created_at, updated_at) "
         "VALUES (?, ?, ?, 1, ?, ?)",
-        (course_id, title.strip() or t("units.untitled"), int(top.fetchone()[0]) + 1, now, now),
+        (course_id, title.strip() or disk("units.untitled"), int(top.fetchone()[0]) + 1, now, now),
     ).lastrowid
     return int(uid or 0)
 
@@ -420,6 +420,13 @@ def point_units(conn: sqlite3.Connection, course_id: int) -> dict[int, int]:
     return out
 
 
+def shown_title(title: str) -> str:
+    """Main's "Week 3 · Trees" and the like follow the interface language; the rest of a
+    title is the course's own words."""
+    head, sep, rest = title.partition(" · ")
+    return relocalize(head, "units.") + sep + rest
+
+
 def listing(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
     units = conn.execute(
         "SELECT * FROM learning_unit WHERE course_id = ? ORDER BY position, id", (course_id,)
@@ -449,7 +456,7 @@ def listing(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
         out.append(
             {
                 "id": int(u["id"]),
-                "title": u["title"],
+                "title": shown_title(u["title"]),
                 "edited": bool(u["user_edited"]),
                 **counts[int(u["id"])],
                 "parts": [

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError, PasswordSetError
 
-from linja import services
+from linja import i18n, services
 from linja.api.app import create_app
 from linja.backends import ChatResult, SolverResult, Usage
 from linja.core import db
@@ -65,6 +65,16 @@ def _isolate_user_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"):
         monkeypatch.setenv(var, str(fake))
     monkeypatch.setenv("LINJA_HOME", str(fake / "linja-home"))
+
+
+@pytest.fixture(autouse=True)
+def _chinese(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Most tests were written against the Chinese copy; test_language.py covers the
+    English default."""
+    monkeypatch.setattr(cfgmod, "DEFAULT_LANGUAGE", "zh")
+    i18n.set_language("zh")
+    yield
+    i18n.set_language("zh")
 
 
 @pytest.fixture

@@ -5,6 +5,7 @@ import { asMath, Rich, RichInline } from "../components/Rich";
 import { t } from "../i18n";
 import { playSound, unlockSound, type PetSound } from "../petSound";
 import { useData } from "../useData";
+import { questionShown } from "../question";
 
 /* The desktop pet window (loaded by the shell). What the pet shows and says is decided
  * by the backend (/api/pet, /api/pet/line; ARCHITECTURE §14); this page only turns it
@@ -476,6 +477,8 @@ function LineBubble({
   onClose: () => void;
 }) {
   const quiz = line.quiz;
+  const shown = quiz ? questionShown(quiz) : null;
+  const label = (o: string) => shown?.shownOptions[quiz?.options.indexOf(o) ?? -1] ?? o;
   // A question longer than the bubble opens in a window of a readable size (owner,
   // 2026-11-22/23: a cut-off question cannot be answered, and the pet window is too small).
   const openQuiz = () => {
@@ -507,18 +510,18 @@ function LineBubble({
           <span className="muted small">
             <RichInline text={line.text} />
           </span>
-          <QuizStem text={quiz.stem} onOpen={openQuiz} />
+          <QuizStem text={shown?.stem ?? quiz.stem} onOpen={openQuiz} />
           {answered ? (
             <p className={answered.correct ? "pet-right" : "pet-wrong"}>
               {answered.correct
                 ? t("pet.quiz.right")
-                : <RichInline text={t("pet.quiz.wrong", { answer: answered.kind === "true_false" ? t(`practice.tf.${answered.answer}`) : asMath(answered.answer) })} />}
+                : <RichInline text={t("pet.quiz.wrong", { answer: answered.kind === "true_false" ? t(`practice.tf.${answered.answer}`) : asMath(label(answered.answer)) })} />}
             </p>
           ) : (
             <div className={quiz.kind === "true_false" ? "card-row" : "pet-options"}>
               {quiz.options.map((o, i) => (
                 <button key={o} className="button" type="button" onClick={() => onAnswer(o)}>
-                  {quiz.kind === "true_false" ? t(`practice.tf.${o}`) : <RichInline text={`${i + 1}. ${o}`} />}
+                  {quiz.kind === "true_false" ? t(`practice.tf.${o}`) : <RichInline text={`${i + 1}. ${label(o)}`} />}
                 </button>
               ))}
             </div>

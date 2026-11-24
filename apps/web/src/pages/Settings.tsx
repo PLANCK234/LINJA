@@ -3,6 +3,7 @@ import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from 
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { PetGirl } from "../components/PetGirl";
+import { LangSwitch } from "../components/LangSwitch";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
@@ -15,6 +16,7 @@ export function SettingsPage() {
     <div>
       <h1>{t("settings.title")}</h1>
       <p className="muted mono small">{t("settings.workspace", { path: data.workspace })}</p>
+      <LanguageSection s={data} reload={reload} />
       <ProfileSection s={data} reload={reload} />
       <ApiSection reload={reload} />
       <RolesSection s={data} reload={reload} />
@@ -23,6 +25,31 @@ export function SettingsPage() {
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
     </div>
+  );
+}
+
+/** The language (DESIGN §8, 2026-11-23), and whether old Chinese content is translated too. */
+function LanguageSection({ s, reload }: { s: Settings; reload: () => void }) {
+  return (
+    <section className="section" aria-labelledby="language">
+      <h2 id="language">{t("settings.language")}</h2>
+      <div className="card stack stack-tight">
+        <div>
+          <LangSwitch />
+        </div>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={s.translator.older}
+            onChange={() => void api.updateSettings({ "translator.older": !s.translator.older }).then(reload)}
+          />
+          <span className="stack stack-tight">
+            <span>{t("settings.translateOlder")}</span>
+            <span className="muted small">{t("settings.translateOlderHint")}</span>
+          </span>
+        </label>
+      </div>
+    </section>
   );
 }
 
@@ -340,7 +367,7 @@ function LearningSection({ s, reload }: { s: Settings; reload: () => void }) {
               <span>{t(`learning.${key}`)}</span>
               <span className="muted small">
                 {key === "run_code"
-                  ? t("learning.run_code_hint", { langs: runtimes.join("、") || t("learning.none") })
+                  ? t("learning.run_code_hint", { langs: runtimes.join(", ") || t("learning.none") })
                   : t(`learning.${key}_hint`)}
               </span>
             </span>

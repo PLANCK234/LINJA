@@ -132,7 +132,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     )
 }
 
-fn refresh_menu(app: &AppHandle) {
+pub(crate) fn refresh_menu(app: &AppHandle) {
     if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), build_menu(app)) {
         let _ = tray.set_menu(Some(menu));
     }
@@ -147,6 +147,7 @@ pub fn run() {
             return;
         }
     };
+    support::load_language();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(Shell {

@@ -60,7 +60,7 @@
   "cli.help.dashboard": "在浏览器中打开 Dashboard（需要先运行 linja serve）",
   "cli.dashboard_not_running": "后端没有在运行。请先在另一个终端运行 linja serve。",
   "cli.dashboard_opened": "已在浏览器中打开 {url}。",
-  "cli.help.show": "查看一份作业的状态、版本和批改",
+  "cli.help.show": "查看一份作业的状态和版本",
   "cli.show_state": "状态：{state}。截止：{due}。",
   "cli.show_dir": "文件夹：{path}",
   "cli.show_version": "版本：{origin} v{version}（{at}）",
@@ -191,5 +191,6 @@
   "units.lecture": "第 {n} 讲",
   "units.untitled": "新单元",
   "units.other": "其他",
-  "agents.task.translator": "正在翻译《{title}》"
+  "agents.task.translator": "正在翻译《{title}》",
+  "agents.task.translating": "正在翻译 {course} 的内容"
 }

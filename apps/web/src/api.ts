@@ -1,3 +1,4 @@
+import type { Lang, Tr } from "./i18n";
 import { viewQuery, type ViewSource } from "./viewer";
 
 /** Thin client for the LINJA backend. No business logic lives here (ARCHITECTURE §1). */
@@ -73,7 +74,7 @@ export type PetLine = {
   kind: "tip" | "nudge" | "quiz";
   text: string;
   actions: { label: string; href: string }[];
-  quiz: { question_id: number; kind: "true_false" | "choice"; stem: string; options: string[] } | null;
+  quiz: { question_id: number; kind: "true_false" | "choice"; stem: string; options: string[]; tr?: QuestionTr | null } | null;
 };
 
 export type Settings = {
@@ -94,6 +95,8 @@ export type Settings = {
   learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
   pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: "berry" | "tide"; sound: boolean; volume: number };
   executor: { parallel_runs: number };
+  ui: { language: Lang };
+  translator: { older: boolean };
 };
 
 export type BackendInfo = {
@@ -171,6 +174,7 @@ export type KnowledgePoint = {
   source_hint: string;
   questions: number;
   origin: "course" | "external";
+  tr?: Tr | null;
 };
 export type Knowledge = {
   chapters: { name: string; points: KnowledgePoint[] }[];
@@ -209,7 +213,10 @@ export type Question = {
   cause?: "misconception" | "careless";
   analysis?: string;
   attempt?: Attempt;
+  tr?: QuestionTr | null;
 };
+/** Shown instead of the original; what is sent and graded stays the original. */
+export type QuestionTr = { lang: Lang; stem: string; options: string[]; point?: string; answer?: string; explanation?: string };
 export type Practice = {
   id: number;
   kind: "daily" | "chapter" | "mock" | "weekly" | "exam";
@@ -233,6 +240,7 @@ export type WeeklyPack = {
   score: number | null;
   path: string | null;
   text: string;
+  tr?: Tr | null;
   error: string | null;
 };
 export type AnswerInput = { question_id: number; answer: string; seconds?: number };
@@ -292,7 +300,7 @@ export type Units = { units: Unit[]; other: { points: number; questions: number;
 /* The prompt compiler (ARCHITECTURE 9.1). */
 export type Subject = { id: string; en: string; zh: string };
 export type CourseSubject = { subject: string | null; secondary: string[]; by: "main" | "similarity" | "user" | null };
-export type LabBrief = { folder: string; body: string; created_at: string };
+export type LabBrief = { folder: string; body: string; created_at: string; tr?: Tr | null };
 export type UnitPartInput = { file_id: number; page_from?: number | null; page_to?: number | null };
 export type CourseChatMessage = {
   id: number;
@@ -335,7 +343,7 @@ export type MineStatus = {
   seeded_from: { artifact_id: number; origin: string; version: number } | null;
 };
 
-export type Documents = { task: string; study: { name: string; text: string }[]; attachments: string[] };
+export type Documents = { task: string; study: { name: string; text: string; tr?: Tr | null }[]; attachments: string[] };
 
 export class AuthError extends Error {}
 
@@ -531,10 +539,6 @@ export function subscribe(onChange: () => void): () => void {
   ensureSource();
   return () => {
     listeners.delete(onChange);
-    if (listeners.size === 0 && shared) {
-      shared.close();
-      shared = null;
-    }
   };
 }
 
@@ -542,12 +546,14 @@ export function subscribe(onChange: () => void): () => void {
 // them can change what a page shows, so all of them refresh the data.
 const EVENT_TYPES = [
   "coach_check_failed",
+  "content_translated",
   "course_chat",
   "exam_added",
   "exam_removed",
   "external_fetch_failed",
   "external_fetched",
   "learning_plan_failed",
+  "language_changed",
   "learning_planned",
   "practice_checked",
   "weekly_pack_failed",
@@ -617,32 +623,55 @@ const EVENT_TYPES = [
   "wake_detected",
 ];
 const listeners = new Set<() => void>();
-let shared: EventSource | null = null;
+let watching = false;
 let burst: number | undefined;
 let missed = false; // events arrived while the window was hidden
 
+function onEvent(): void {
+  // A hidden window (tray, minimised) refreshes nothing; it catches up once when shown
+  // again (DESIGN §7 丝滑). A Solver run sends an event every few seconds.
+  if (document.hidden) {
+    missed = true;
+    return;
+  }
+  window.clearTimeout(burst);
+  // Coalesce bursts of events into one refresh for everyone.
+  burst = window.setTimeout(() => listeners.forEach((fn) => fn()), 120);
+}
+
+/** A browser allows six connections to one host, and every open event stream takes one for
+ * good: with a window per course, the seventh window could load nothing (2026-11-24). So one
+ * window holds the stream for all of them and passes the events on; when it closes, the
+ * browser hands the lock, and with it the stream, to another window. */
 function ensureSource(): void {
-  if (shared) return;
-  shared = new EventSource(`/api/events?token=${encodeURIComponent(token())}&after=-1`);
-  const handler = () => {
-    // A hidden window (tray, minimised) refreshes nothing; it catches up once when shown
-    // again (DESIGN §7 丝滑). A Solver run sends an event every few seconds.
-    if (document.hidden) {
-      missed = true;
-      return;
-    }
-    window.clearTimeout(burst);
-    // Coalesce bursts of events into one refresh for everyone.
-    burst = window.setTimeout(() => listeners.forEach((fn) => fn()), 120);
-  };
+  if (watching) return;
+  watching = true;
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && missed) {
       missed = false;
       listeners.forEach((fn) => fn());
     }
   });
-  shared.onmessage = handler;
-  for (const name of EVENT_TYPES) shared.addEventListener(name, handler);
+  const channel = "BroadcastChannel" in window ? new BroadcastChannel("linja.events") : null;
+  const open = () => {
+    const source = new EventSource(`/api/events?token=${encodeURIComponent(token())}&after=-1`);
+    const handler = () => {
+      channel?.postMessage(0);
+      onEvent();
+    };
+    source.onmessage = handler;
+    for (const name of EVENT_TYPES) source.addEventListener(name, handler);
+  };
+  if (!channel || !navigator.locks) {
+    open();
+    return;
+  }
+  channel.onmessage = onEvent;
+  void navigator.locks.request("linja.events", () => {
+    open();
+    onEvent(); // whatever happened between two holders
+    return new Promise<never>(() => undefined); // held until the window closes
+  });
 }
 
 /** True inside the desktop shell, where linja:// links reach the shell (ARCHITECTURE §14). */

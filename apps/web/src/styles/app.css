@@ -4035,3 +4035,136 @@ div.course-card.is-dragging {
   white-space: normal;
   height: auto;
 }
+
+/* The EN / 中 switch (DESIGN §8, 2026-11-23): a face slides onto the language in use. */
+.lang-switch {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  width: var(--lang-width);
+  height: var(--lang-height);
+  flex: none;
+  padding: 0;
+  border: 1.5px solid var(--color-text);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: transform var(--duration-ui) var(--ease);
+}
+
+.nav .lang-switch {
+  align-self: flex-start;
+  margin: 0 var(--space-3) var(--space-4);
+}
+
+.lang-switch:hover {
+  transform: scale(1.05);
+}
+
+.lang-switch:active {
+  transform: scale(0.97);
+}
+
+.lang-side {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.lang-face {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--space-1) / 2);
+  width: calc(var(--lang-height) - var(--space-1) / 2);
+  height: calc(var(--lang-height) - var(--space-1) / 2);
+  transform: translateY(-50%);
+  transition: left var(--duration-ui) var(--ease-pop);
+}
+
+.lang-switch-zh .lang-face {
+  left: calc(100% - var(--lang-height));
+}
+
+.lang-face svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The face rolls over as it slides. */
+.lang-switch-en .lang-face svg {
+  animation: lang-roll-en 320ms ease;
+}
+
+.lang-switch-zh .lang-face svg {
+  animation: lang-roll-zh 320ms ease;
+}
+
+.lang-head,
+.lang-ear {
+  fill: var(--color-primary);
+  stroke: var(--color-primary);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.lang-eyes ellipse {
+  fill: var(--color-on-primary);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lang-blink 4.2s infinite;
+}
+
+.lang-mouth {
+  fill: none;
+  stroke: var(--color-on-primary);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.lang-cheek {
+  fill: var(--agent-coach);
+}
+
+/* The word under the face is hidden by it; the other one is the one to press. */
+.lang-switch-en .lang-side-zh,
+.lang-switch-zh .lang-side-en {
+  color: var(--color-text);
+}
+
+@keyframes lang-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes lang-roll-en {
+  from {
+    transform: rotate(-180deg);
+  }
+}
+
+@keyframes lang-roll-zh {
+  from {
+    transform: rotate(180deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lang-face,
+  .lang-switch {
+    transition: none;
+  }
+
+  .lang-face svg,
+  .lang-eyes ellipse {
+    animation: none;
+  }
+}

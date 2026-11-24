@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type LibraryFile, type Slide, type Unit, type UnitPart, type UnitPartInput, type Units } from "../api";
 import { asMath, Rich, RichInline } from "../components/Rich";
+import { LangSwitch } from "../components/LangSwitch";
 import { FileView } from "../components/FileView";
 import { OpenFolder } from "../components/OpenFolder";
 import { Split } from "../components/Split";
-import { localTime, t } from "../i18n";
+import { inLang, lang, localTime, t, waiting } from "../i18n";
+import { questionShown } from "../question";
 import { useData } from "../useData";
 import { LibraryTab, PdfViewer, PracticeTab } from "./Courses";
 import { CoachChat } from "./CourseStudy";
@@ -74,6 +76,7 @@ export function CourseWorkspacePage({ id }: { id: number }) {
         <div className="ws-title">
           <strong>{lib.data.course.code}</strong>
           <span className="muted small">{lib.data.course.name}</span>
+          <LangSwitch />
           <SubjectPick courseId={id} />
           <Organize courseId={id} onDone={() => { units.reload(); lib.reload(); labs.reload(); }} />
         </div>
@@ -572,7 +575,8 @@ function UnitPoints({ unitId }: { unitId: number }) {
   if (data.points.length === 0) return <p className="muted">{t("ws.noPoints")}</p>;
   return (
     <div className="stack ws-points">
-      {data.points.map((p) => (
+      {data.points.some((p) => waiting(p.body, p.tr)) && <p className="muted small">{t("lang.translating")}</p>}
+      {data.points.map(inLang).map((p) => (
         <section key={p.id} className="stack stack-tight">
           <h3>
             <RichInline text={p.title} />
@@ -617,13 +621,13 @@ function UnitMistakes({ unitId }: { unitId: number }) {
   if (data.length === 0) return <p className="muted">{t("ws.noMistakes")}</p>;
   return (
     <ul className="group">
-      {data.map((q) => (
+      {data.map(questionShown).map((q) => (
         <li key={q.id} className="row">
           <div className="row-main stack stack-tight">
             <Rich text={q.stem} />
             {q.analysis && <Rich className="muted" text={q.analysis} />}
             <span className="row-meta">
-              <RichInline text={t("mistakes.answer", { answer: asMath(q.answer ?? "") })} /> ·{" "}
+              <RichInline text={t("mistakes.answer", { answer: asMath(q.shownAnswer ?? "") })} /> ·{" "}
               {t("mistakes.due", { due: localTime(q.review_due) })}
             </span>
           </div>
@@ -686,7 +690,7 @@ function SubjectPick({ courseId }: { courseId: number }) {
         {!mine.data.subject && <option value="">{t("ws.subjectNone")}</option>}
         {all.data.map((s) => (
           <option key={s.id} value={s.id}>
-            {s.zh}
+            {lang() === "zh" ? s.zh : s.en}
           </option>
         ))}
       </select>

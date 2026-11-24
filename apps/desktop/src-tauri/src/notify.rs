@@ -12,7 +12,10 @@ use std::{
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 
-use crate::{Shell, local_http, support::t};
+use crate::{
+    Shell, local_http,
+    support::{load_language, t},
+};
 
 pub fn send(app: &AppHandle, body: &str) {
     let _ = app
@@ -47,7 +50,11 @@ pub fn watch_events(app: AppHandle) {
                 &ep,
                 "/api/events?after=-1",
                 |kind, _data| {
-                    if !INTERESTING.contains(&kind) {
+                    let reworded = kind == "language_changed";
+                    if reworded {
+                        load_language();
+                        crate::refresh_menu(&app);
+                    } else if !INTERESTING.contains(&kind) {
                         return;
                     }
                     let focus = app.state::<Shell>().focus.load(Ordering::SeqCst);
@@ -63,7 +70,10 @@ pub fn watch_events(app: AppHandle) {
                             && text != last_text
                         {
                             last_text = text.to_string();
-                            send(&app, text);
+                            // The same message in the other language is not news.
+                            if !reworded {
+                                send(&app, text);
+                            }
                         }
                     }
                 },

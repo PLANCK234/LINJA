@@ -21,6 +21,8 @@ from typing import Any
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
+from linja.i18n import language_name, relocalize, set_language
+from linja.learning import translate
 from linja.packs import loader
 from linja.roles import main as main_role
 from linja.roles.orchestrator import Orchestrator, RunOutcome, recover_interrupted
@@ -182,7 +184,7 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
             (aid,),
         )
     ]
-    detail["todos"] = [dict(r) for r in todos.open_todos(conn, aid)]
+    detail["todos"] = [todos.shown(r) for r in todos.open_todos(conn, aid)]
     detail["active"] = activity.is_active(a["due_at"], a["lock_at"], a["submission_types"])
     detail["can_start"] = State(a["state"]) in STARTABLE and detail["active"]
     last = conn.execute(
@@ -195,7 +197,7 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
 
 
 def list_todos(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    return [dict(r) for r in todos.open_todos(conn, active_only=True)]
+    return [todos.shown(r) for r in todos.open_todos(conn, active_only=True)]
 
 
 def resolve_todo(conn: sqlite3.Connection, todo_id: int) -> None:
@@ -214,7 +216,7 @@ def today(conn: sqlite3.Connection, now: datetime | None = None, days: int = 7) 
     horizon = (now + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    needs_you = [dict(r) for r in todos.open_todos(conn, active_only=True) if r["level"] == "blocking"]
+    needs_you = [todos.shown(r) for r in todos.open_todos(conn, active_only=True) if r["level"] == "blocking"]
     due_soon = [
         dict(r)
         for r in conn.execute(
@@ -447,6 +449,8 @@ EDITABLE = {
     "profile.student_id": ("profile.student_id", None),
     "profile.email": ("profile.email", None),
     "profile.notes": ("profile.notes", None),
+    "ui.language": ("ui.language", {"en", "zh"}),
+    "translator.older": ("translator.older", bool),
     "learning.auto": ("learning.auto", bool),
     "learning.run_code": ("learning.run_code", bool),
     "learning.external": ("learning.external", bool),
@@ -505,6 +509,8 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "volume": cfg.pet.volume,
         },
         "executor": {"parallel_runs": cfg.executor.parallel_runs},
+        "ui": {"language": cfg.ui.language},
+        "translator": {"older": cfg.translator.older},
     }
 
 
@@ -552,6 +558,14 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             target = getattr(target, p)
         setattr(target, leaf, value if value != "" else None if leaf == "model" else value)
     ctx.save_config(cfg)
+    if "ui.language" in changes:
+        set_language(cfg.ui.language)
+        # Every window reloads what the backend words for it (pet lines, to-dos, agents).
+        conn = ctx.connect()
+        try:
+            db.record_event(conn, "language_changed", language=cfg.ui.language)
+        finally:
+            conn.close()
     return get_settings(ctx)
 
 
@@ -642,11 +656,16 @@ def documents(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
     learn = sorted((adir / "learn").glob("*.md")) if (adir / "learn").is_dir() else []
     return {
         "task": task.read_text("utf-8", errors="replace")[:MAX_DOC_CHARS] if task.is_file() else "",
-        "study": [{"name": p.name, "text": p.read_text("utf-8", errors="replace")[:MAX_DOC_CHARS]} for p in learn],
+        "study": [_study_doc(conn, aid, p) for p in learn],
         "attachments": sorted(p.name for p in (adir / "source" / "attachments").glob("*"))
         if (adir / "source" / "attachments").is_dir()
         else [],
     }
+
+
+def _study_doc(conn: sqlite3.Connection, aid: int, path: Path) -> dict[str, Any]:
+    text = path.read_text("utf-8", errors="replace")[:MAX_DOC_CHARS]
+    return {"name": path.name, "text": text, "tr": translate.document_tr(conn, f"study_doc:{path.name}", aid, text)}
 
 
 # ------------------------------------------------------------ user versions
@@ -995,6 +1014,7 @@ def _canvas_origin_conn(conn: sqlite3.Connection) -> str | None:
 
 
 def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    from linja.learning import units as learning_units
     from linja.library.catalog import CATEGORIES, folder_name
     from linja.library.sync import library_root
 
@@ -1008,7 +1028,7 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
         "WHERE u.course_id = ? ORDER BY u.position",
         (course_id,),
     ):
-        unit_names.setdefault(int(u[0]), []).append(u[1])
+        unit_names.setdefault(int(u[0]), []).append(learning_units.shown_title(u[1]))
     files = [
         {k: r[k] for k in keys}
         | {
@@ -1026,6 +1046,9 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
             "user_category": bool(r["user_category"]),
             "role": r["material_role"],  # Main's reading (ARCHITECTURE 9.1)
             "lecture": r["lecture_no"],
+            # Titles LINJA itself gave (stored in one language) follow the interface.
+            "title": relocalize(r["title"], "library.") if r["kind"] in ("syllabus", "front_page") else r["title"],
+            "location": relocalize(r["location"], "library.from_announcement"),
             # What the file really is: the title of a page or the syllabus has no extension,
             # its saved copy does (2026-11-23: "课程大纲" could not be read).
             "ext": Path(r["path"]).suffix.lower().lstrip(".") if r["path"] else "",
@@ -1073,16 +1096,19 @@ def knowledge(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
 
     _course(conn, course_id)
     chapters: dict[str, list[dict[str, Any]]] = {}
-    for r in conn.execute(
+    rows = conn.execute(
         "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) "
         "AS questions FROM knowledge_point kp WHERE kp.course_id = ? "
         "ORDER BY kp.origin = 'external', kp.chapter, kp.importance DESC, kp.title",
         (course_id,),
-    ):
+    ).fetchall()
+    trs = translate.point_translations(conn, rows)
+    for r in rows:
         # Public-course supplements are their own group (DESIGN 课程, REQUIREMENTS §4.10).
         name = r["chapter"] if r["origin"] == "course" else tr("learning.external_chapter", chapter=r["chapter"])
         chapters.setdefault(name, []).append(
             {k: r[k] for k in ("id", "title", "body", "importance", "source_hint", "questions", "updated_at", "origin")}
+            | {"tr": trs.get(int(r["id"]))}
         )
     batches = [
         dict(r)
@@ -1533,7 +1559,7 @@ def pet_quiz_question(conn: sqlite3.Connection, qid: int) -> dict[str, Any]:
         raise NotFound(f"question {qid}")
     if q["kind"] not in ("true_false", "choice"):
         raise Conflict("the pet only asks true/false and choice questions")
-    return pet.quiz_view(q)
+    return translate.add_question_tr(conn, [pet.quiz_view(q)], "question_id")[0]
 
 
 def pet_quiz(ctx: Context, conn: sqlite3.Connection, qid: int, given: str) -> dict[str, Any]:
@@ -1667,7 +1693,7 @@ def open_folder(ctx: Context, conn: sqlite3.Connection, kind: str, item_id: int,
 def agents(conn: sqlite3.Connection) -> dict[str, Any]:
     from linja import agents as agents_mod
 
-    return agents_mod.state(conn, sync_running())
+    return agents_mod.state(conn, sync_running(), translating=_TRANSLATING)
 
 
 def slide_pdf(conn: sqlite3.Connection, file_id: int) -> Path:
@@ -1934,6 +1960,31 @@ def translate_next(ctx: Context, conn: sqlite3.Connection, skip: set[int]) -> in
             db.record_event(conn, "translation_failed", "assignment", aid, error=str(err)[:200])
         return aid
     return None
+
+
+_TRANSLATING = ""  # the course whose content the Translator is on (workbench)
+
+
+def translate_content(
+    ctx: Context, conn: sqlite3.Connection, skip: frozenset[str] = frozenset()
+) -> translate.Batch | None:
+    """One batch of learning content for the Translator (ARCHITECTURE 9.2). None when
+    everything is translated. Failures are the caller's to pace (quota, no network)."""
+    global _TRANSLATING
+    cfg = ctx.load_config()
+    batch = translate.next_batch(conn, cfg.translator.older, skip)
+    if batch is None:
+        return None
+    row = conn.execute("SELECT code FROM course WHERE id = ?", (batch.course_id,)).fetchone()
+    _TRANSLATING = row["code"] if row else ""
+    try:
+        translate.run(conn, batch, lambda: ctx.backend(cfg, "translator"))
+    except Exception as err:
+        db.record_event(conn, "translation_failed", "course", batch.course_id, kind=batch.entity, error=str(err)[:200])
+        raise
+    finally:
+        _TRANSLATING = ""
+    return batch
 
 
 # ------------------------------------------------ library downloads on request
@@ -2486,9 +2537,10 @@ def unit_knowledge(conn: sqlite3.Connection, unit_id: int) -> dict[str, Any]:
         "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) "
         f"AS questions FROM knowledge_point kp WHERE kp.id IN ({marks}) ORDER BY kp.chapter, kp.id",
         kps,
-    )
+    ).fetchall()
     keys = ("id", "title", "body", "importance", "source_hint", "questions", "chapter", "origin")
-    return {"points": [{k: r[k] for k in keys} for r in rows]}
+    trs = translate.point_translations(conn, rows)
+    return {"points": [{k: r[k] for k in keys} | {"tr": trs.get(int(r["id"]))} for r in rows]}
 
 
 def unit_mistakes(conn: sqlite3.Connection, unit_id: int) -> list[dict[str, Any]]:
@@ -2534,7 +2586,6 @@ def set_file_category(conn: sqlite3.Connection, file_id: int, category: str) -> 
 def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force: bool = False) -> None:
     """Before the Coach learns a course: its subject, its material in study order, and
     descriptions of its labs. Each step falls back to rules when the model fails."""
-    from linja.i18n import t
     from linja.learning import compiler
 
     cfg = ctx.load_config()
@@ -2546,7 +2597,9 @@ def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force
     if force or compiler.needs_organizing(conn, course_id):
         compiler.organize(conn, course_id, main)
     try:
-        compiler.write_lab_briefs(conn, course_id, ctx.backend(cfg, "coach"), t("ai.output_language"))
+        compiler.write_lab_briefs(
+            conn, course_id, ctx.backend(cfg, "coach"), language_name(translate.course_language(conn, course_id))
+        )
     except Exception as err:  # noqa: BLE001 - descriptions are extra; the batch goes on
         db.record_event(conn, "lab_brief_failed", "course", course_id, error=f"{type(err).__name__}: {err}"[:300])
 
@@ -2583,7 +2636,6 @@ def course_labs(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]
 
 
 def rewrite_lab_brief(ctx: Context, course_id: int, folder: str) -> None:
-    from linja.i18n import t
     from linja.learning import compiler
 
     cfg = ctx.load_config()
@@ -2591,6 +2643,10 @@ def rewrite_lab_brief(ctx: Context, course_id: int, folder: str) -> None:
         ctx,
         f"linja-lab-{course_id}",
         lambda c: compiler.write_lab_briefs(
-            c, course_id, ctx.backend(cfg, "coach"), t("ai.output_language"), only=folder
+            c,
+            course_id,
+            ctx.backend(cfg, "coach"),
+            language_name(translate.course_language(c, course_id)),
+            only=folder,
         ),
     )

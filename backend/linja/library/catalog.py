@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import PurePath
 
-from linja.i18n import t
+from linja.i18n import disk
 from linja.workspace.paths import safe_filename
 
 # Bumped when the name rules change, so existing libraries are sorted again once.
@@ -26,7 +26,7 @@ _BY_KIND = {"announcement": "syllabus", "syllabus": "syllabus", "front_page": "s
 
 def folder_name(category: str) -> str:
     """User-facing folder name, from the i18n file (AGENTS.md: user copy in i18n)."""
-    return t(f"library.category.{category}")
+    return disk(f"library.category.{category}")
 
 
 # REQUIREMENTS §4.9 名字说了算 (owner, 2026-11-21): most files say what they are in their
@@ -96,7 +96,7 @@ def subfolder(category: str, kind: str, location: str) -> PurePath:
     """Where inside the category folder a file goes: announcements get their own
     folder; labs keep the Canvas folder path so code stays runnable."""
     if kind == "announcement":
-        return PurePath(t("library.announcements_dir"))
+        return PurePath(disk("library.announcements_dir"))
     # Labs keep their folders so code runs; "other" keeps them because when LINJA cannot
     # tell what a file is, the teacher's own arrangement is the best order (owner, 2026-11-17).
     if category == "other" and location and "·" not in location:

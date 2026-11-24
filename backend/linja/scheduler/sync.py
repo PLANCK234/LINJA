@@ -20,7 +20,7 @@ from typing import Any
 from linja.core import activity, todos
 from linja.core.db import record_event, utcnow
 from linja.core.states import State, transition
-from linja.i18n import t
+from linja.i18n import disk, t
 from linja.library.sync import Classifier, sync_library
 from linja.settings.config import TriggerMode
 from linja.sources import html_text
@@ -65,17 +65,17 @@ def render_assignment_md(a: dict[str, Any], course_code: str, text: str) -> str:
     lines = [
         f"# {a.get('name', '')}",
         "",
-        f"- {t('assignment.md.course')}: {course_code}",
-        f"- {t('assignment.md.due')}: {a.get('due_at') or t('assignment.md.none')}",
-        f"- {t('assignment.md.lock')}: {a.get('lock_at') or t('assignment.md.none')}",
-        f"- {t('assignment.md.types')}: {', '.join(a.get('submission_types') or []) or t('assignment.md.none')}",
-        f"- {t('assignment.md.attempts')}: "
-        + (t("assignment.md.unlimited") if attempts in (-1, None) else str(attempts)),
-        f"- {t('assignment.md.url')}: {a.get('html_url') or ''}",
+        f"- {disk('assignment.md.course')}: {course_code}",
+        f"- {disk('assignment.md.due')}: {a.get('due_at') or disk('assignment.md.none')}",
+        f"- {disk('assignment.md.lock')}: {a.get('lock_at') or disk('assignment.md.none')}",
+        f"- {disk('assignment.md.types')}: {', '.join(a.get('submission_types') or []) or disk('assignment.md.none')}",
+        f"- {disk('assignment.md.attempts')}: "
+        + (disk("assignment.md.unlimited") if attempts in (-1, None) else str(attempts)),
+        f"- {disk('assignment.md.url')}: {a.get('html_url') or ''}",
         "",
-        f"## {t('assignment.md.description')}",
+        f"## {disk('assignment.md.description')}",
         "",
-        text or t("assignment.md.empty"),
+        text or disk("assignment.md.empty"),
         "",
     ]
     return "\n".join(lines)
@@ -201,7 +201,7 @@ def _rule_todos(conn: sqlite3.Connection, assignment_id: int, types: list[str], 
             todos.NewTodo(
                 todos.Kind.EXTERNAL_PLATFORM,
                 "blocking",
-                t("todo.external_platform", links=", ".join(ext_links) or t("assignment.md.none")),
+                t("todo.external_platform", links=", ".join(ext_links) or disk("assignment.md.none")),
             ),
             assignment_id,
             dedupe=True,

@@ -25,6 +25,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from linja.core.db import record_event, utcnow
+from linja.i18n import relocalize
+from linja.learning import translate
 
 INTERVAL_DAYS = (1, 2, 4, 7, 15)
 GRADUATE_STREAK = 3
@@ -450,11 +452,12 @@ def view(conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
         if a is not None:
             q["attempt"] = _attempt_view(a, reveal)
         questions.append(q)
+    translate.add_question_tr(conn, questions)
     return {
         "id": p["id"],
         "kind": p["kind"],
         "course_id": p["course_id"],
-        "title": p["title"],
+        "title": relocalize(relocalize(p["title"], "pet.say.quizTitle"), "learning.week_"),
         "time_limit_min": p["time_limit_min"],
         "started_at": p["started_at"],
         "finished_at": p["finished_at"],
@@ -489,7 +492,7 @@ def record(
         raise PracticeError("question already answered")
     q = conn.execute("SELECT * FROM question WHERE id = ?", (qid,)).fetchone()
     extra = _extra(q)
-    accept = [str(a) for a in extra.get("accept", [])]
+    accept = [str(a) for a in extra.get("accept", [])] + translate.accepted_answer(conn, q)
     score: float | None
     correct: int | None
     if q["kind"] in OBJECTIVE:
@@ -673,7 +676,7 @@ def mistakes(conn: sqlite3.Connection, course_id: int | None = None) -> list[dic
             "analysis": r["cause_analysis"],
         }
         out.append(q)
-    return out
+    return translate.add_question_tr(conn, out)
 
 
 def summary(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any]:

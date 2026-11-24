@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { CourseWorkspacePage } from "./pages/CourseWorkspace";
 import { PetGallery } from "./pages/PetGallery";
 import { NavIcon } from "./components/NavIcon";
-import { t } from "./i18n";
+import { LangSwitch } from "./components/LangSwitch";
+import { applyLang, t, useLang } from "./i18n";
 import { AssignmentDetailPage } from "./pages/AssignmentDetail";
 import { AssignmentsPage } from "./pages/Assignments";
 import { CoursesPage } from "./pages/Courses";
@@ -56,10 +57,17 @@ function homeOf(): string | null {
 
 export function App() {
   const route = useRoute();
+  useLang(); // everything below re-renders when the language changes
   // null = unknown yet; the wizard shows only when the backend says setup is not done.
   const [onboarded, setOnboarded] = useState<boolean | null>(null);
   useEffect(() => {
-    api.settings().then((s) => setOnboarded(s.onboarded), () => setOnboarded(true));
+    api.settings().then(
+      (s) => {
+        setOnboarded(s.onboarded);
+        applyLang(s.ui.language); // the backend's choice wins over what this browser remembers
+      },
+      () => setOnboarded(true),
+    );
   }, []);
   const detail = route.match(/^\/assignments\/(\d+)$/);
   // The pet's quiz window: a plain page, no navigation (DESIGN §6, 2026-11-23).
@@ -90,6 +98,7 @@ export function App() {
   if (onboarded === false)
     return (
       <main className="content">
+        <LangSwitch />
         <WelcomePage onDone={() => setOnboarded(true)} />
       </main>
     );
@@ -111,6 +120,7 @@ export function App() {
         <span className="nav-brand">
           LINJA
         </span>
+        <LangSwitch />
         {NAV.map((n) => (
           <a key={n.href} href={n.href} aria-current={n.match(route) ? "page" : undefined}>
             <NavIcon name={n.key} />

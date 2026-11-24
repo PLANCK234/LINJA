@@ -12,10 +12,11 @@ import sqlite3
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from linja.core import activity
 from linja.core.db import record_event, utcnow
-from linja.i18n import t
+from linja.i18n import DISK_LOCALE, relocalize, t
 
 
 class Kind(StrEnum):
@@ -57,18 +58,21 @@ def add(
     """Insert a TODO. With ``dedupe``, an identical open TODO is not repeated."""
     if todo.level not in ("blocking", "info"):
         raise ValueError(f"bad level {todo.level}")
+    # Stored in one language whatever the student reads now, so switching the language
+    # neither repeats a to-do nor changes its identity; shown through ``shown()``.
+    body = relocalize(todo.body, "todo.", DISK_LOCALE)
     if dedupe:
         row = conn.execute(
             "SELECT id FROM todo WHERE status = 'open' AND kind = ? AND body = ? "
             "AND assignment_id IS ? AND IFNULL(excerpt, '') = IFNULL(?, '')",
-            (todo.kind, todo.body, assignment_id, todo.excerpt),
+            (todo.kind, body, assignment_id, todo.excerpt),
         ).fetchone()
         if row:
             return None
     cur = conn.execute(
         "INSERT INTO todo (assignment_id, run_id, kind, level, body, excerpt, source_ref, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (assignment_id, run_id, todo.kind, todo.level, todo.body, todo.excerpt, todo.source_ref, utcnow()),
+        (assignment_id, run_id, todo.kind, todo.level, body, todo.excerpt, todo.source_ref, utcnow()),
     )
     todo_id = int(cur.lastrowid or 0)
     record_event(conn, "todo_added", "todo", todo_id, kind=todo.kind, level=todo.level, assignment_id=assignment_id)
@@ -126,6 +130,11 @@ def open_todos(
     return list(conn.execute(sql, params))
 
 
+def shown(row: sqlite3.Row) -> dict[str, Any]:
+    """A to-do as the student reads it now."""
+    return {**dict(row), "body": relocalize(row["body"], "todo.")}
+
+
 def render_markdown(title: str, todos: list[sqlite3.Row]) -> str:
     lines = [f"# {t('todo.md.title', title=title)}", ""]
     if not todos:
@@ -137,7 +146,7 @@ def render_markdown(title: str, todos: list[sqlite3.Row]) -> str:
             continue
         lines += [f"## {t(f'todo.level.{level}')}", ""]
         for row in group:
-            lines.append(f"- [ ] {row['body']}")
+            lines.append(f"- [ ] {shown(row)['body']}")
             if row["excerpt"]:
                 # Verbatim course text, quoted and attributed, with no commentary (DESIGN.md §5).
                 for ex_line in str(row["excerpt"]).splitlines():

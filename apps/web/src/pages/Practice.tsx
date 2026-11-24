@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { api, type AnswerInput, type Practice, type Question } from "../api";
 import { AgentFace } from "../components/AgentFace";
 import { asMath, Rich } from "../components/Rich";
+import { questionShown } from "../question";
 import { t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
@@ -168,7 +169,9 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
       {finished && <Summary p={data} />}
 
       <ol className="sheet">
-        {questions.map((q, i) => (
+        {questions.map((q, i) => {
+          const shown = questionShown(q);
+          return (
           <li
             key={q.id}
             ref={(el) => {
@@ -184,14 +187,14 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
                 <span className="tag">{t(`practice.type.${q.kind}`)}</span>
               </span>
               <span className="muted small">
-                {q.point}
+                {shown.point}
                 {q.origin === "external" ? ` · ${t("practice.external")}` : ""}
               </span>
             </div>
             {q.kind === "fill" && !q.attempt && !finished ? (
               <FillStem q={q} value={draftOf(q)} onChange={(v) => setDraft(q.id, v)} onEnter={() => checkOne(q, i)} />
             ) : (
-              <Rich className="question-stem" text={q.stem} />
+              <Rich className="question-stem" text={shown.stem} />
             )}
             {q.code?.example && <Rich className="code-example" text={"```" + q.code.language + "\n" + q.code.example + "\n```"} />}
             {!(q.kind === "fill" && !q.attempt && !finished) && (
@@ -214,7 +217,8 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
             )}
             {q.attempt && <Outcome q={q} mock={mock && !finished} />}
           </li>
-        ))}
+          );
+        })}
       </ol>
 
       {problem && <p role="status">{t("error.generic", { detail: problem })}</p>}
@@ -272,7 +276,7 @@ export function fillPieces(stem: string): { pieces: StemPiece[]; inMath: number[
 
 /** The blanks of a fill-in question are inputs inside the sentence. */
 function FillStem({ q, value, onChange, onEnter }: { q: Question; value: string; onChange: (v: string) => void; onEnter: () => void }) {
-  const { pieces, inMath, count } = fillPieces(q.stem);
+  const { pieces, inMath, count } = fillPieces(questionShown(q).stem);
   const values = value.split(" | ");
   const set = (n: number, v: string) => {
     const next = Array.from({ length: count }, (_, i) => (i === n ? v : values[i] ?? ""));
@@ -355,7 +359,7 @@ function AnswerArea({
             <li key={o}>
               <button className={`option ${cls}`} type="button" aria-pressed={chosen} disabled={locked} onClick={() => onChange(o)}>
                 <span className="option-key">{i + 1}</span>
-                <Rich className="inline" text={o} />
+                <Rich className="inline" text={questionShown(q).shownOptions[i] ?? o} />
                 {chosen && <span aria-hidden="true">✓</span>}
               </button>
             </li>
@@ -373,7 +377,7 @@ function AnswerArea({
           placeholder={t("practice.tfHint")}
           value={value === "true" ? t("practice.tf.true") : value === "false" ? t("practice.tf.false") : value}
           disabled={locked}
-          maxLength={4}
+          maxLength={8}
           onChange={(e) => {
             // Only t / f (1 / 2, 对 / 错) mean anything here: the last key typed decides, any
             // other key is ignored, and clearing the box clears the answer.
@@ -460,6 +464,7 @@ function Outcome({ q, mock }: { q: Question; mock: boolean }) {
   if (a.correct === null) {
     return <p className="muted">{a.check_failed ? t("practice.checkFailed") : t("practice.ungraded")}</p>;
   }
+  const shown = questionShown(q);
   const verdict = a.error_type === "unanswered" ? "unanswered" : a.correct ? "right" : "wrong";
   return (
     <div className={`feedback ${a.correct ? "is-right" : "is-wrong"}`}>
@@ -483,7 +488,7 @@ function Outcome({ q, mock }: { q: Question; mock: boolean }) {
         </div>
       )}
       {q.answer !== undefined && q.kind !== "code" && (
-        <Rich text={t("practice.modelAnswer", { answer: q.kind === "true_false" ? t(`practice.tf.${q.answer}`) : asMath(q.answer) })} />
+        <Rich text={t("practice.modelAnswer", { answer: q.kind === "true_false" ? t(`practice.tf.${q.answer}`) : asMath(shown.shownAnswer ?? q.answer) })} />
       )}
       {q.code?.solution && (
         <details>
@@ -491,7 +496,7 @@ function Outcome({ q, mock }: { q: Question; mock: boolean }) {
           <Rich text={"```" + (q.code.language || "") + "\n" + q.code.solution + "\n```"} />
         </details>
       )}
-      {q.explanation && <Rich className="muted" text={q.explanation} />}
+      {shown.explanation && <Rich className="muted" text={shown.explanation} />}
     </div>
   );
 }

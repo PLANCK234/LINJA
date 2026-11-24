@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 
 from linja import services
 from linja.core import activity
@@ -28,6 +29,9 @@ log = logging.getLogger(__name__)
 LEARNING_OFFSET = 1_000_000
 TRANSLATION_OFFSET = 2_000_000
 WEEKLY_OFFSET = 3_000_000
+CONTENT_OFFSET = 4_000_000
+CONTENT_IDLE_S = 60.0
+CONTENT_RETRY_S = 1800.0
 MAX_PARALLEL_RUNS = 4
 
 
@@ -42,6 +46,7 @@ class Executor:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._translation_failed: set[int] = set()
+        self._content_next = 0.0  # when to look for learning content to translate again
 
     # ------------------------------------------------------------ one step
 
@@ -116,10 +121,12 @@ class Executor:
                 if pack is not None:
                     services.run_weekly_pack(self.ctx, conn, int(pack["id"]))
                     return -WEEKLY_OFFSET - int(pack["id"])
-                # Lowest priority: Chinese versions of assignment briefs, ahead of time.
+                # Lowest priority: translations ahead of time, assignment briefs first.
                 if self.ctx.load_config().translate_ahead:
                     done = services.translate_next(self.ctx, conn, self._translation_failed)
-                    return -TRANSLATION_OFFSET - done if done else None
+                    if done:
+                        return -TRANSLATION_OFFSET - done
+                    return self._translate_content(conn)
                 return None
             finally:
                 lock.release()
@@ -129,6 +136,22 @@ class Executor:
             return None
         finally:
             conn.close()
+
+    def _translate_content(self, conn: sqlite3.Connection) -> int | None:
+        """Learning content, after the briefs. Looking through everything costs some time,
+        so an idle lane looks once a minute, and half an hour after a failure (quota)."""
+        if time.monotonic() < self._content_next:
+            return None
+        try:
+            batch = services.translate_content(self.ctx, conn)
+        except Exception:  # recorded as translation_failed; tried again later
+            log.warning("content translation failed", exc_info=True)
+            self._content_next = time.monotonic() + CONTENT_RETRY_S
+            return None
+        if batch is None:
+            self._content_next = time.monotonic() + CONTENT_IDLE_S
+            return None
+        return -CONTENT_OFFSET - batch.items[0][0]
 
     @staticmethod
     def _failed(conn: sqlite3.Connection, lane: str, err: Exception) -> None:

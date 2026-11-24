@@ -190,6 +190,23 @@ class PetSettings:
     volume: int = 60  # 20 | 40 | 60 | 80 | 100
 
 
+DEFAULT_LANGUAGE = "en"
+
+
+@dataclass
+class UiSettings:
+    """The language of the interface and of everything LINJA says (owner, 2026-11-23)."""
+
+    language: str = field(default_factory=lambda: DEFAULT_LANGUAGE)  # en | zh
+
+
+@dataclass
+class TranslatorSettings:
+    # Chinese content made before 2026-11-23 is translated into English only on request: it
+    # costs a lot of quota.
+    older: bool = False
+
+
 PET_CHARACTERS = ("berry", "tide")
 
 
@@ -218,6 +235,8 @@ class Config:
     profile: Profile = field(default_factory=Profile)
     pet: PetSettings = field(default_factory=PetSettings)
     executor: ExecutorSettings = field(default_factory=ExecutorSettings)
+    ui: UiSettings = field(default_factory=UiSettings)
+    translator: TranslatorSettings = field(default_factory=TranslatorSettings)
 
     @property
     def workspace_path(self) -> Path:
@@ -248,6 +267,8 @@ def load() -> Config:
         profile=Profile(**raw.get("profile", {})),
         pet=_pet_settings(raw.get("pet", {})),
         executor=ExecutorSettings(**raw.get("executor", {})),
+        ui=UiSettings(**raw.get("ui", {})),
+        translator=TranslatorSettings(**raw.get("translator", {})),
     )
 
 

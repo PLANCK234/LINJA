@@ -17,7 +17,7 @@ from linja.backends.cli_codex import CodexBackend
 from linja.core import db, todos
 from linja.core.locks import LockBusy, assignment_lock, take_solver_slot
 from linja.core.states import STARTABLE, State, TransitionError
-from linja.i18n import t
+from linja.i18n import set_language, t
 from linja.packs import loader
 from linja.roles.orchestrator import Orchestrator, recover_interrupted
 from linja.scheduler.sync import SyncAuthError
@@ -292,7 +292,7 @@ def cmd_todo(args: argparse.Namespace) -> int:
         where = f"{r['course_code']} {r['assignment_title']}" if r["assignment_title"] else t("cli.todo_global")
         level = t(f"todo.level.{r['level']}")
         _out(f"[{r['id']}] {level} | {where} | {local_time(r['due_at'])}")
-        _out(f"    {r['body']}")
+        _out(f"    {todos.shown(r)['body']}")
         if r["excerpt"]:
             for line in str(r["excerpt"]).splitlines():
                 _out(f"    > {line}")
@@ -417,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         # the legacy Windows code page, which cannot encode Chinese.
         if hasattr(stream, "reconfigure") and not stream.isatty():
             stream.reconfigure(encoding="utf-8", errors="replace")
+    set_language(cfgmod.load().ui.language)
     args = build_parser().parse_args(argv)
     try:
         return int(args.fn(args))

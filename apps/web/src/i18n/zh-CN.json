@@ -577,5 +577,15 @@
   "library.labBriefQueued": "Coach 在写，稍后刷新",
   "role.translator": "Translator",
   "roles.duty.translator": "提前把内容翻译成中文",
-  "work.action.review": "交给批改（旧流程）"
+  "work.action.review": "交给批改（旧流程）",
+  "library.category.syllabus": "课程大纲",
+  "library.category.slides": "课件",
+  "library.category.other": "其他资源",
+  "lang.label": "语言",
+  "lang.toEn": "Switch to English",
+  "lang.toZh": "切换到中文",
+  "lang.translating": "还没翻译好，先显示原文",
+  "settings.language": "语言",
+  "settings.translateOlder": "把已有的中文内容也翻译成英文",
+  "settings.translateOlderHint": "之前做好的知识点和题目是中文的。全部翻译很费 AI 额度，所以默认不翻。新内容不受影响，都会翻译。"
 }

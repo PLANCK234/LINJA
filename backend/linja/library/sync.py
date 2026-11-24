@@ -23,7 +23,7 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from linja.core.db import record_event, utcnow
-from linja.i18n import t
+from linja.i18n import disk
 from linja.library.catalog import CATEGORIES, classify_by_rule, fallback_category, folder_name, subfolder
 from linja.sources import html_text
 from linja.sources.canvas_api import CanvasClient, CanvasError, ErrorKind
@@ -69,7 +69,7 @@ class Item:
 
 
 def library_root(course_dir: Path) -> Path:
-    return course_dir / t("library.root")
+    return course_dir / disk("library.root")
 
 
 def _optional(report: LibraryReport, label: str, fn: Callable[[], Any]) -> Any:
@@ -142,9 +142,9 @@ class _Collector:
     def collect(self, course_raw: dict[str, Any], assignments: list[dict[str, Any]], now: datetime) -> None:
         c, ext, rep = self.client, self.ext, self.report
         info = _optional(rep, "syllabus", lambda: c.course_with_syllabus(ext)) or {}
-        self.body("syllabus", "syllabus", t("library.syllabus_title"), info.get("syllabus_body") or "")
+        self.body("syllabus", "syllabus", disk("library.syllabus_title"), info.get("syllabus_body") or "")
         front = _optional(rep, "front_page", lambda: c.front_page(ext)) or {}
-        self.body("front_page", "front_page", t("library.front_page_title"), front.get("body") or "")
+        self.body("front_page", "front_page", disk("library.front_page_title"), front.get("body") or "")
 
         start = course_raw.get("start_at") or (now - timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
         end = (now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -153,7 +153,7 @@ class _Collector:
             title = f"{day} {a.get('title') or ''}".strip()
             self.body("announcement", str(a.get("id")), title, a.get("message") or "", updated=a.get("posted_at"))
             for att in a.get("attachments") or []:
-                self.add(_file_item("file", att, t("library.from_announcement", title=title), self.max_bytes))
+                self.add(_file_item("file", att, disk("library.from_announcement", title=title), self.max_bytes))
 
         folders = {
             f.get("id"): str(f.get("full_name") or "") for f in _optional(rep, "folders", lambda: c.folders(ext)) or []
@@ -713,7 +713,7 @@ def write_index(conn: sqlite3.Connection, cdir: Path, course_id: int) -> None:
     ]
     (cdir / "_course").mkdir(parents=True, exist_ok=True)
     (cdir / "_course" / INDEX_FILE).write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
-    lines = [f"# {t('library.manifest.title')}", ""]
+    lines = [f"# {disk('library.manifest.title')}", ""]
     for cat in CATEGORIES:
         group = [e for e in entries if e["category"] == cat]
         if not group:
@@ -721,13 +721,13 @@ def write_index(conn: sqlite3.Connection, cdir: Path, course_id: int) -> None:
         lines += [f"## {folder_name(cat)}", ""]
         for e in group:
             if e["skipped"]:
-                lines.append(f"- {e['title']} ({t('library.skipped.' + str(e['skipped']))})")
+                lines.append(f"- {e['title']} ({disk('library.skipped.' + str(e['skipped']))})")
             else:
                 lines.append(f"- {e['title']}")
         lines.append("")
     lib = library_root(cdir)
     lib.mkdir(parents=True, exist_ok=True)
-    (lib / t("library.manifest.file")).write_text("\n".join(lines), encoding="utf-8")
+    (lib / disk("library.manifest.file")).write_text("\n".join(lines), encoding="utf-8")
 
 
 def read_index(course_dir: Path) -> list[dict[str, Any]]:

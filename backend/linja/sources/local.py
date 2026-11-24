@@ -18,7 +18,7 @@ from pathlib import Path
 from linja.core import todos
 from linja.core.db import record_event, utcnow
 from linja.core.states import State, transition
-from linja.i18n import t
+from linja.i18n import disk, t
 from linja.settings.config import TriggerMode
 from linja.workspace import paths
 
@@ -78,13 +78,13 @@ def add_assignment(
     lines = [
         f"# {title}",
         "",
-        f"- {t('assignment.md.course')}: {course['code']}",
-        f"- {t('assignment.md.due')}: {due_at or t('assignment.md.none')}",
-        f"- {t('assignment.md.types')}: {t('assignment.md.local')}",
+        f"- {disk('assignment.md.course')}: {course['code']}",
+        f"- {disk('assignment.md.due')}: {due_at or disk('assignment.md.none')}",
+        f"- {disk('assignment.md.types')}: {disk('assignment.md.local')}",
         "",
-        f"## {t('assignment.md.description')}",
+        f"## {disk('assignment.md.description')}",
         "",
-        text.strip() or t("assignment.md.empty"),
+        text.strip() or disk("assignment.md.empty"),
         "",
     ]
     (src / "assignment.md").write_text("\n".join(lines), encoding="utf-8")

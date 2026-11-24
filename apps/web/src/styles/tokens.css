@@ -65,6 +65,8 @@
   --card-min-width: 260px;
   --answer-min-height: 120px;
   --field-width: 12rem;
+  --lang-width: 84px;
+  --lang-height: 34px;
 
   /* The four agents' signature colours (DESIGN §2 exception): characters only. */
   --agent-main: #5b7cfa;

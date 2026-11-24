@@ -23,7 +23,7 @@ from typing import Any
 from linja import prompts
 from linja.backends import ChatBackend
 from linja.core.db import record_event, utcnow
-from linja.learning import units
+from linja.learning import translate, units
 from linja.library.sync import text_of
 
 log = logging.getLogger(__name__)
@@ -255,6 +255,11 @@ def write_lab_briefs(
 
 def lab_briefs(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
     return [
-        {"folder": r["folder"], "body": r["body"], "created_at": r["created_at"]}
+        {
+            "folder": r["folder"],
+            "body": r["body"],
+            "created_at": r["created_at"],
+            "tr": translate.document_tr(conn, "lab_brief", int(r["id"]), r["body"]),
+        }
         for r in conn.execute("SELECT * FROM lab_brief WHERE course_id = ? ORDER BY folder", (course_id,))
     ]

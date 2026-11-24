@@ -1,7 +1,7 @@
 import { Rich } from "./Rich";
 import { useEffect, useState } from "react";
 import { api, type Brief } from "../api";
-import { localTime, t } from "../i18n";
+import { localTime, t, useLang } from "../i18n";
 import { useData } from "../useData";
 import { AgentFace } from "./AgentFace";
 import { openFile } from "../viewer";
@@ -12,13 +12,19 @@ import { OpenFolder } from "./OpenFolder";
  * folders for the attachments and the AI's versions. */
 export function AssignmentBrief({ id }: { id: number }) {
   const { data, reload } = useData(() => api.brief(id), [id]);
-  const [lang, setLang] = useState<"en" | "zh">("en");
+  const global = useLang();
+  // Follows the interface; the two buttons look at the other version of this text only.
+  const [chosen, setChosen] = useState<"en" | "zh" | null>(null);
+  const lang = chosen ?? global;
+  useEffect(() => {
+    setChosen(null);
+  }, [global]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   if (!data) return <p className="loading">{t("loading")}</p>;
 
   const toChinese = () => {
-    setLang("zh");
+    setChosen("zh");
     if (data.zh || busy) return;
     setBusy(true);
     setProblem(null);
@@ -28,7 +34,7 @@ export function AssignmentBrief({ id }: { id: number }) {
       .catch((e: unknown) => setProblem(t("brief.translateFailed", { detail: e instanceof Error ? e.message : String(e) })))
       .finally(() => setBusy(false));
   };
-  const shown = lang === "zh" ? data.zh : data.en;
+  const shown = lang === "zh" ? (data.zh ?? data.en) : data.en;
 
   return (
     <div className="stack">
@@ -37,7 +43,7 @@ export function AssignmentBrief({ id }: { id: number }) {
         <div className="card-row">
           <span className="muted small">{t("brief.highlightHint")}</span>
           <div className="segmented" role="group" aria-label={t("brief.language")}>
-            <button type="button" aria-pressed={lang === "en"} onClick={() => setLang("en")}>
+            <button type="button" aria-pressed={lang === "en"} onClick={() => setChosen("en")}>
               EN
             </button>
             <button type="button" aria-pressed={lang === "zh"} onClick={toChinese}>
@@ -45,9 +51,9 @@ export function AssignmentBrief({ id }: { id: number }) {
             </button>
           </div>
         </div>
-        {lang === "zh" && !data.zh ? (
+        {lang === "zh" && !data.zh && (chosen === "zh" || busy) ? (
           <div className="translating">
-            <AgentFace role="coach" mood={busy ? "working" : "idle"} size={40} />
+            <AgentFace role="translator" mood={busy ? "working" : "idle"} size={40} />
             <span>{problem ?? t("brief.translating")}</span>
           </div>
         ) : (

@@ -22,7 +22,8 @@ from typing import Any
 
 from linja.core import activity
 from linja.core.states import IN_PROGRESS
-from linja.i18n import t
+from linja.i18n import language, t
+from linja.learning import translate
 
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -307,9 +308,14 @@ def _tip(conn: sqlite3.Connection, now: datetime, rng: random.Random) -> dict[st
     ]
     kp = rng.choices(pool, weights=weights, k=1)[0]
     _mark(conn, f"pet:tip:{kp['id']}", now)
+    title, body = kp["title"], kp["body"]
+    full = conn.execute("SELECT * FROM knowledge_point WHERE id = ?", (kp["id"],)).fetchall()
+    tr = translate.point_translations(conn, full).get(int(kp["id"]))
+    if tr and tr["lang"] == language():
+        title, body = tr["title"], tr["body"]
     return _line(
         "tip",
-        t("pet.say.tip", title=kp["title"], gist=gist(kp["body"])),
+        t("pet.say.tip", title=title, gist=gist(body)),
         [{"label": t("pet.say.more"), "href": f"#/courses/{kp['course_id']}"}],
     )
 
@@ -329,7 +335,8 @@ def _quiz(conn: sqlite3.Connection, now: datetime, rng: random.Random) -> dict[s
     if not pool:
         return None
     q = rng.choice(pool)
-    return _line("quiz", t("pet.say.quiz"), quiz=quiz_view(q))
+    quiz = translate.add_question_tr(conn, [quiz_view(q)], "question_id")[0]
+    return _line("quiz", t("pet.say.quiz"), quiz=quiz)
 
 
 def quiz_view(q: sqlite3.Row) -> dict[str, Any]:

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Rich } from "../components/Rich";
+import { questionShown } from "../question";
 import { t } from "../i18n";
 import { useData } from "../useData";
 
@@ -45,11 +46,12 @@ export function PetQuizPage({ id }: { id: number }) {
 
   if (error) return <p className="quiz-window muted">{error}</p>;
   if (!data) return null;
-  const label = (o: string) => (data.kind === "true_false" ? t(`practice.tf.${o}`) : o);
+  const shown = questionShown(data);
+  const label = (o: string) => (data.kind === "true_false" ? t(`practice.tf.${o}`) : (shown.shownOptions[data.options.indexOf(o)] ?? o));
   return (
     <main className="quiz-window">
       <p className="muted small">{t("pet.quiz.title")}</p>
-      <Rich className="quiz-window-stem" text={data.stem} />
+      <Rich className="quiz-window-stem" text={shown.stem} />
       <div className={data.kind === "true_false" ? "quiz-window-tf" : "quiz-window-options"} role="group">
         {data.options.map((o, i) => {
           const state = !answered ? "" : o === answered.answer ? " is-right" : o === chosen ? " is-wrong" : " is-dim";

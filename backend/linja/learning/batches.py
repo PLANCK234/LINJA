@@ -26,8 +26,8 @@ from typing import Any
 from linja import prompts
 from linja.backends import ChatBackend, Usage
 from linja.core.db import record_event, utcnow
-from linja.i18n import t
-from linja.learning import practice, runner
+from linja.i18n import disk, language_name
+from linja.learning import practice, runner, translate
 from linja.library.catalog import CATEGORIES
 from linja.library.sync import text_of
 from linja.roles import coach
@@ -169,7 +169,7 @@ def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -
         if isinstance(i, str) and not i.isdigit():
             p = Path(i)
             if p.is_file():
-                out.append(_Piece(t("learning.study_source", name=p.parent.parent.name), p.read_text("utf-8")))
+                out.append(_Piece(disk("learning.study_source", name=p.parent.parent.name), p.read_text("utf-8")))
     out.sort(key=lambda x: x.order)
     return out
 
@@ -183,7 +183,7 @@ def _external(conn: sqlite3.Connection, course: sqlite3.Row, ids: list[int]) -> 
     ):
         text = external_text(Path(course["dir"]), int(r["id"]))
         if text.strip():
-            label = t("learning.external_source", course=r["course_name"], title=r["title"] or r["url"])
+            label = disk("learning.external_source", course=r["course_name"], title=r["title"] or r["url"])
             out.append(_Piece(label, text, ext_id=int(r["id"]), order=99))
     return out
 
@@ -322,10 +322,10 @@ def run_batch(
     learned) before the next. The batch never pauses for assignments: learning has its
     own executor lane (ARCHITECTURE §11, owner 2026-11-19). ``scratch``: where code
     questions are checked against their own tests; None leaves them unverified."""
-    language = language or t("ai.output_language")
     batch = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
     course = conn.execute("SELECT * FROM course WHERE id = ?", (batch["course_id"],)).fetchone()
     course_id = int(course["id"])
+    language = language or language_name(translate.course_language(conn, course_id))
     conn.execute("UPDATE learning_batch SET status = 'running' WHERE id = ?", (batch_id,))
     record_event(conn, "learning_started", "course", course_id, batch=batch_id)
     budget = _Budget(max_tokens)
@@ -681,7 +681,7 @@ def write_knowledge_files(conn: sqlite3.Connection, course: sqlite3.Row) -> None
     """``<course>/知识库/<chapter>.md``: generated, regenerated after every batch (like
     TODO.md). Students keep their own notes elsewhere; this folder is LINJA's view.
     Public-course supplements get files of their own, marked as such."""
-    root = Path(course["dir"]) / t("learning.root")
+    root = Path(course["dir"]) / disk("learning.root")
     points = conn.execute(
         "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) AS nq "
         "FROM knowledge_point kp WHERE kp.course_id = ? ORDER BY kp.chapter, kp.importance DESC, kp.title",
@@ -692,15 +692,15 @@ def write_knowledge_files(conn: sqlite3.Connection, course: sqlite3.Row) -> None
     root.mkdir(parents=True, exist_ok=True)
     chapters: dict[str, list[sqlite3.Row]] = {}
     for p in points:
-        name = p["chapter"] or t("learning.no_chapter")
+        name = p["chapter"] or disk("learning.no_chapter")
         if p["origin"] == "external":
-            name = t("learning.external_chapter", chapter=name)
+            name = disk("learning.external_chapter", chapter=name)
         chapters.setdefault(name, []).append(p)
     for chapter, group in chapters.items():
         lines = [f"# {chapter}", ""]
         for p in group:
             lines += [f"## {p['title']}", "", p["body"].strip(), ""]
-            lines.append(f"> {t('learning.md.source', source=p['source_hint'] or '-', n=p['nq'])}")
+            lines.append(f"> {disk('learning.md.source', source=p['source_hint'] or '-', n=p['nq'])}")
             lines.append("")
         (root / f"{paths.safe_filename(chapter)}.md").write_text("\n".join(lines), encoding="utf-8")
 

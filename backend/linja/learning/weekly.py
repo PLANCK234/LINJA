@@ -17,8 +17,8 @@ from typing import Any
 
 from linja.backends import ChatBackend
 from linja.core.db import record_event, utcnow
-from linja.i18n import t
-from linja.learning import practice
+from linja.i18n import DISK_LOCALE, disk, language_name, locale_of, t
+from linja.learning import practice, translate
 from linja.roles import coach
 from linja.workspace import paths
 
@@ -56,11 +56,11 @@ def week_no(course: sqlite3.Row, monday: date, tz: tzinfo | None = None) -> int 
     return n if 1 <= n <= 40 else None
 
 
-def label(course: sqlite3.Row, monday: date, tz: tzinfo | None = None) -> str:
+def label(course: sqlite3.Row, monday: date, tz: tzinfo | None = None, locale: str | None = None) -> str:
     n = week_no(course, monday, tz)
     if n is not None:
-        return t("learning.week_n", n=n)
-    return t("learning.week_of", start=monday.isoformat(), end=(monday + timedelta(days=6)).isoformat())
+        return t("learning.week_n", locale, n=n)
+    return t("learning.week_of", locale, start=monday.isoformat(), end=(monday + timedelta(days=6)).isoformat())
 
 
 def ensure_current(conn: sqlite3.Connection, now: datetime, tz: tzinfo | None = None) -> list[int]:
@@ -211,7 +211,6 @@ def run_pack(
     tz: tzinfo | None = None,
 ) -> sqlite3.Row:
     now = now or datetime.now(UTC)
-    language = language or t("ai.output_language")
     pack = conn.execute("SELECT * FROM weekly_pack WHERE id = ?", (pack_id,)).fetchone()
     course = conn.execute("SELECT * FROM course WHERE id = ?", (pack["course_id"],)).fetchone()
     cid = int(course["id"])
@@ -219,16 +218,19 @@ def run_pack(
     conn.execute(
         "UPDATE weekly_pack SET status = 'running', week_no = ? WHERE id = ?", (week_no(course, monday, tz), pack_id)
     )
-    name = label(course, monday, tz)
+    lang = translate.course_language(conn, cid)
+    language = language or language_name(lang)
+    name = label(course, monday, tz, locale_of(lang))
     try:
         new, old = _points(conn, cid, _iso(now - NEW_WINDOW))
         if not new and not old:
             conn.execute("UPDATE weekly_pack SET status = 'skipped', finished_at = ? WHERE id = ?", (utcnow(), pack_id))
             return conn.execute("SELECT * FROM weekly_pack WHERE id = ?", (pack_id,)).fetchone()  # type: ignore[no-any-return]
         text, _ = coach.weekly(chat, course["name"], name, _sections(conn, cid, new, old, now), language)
-        folder = Path(course["dir"]) / t("learning.root") / t("learning.weekly_dir")
+        folder = Path(course["dir"]) / disk("learning.root") / disk("learning.weekly_dir")
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{paths.safe_filename(f'{monday.isoformat()} {name}')}.md"
+        file_label = label(course, monday, tz, DISK_LOCALE)
+        path = folder / f"{paths.safe_filename(f'{monday.isoformat()} {file_label}')}.md"
         path.write_text(f"# {course['name']} · {name}\n\n{text.strip()}\n", encoding="utf-8")
         ids = _test_set(conn, cid, [int(p["id"]) for p in new], [int(p["id"]) for p in old])
         pid = practice.create(conn, "weekly", cid, ids, name, now=now) if ids else None
@@ -270,6 +272,7 @@ def packs(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
                 "score": score,
                 "path": r["path"],
                 "text": text,
+                "tr": translate.document_tr(conn, "weekly_pack", int(r["id"]), text),
                 "error": r["error"],
             }
         )

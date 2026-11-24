@@ -42,7 +42,9 @@ def _last_active(conn: sqlite3.Connection, role: str) -> str | None:
     return max(found) if found else None
 
 
-def state(conn: sqlite3.Connection, sync_running: bool = False, now: datetime | None = None) -> dict[str, Any]:
+def state(
+    conn: sqlite3.Connection, sync_running: bool = False, now: datetime | None = None, translating: str = ""
+) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     agents: dict[str, dict[str, Any]] = {}
     for role in ROLES:
@@ -88,6 +90,10 @@ def state(conn: sqlite3.Connection, sync_running: bool = False, now: datetime | 
         work("coach", t("agents.task.learning", course=batch["code"]), course_id=batch["course_id"])
         if batch["reason"] == "materials_changed":
             flow("main", "coach")
+
+    if translating and agents["translator"]["state"] != "working":
+        work("translator", t("agents.task.translating", course=translating))
+        flow("coach", "translator")
 
     if sync_running and agents["main"]["state"] != "working":
         work("main", t("agents.task.sync"))

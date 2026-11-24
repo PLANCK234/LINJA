@@ -469,9 +469,24 @@ CREATE TABLE lab_brief (
 )
 """
 
+# Translations of learning content, made ahead of time (ARCHITECTURE 9.2, 2026-11-23). The
+# original stays what is answered and graded; a row belongs to one version of it.
+SCHEMA_V13 = """
+CREATE TABLE translation (
+    entity TEXT NOT NULL,
+    entity_id INTEGER NOT NULL,
+    lang TEXT NOT NULL CHECK (lang IN ('en', 'zh')),
+    source_hash TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('done', 'failed')),
+    data_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (entity, entity_id, lang)
+)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12,
+    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
 ]  # fmt: skip
 
 

@@ -5,7 +5,7 @@ import { api, type Course, type Exam, type LabBrief, type Library, type WeeklyPa
 import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
 import { OpenFolder } from "../components/OpenFolder";
 import { openFile } from "../viewer";
-import { localDate, localTime, t } from "../i18n";
+import { inLang, lang, localDate, localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
@@ -117,7 +117,7 @@ export function LibraryTab({
           <section key={cat.id} className={`stack stack-tight shelf shelf-${cat.id}`}>
             <div className="card-row">
               <h2>
-                {cat.name} <span className="count-pill">{group.length}</span>
+                {t(`library.category.${cat.id}`)} <span className="count-pill">{group.length}</span>
               </h2>
               <span className="card-row">
                 {missing > 0 && (
@@ -145,7 +145,7 @@ export function LibraryTab({
                         <span className="muted">{f.title}</span>
                       )}
                       <span className="row-meta">
-                        {f.units.length > 0 && `${t("library.inUnits", { units: f.units.join("、") })} · `}
+                        {f.units.length > 0 && `${t("library.inUnits", { units: f.units.join(" · ") })} · `}
                         {[f.kind === "announcement" ? t("library.announcement") : f.location, localTime(f.updated_at),
                           f.version > 1 ? t("library.version", { n: f.version }) : ""]
                           .filter(Boolean)
@@ -216,7 +216,7 @@ function CategoryPick({
       >
         {categories.map((c) => (
           <option key={c.id} value={c.id}>
-            {c.name}
+            {t(`library.category.${c.id}`)}
           </option>
         ))}
       </select>
@@ -309,7 +309,7 @@ function LabFolders({
               return brief ? (
                 <details className="lab-brief">
                   <summary className="small">{t("library.labBrief")}</summary>
-                  <Rich text={brief.body} />
+                  <Rich text={brief.tr?.lang === lang() ? (brief.tr.text ?? brief.body) : brief.body} />
                   <button className="link-button small" type="button" disabled={asked === name} onClick={() => void api.rewriteLab(courseId, name).then(() => setAsked(name))}>
                     {asked === name ? t("library.labBriefQueued") : t("library.labBriefRewrite")}
                   </button>
@@ -394,7 +394,7 @@ export function PracticeTab({ id, onStart }: { id: number; onStart?: (practiceId
         {(data?.chapters ?? []).map((c) => (
           <div key={c.name} className="row">
             <div className="row-main">
-              <span>{c.name || t("knowledge.noChapter")}</span>
+              <span>{c.points.find((p) => p.tr?.lang === lang())?.tr?.chapter || c.name || t("knowledge.noChapter")}</span>
               <span className="row-meta">{t("practice.chapterCount", { n: c.points.reduce((s, p) => s + p.questions, 0) })}</span>
             </div>
             {c.points[0]?.origin !== "external" && (
@@ -438,7 +438,7 @@ function WeeklyCard({ packs }: { packs: WeeklyPack[] }) {
           )}
         </span>
       </div>
-      {reading === p.id && <Rich className="article" text={p.text} />}
+      {reading === p.id && <Rich className="article" text={inLang(p).text} />}
     </div>
   );
   return (

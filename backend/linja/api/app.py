@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from linja import __version__, services
 from linja.core.db import record_event
+from linja.i18n import set_language
 from linja.scheduler.executor import Executor
 from linja.scheduler.scheduler import Scheduler
 from linja.scheduler.sync import SyncAuthError
@@ -154,6 +155,7 @@ def create_app(
 ) -> FastAPI:
     if len(token) < 16:
         raise ValueError("API token too short")
+    set_language(ctx.load_config().ui.language)
     executor = Executor(ctx)
     scheduler = Scheduler(ctx, target_factory=ctx.submission_target)
 

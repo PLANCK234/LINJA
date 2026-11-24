@@ -7,7 +7,7 @@ import { FlowStrip } from "../components/FlowStrip";
 import { SolverChat } from "../components/SolverChat";
 import { OriginTag, StateBadge, SubmissionBadge } from "../components/Status";
 import { TodoItem } from "../components/TodoItem";
-import { localTime, t } from "../i18n";
+import { inLang, localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 import { dueClass } from "./Today";
@@ -193,7 +193,7 @@ function LearnTab({ docs }: { docs: Documents | null }) {
   if (!docs) return <p className="loading">{t("loading")}</p>;
   if (docs.study.length === 0) return <p className="muted">{t("detail.noStudy")}</p>;
   const latest = docs.study[docs.study.length - 1]!;
-  return <Rich className="doc" text={latest.text} />;
+  return <Rich className="doc" text={inLang(latest).text} />;
 }
 
 function SubmitTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) {

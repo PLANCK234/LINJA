@@ -1,6 +1,13 @@
 //! Paths and user-facing copy for the shell.
 
-use std::{collections::HashMap, path::PathBuf, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 /// Same data directory as the Python backend (`linja.settings.config.data_dir`), so the
 /// shell finds run/api.json written by `linja serve`. LINJA_HOME overrides it.
@@ -46,14 +53,41 @@ pub fn backend_dir() -> PathBuf {
         })
 }
 
-/// All Chinese copy lives in i18n/zh-CN.json (AGENTS.md code rules, DESIGN.md §8).
+static CHINESE: AtomicBool = AtomicBool::new(false);
+
+/// The language in the backend's settings (`ui.language`); English unless it says Chinese.
+pub fn language_in(config: &Path) -> bool {
+    std::fs::read_to_string(config)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|v| v["ui"]["language"] == "zh")
+}
+
+/// Read the language again: at start, and when the backend says it changed.
+pub fn load_language() {
+    CHINESE.store(
+        language_in(&data_dir().join("config.json")),
+        Ordering::Relaxed,
+    );
+}
+
+type Catalog = HashMap<String, String>;
+
+/// All copy lives in i18n/en.json and i18n/zh-CN.json (AGENTS.md code rules, DESIGN.md §8).
 pub fn t(key: &str) -> String {
-    static CATALOG: OnceLock<HashMap<String, String>> = OnceLock::new();
-    let catalog = CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../i18n/zh-CN.json"))
-            .expect("i18n/zh-CN.json is valid JSON")
+    static CATALOGS: OnceLock<[Catalog; 2]> = OnceLock::new();
+    let catalogs = CATALOGS.get_or_init(|| {
+        [
+            serde_json::from_str(include_str!("../i18n/en.json"))
+                .expect("i18n/en.json is valid JSON"),
+            serde_json::from_str(include_str!("../i18n/zh-CN.json"))
+                .expect("i18n/zh-CN.json is valid JSON"),
+        ]
     });
-    catalog.get(key).cloned().unwrap_or_else(|| key.to_string())
+    catalogs[usize::from(CHINESE.load(Ordering::Relaxed))]
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| key.to_string())
 }
 
 pub fn t_with(key: &str, params: &[(&str, &str)]) -> String {
@@ -68,14 +102,26 @@ mod tests {
 
     #[test]
     fn copy_follows_design_rules() {
-        let raw: HashMap<String, String> =
-            serde_json::from_str(include_str!("../i18n/zh-CN.json")).unwrap();
-        for (key, text) in raw {
+        let en: Catalog = serde_json::from_str(include_str!("../i18n/en.json")).unwrap();
+        let zh: Catalog = serde_json::from_str(include_str!("../i18n/zh-CN.json")).unwrap();
+        for (key, text) in en.iter().chain(&zh) {
             assert!(
                 !text.contains('!') && !text.contains('！'),
                 "{key}: no exclamation marks (DESIGN §8)"
             );
         }
+        assert!(en.keys().all(|k| zh.contains_key(k)) && en.len() == zh.len());
+    }
+
+    #[test]
+    fn language_comes_from_the_settings_file() {
+        let file = std::env::temp_dir().join(format!("linja-lang-{}.json", std::process::id()));
+        assert!(!language_in(&file)); // no settings yet: English
+        std::fs::write(&file, r#"{"ui": {"language": "zh"}}"#).unwrap();
+        assert!(language_in(&file));
+        std::fs::write(&file, r#"{"ui": {"language": "en"}}"#).unwrap();
+        assert!(!language_in(&file));
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]
