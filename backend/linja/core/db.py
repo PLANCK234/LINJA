@@ -484,9 +484,52 @@ CREATE TABLE translation (
 )
 """
 
+SCHEMA_V14 = """
+CREATE TABLE mistake_detail (
+    question_id INTEGER PRIMARY KEY REFERENCES question(id),
+    manual INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'failed')),
+    summary TEXT NOT NULL DEFAULT '',
+    lesson TEXT NOT NULL DEFAULT '',
+    variants_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+)
+"""
+
+# What each AI call used, and the GPT plan's own limit readings (ARCHITECTURE 8.1, 2026-11-24).
+# No prompts, no answers, nothing that names the account.
+SCHEMA_V15 = """
+CREATE TABLE llm_call (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    role TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    seconds REAL NOT NULL DEFAULT 0,
+    ok INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX llm_call_at ON llm_call(at);
+CREATE TABLE quota_reading (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    plan TEXT NOT NULL DEFAULT '',
+    primary_pct REAL,
+    primary_mins INTEGER,
+    primary_resets INTEGER,
+    secondary_pct REAL,
+    secondary_mins INTEGER,
+    secondary_resets INTEGER
+)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
+    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
 ]  # fmt: skip
 
 

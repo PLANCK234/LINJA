@@ -66,6 +66,7 @@
   --answer-min-height: 120px;
   --field-width: 12rem;
   --lang-width: 84px;
+  --chart-height: 200px;
   --lang-height: 34px;
 
   /* The four agents' signature colours (DESIGN §2 exception): characters only. */

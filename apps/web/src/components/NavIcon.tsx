@@ -12,6 +12,8 @@ const PATHS: Record<string, string> = {
   "nav.viewer": "M3 7.5h14v8a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5z M3 7.5V5a1.5 1.5 0 0 1 1.5-1.5h3.5l1.5 4 M10 3.5h4.5l1 4",
   // Files: a folder.
   "nav.files": "M2.5 6a1.5 1.5 0 0 1 1.5-1.5h3.5l1.5 2h7A1.5 1.5 0 0 1 17.5 8v6.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z",
+  // Usage: a gauge.
+  "nav.usage": "M3 14.5a7 7 0 1 1 14 0 M10 14.5l3.2-4.6 M3 14.5h1.5 M15.5 14.5H17",
   // Settings: three sliders.
   "nav.settings": "M3 6h3 M9.5 6H17 M3 10h8.5 M15 10h2 M3 14h4.5 M11 14h6",
 };

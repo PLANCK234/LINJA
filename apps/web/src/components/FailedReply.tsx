@@ -10,7 +10,12 @@ const CAUSES: [RegExp, string][] = [
   [/timed? ?out|timeout/i, "chat.fail.timeout"],
 ];
 
+/** The student's own limit (REQUIREMENTS §7.1): the reason code the backend gives. */
+const LIMIT = /^UsageLimit: (paused|daily)/;
+
 export function FailedReply({ who, detail }: { who: string; detail: string }) {
+  const limit = LIMIT.exec(detail);
+  if (limit) return <p className="failed-reply">{t(`usage.blocked.${limit[1]}`)}</p>;
   const key = CAUSES.find(([re]) => re.test(detail))?.[1] ?? "chat.fail.other";
   return (
     <div className="failed-reply">

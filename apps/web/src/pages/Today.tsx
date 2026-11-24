@@ -6,6 +6,7 @@ import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { useFlip } from "../useFlip";
 import { Feedback } from "./Feedback";
+import { UsageBanner } from "./Usage";
 
 /** "Today": what needs me, what is due soon, what did the AI finish (DESIGN.md §5).
  * No charts, no usage stats. */
@@ -29,6 +30,7 @@ export function TodayPage() {
     <div>
       <h1>{t("today.title")}</h1>
       <p className="summary">{summary}</p>
+      <UsageBanner />
       <GlobalStage />
 
       <section className="section" aria-labelledby="needs-you">

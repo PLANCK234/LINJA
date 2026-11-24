@@ -207,6 +207,18 @@ class TranslatorSettings:
     older: bool = False
 
 
+@dataclass
+class UsageSettings:
+    """The student's limits on AI use (REQUIREMENTS §7.1)."""
+
+    paused: bool = False  # no new AI work at all
+    daily_tokens: int = 0  # input + output per local day; 0 = no limit
+    # Background work stops when the GPT plan's window is used this far; 0 = never.
+    background_5h_pct: int = 70
+    background_week_pct: int = 85
+    cny_per_usd: float = 6.67  # for prices given in yuan; docs/spikes/codex-limits.md
+
+
 PET_CHARACTERS = ("berry", "tide")
 
 
@@ -237,6 +249,7 @@ class Config:
     executor: ExecutorSettings = field(default_factory=ExecutorSettings)
     ui: UiSettings = field(default_factory=UiSettings)
     translator: TranslatorSettings = field(default_factory=TranslatorSettings)
+    usage: UsageSettings = field(default_factory=UsageSettings)
 
     @property
     def workspace_path(self) -> Path:
@@ -269,6 +282,7 @@ def load() -> Config:
         executor=ExecutorSettings(**raw.get("executor", {})),
         ui=UiSettings(**raw.get("ui", {})),
         translator=TranslatorSettings(**raw.get("translator", {})),
+        usage=UsageSettings(**raw.get("usage", {})),
     )
 
 

@@ -182,10 +182,12 @@ export function WorkSummary({ act, onOpen }: { act: RunActivity; onOpen: () => v
 
 export function QueueLine({ queue }: { queue: NonNullable<RunActivity["queue"]> }) {
   const text =
-    queue.ahead > 0
-      ? t("work.queue", queue)
+    queue.blocked
+      ? t(`usage.blocked.${queue.blocked}`)
+      : queue.ahead > 0
+      ? t("work.queue", { ahead: queue.ahead, running: queue.running, limit: queue.limit })
       : queue.running >= queue.limit
-        ? t("work.queueNext", queue)
+        ? t("work.queueNext", { running: queue.running, limit: queue.limit })
         : t("work.queueStarting");
   return (
     <div className="work-row work-queue" role="status">

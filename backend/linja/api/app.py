@@ -585,6 +585,18 @@ def create_app(
     def test_api(kind: str) -> dict[str, Any]:
         return _call(lambda: services.test_api_backend(ctx, kind))  # type: ignore[no-any-return]
 
+    @app.get("/api/usage", dependencies=[Auth])
+    def usage(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.usage_report(ctx, c)
+
+    @app.get("/api/usage/blocked", dependencies=[Auth])
+    def usage_blocked(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.usage_blocked(ctx, c)
+
+    @app.post("/api/usage/refresh", dependencies=[Auth])
+    def usage_refresh(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.usage_report(ctx, c, force=True)
+
     @app.get("/api/agents", dependencies=[Auth])
     def agents(c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return services.agents(c)

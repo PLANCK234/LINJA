@@ -65,6 +65,8 @@ class Executor:
                 "SELECT id, due_at, lock_at, submission_types FROM assignment WHERE state = ? ORDER BY updated_at, id",
                 (State.QUEUED,),
             ).fetchall()
+            if queued and services.held_back(self.ctx, conn, "start"):
+                return None  # they stay queued; the page says why
             for row in queued:
                 if not activity.is_active(row["due_at"], row["lock_at"], row["submission_types"]):
                     continue  # REQUIREMENTS §4.6.1: the deadline passed while it waited
@@ -114,15 +116,20 @@ class Executor:
                 batches.recover_interrupted(conn)
                 weekly.recover_interrupted(conn)
                 batch = batches.next_pending(conn)
-                if batch is not None:
+                # What the student asked for waits only for a pause or the day's limit; what
+                # LINJA does by itself also leaves the rest of the plan's window alone.
+                what = "start" if batch is not None and batch["reason"] == "user" else "background"
+                if batch is not None and not services.held_back(self.ctx, conn, what):
                     services.run_learning_batch(self.ctx, conn, int(batch["id"]))
                     return -LEARNING_OFFSET - int(batch["id"])
                 pack = weekly.next_pending(conn)
-                if pack is not None:
+                if pack is not None and not services.held_back(self.ctx, conn, "background"):
                     services.run_weekly_pack(self.ctx, conn, int(pack["id"]))
                     return -WEEKLY_OFFSET - int(pack["id"])
                 # Lowest priority: translations ahead of time, assignment briefs first.
                 if self.ctx.load_config().translate_ahead:
+                    if services.held_back(self.ctx, conn, "background", "translator"):
+                        return None
                     done = services.translate_next(self.ctx, conn, self._translation_failed)
                     if done:
                         return -TRANSLATION_OFFSET - done

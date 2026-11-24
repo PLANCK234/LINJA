@@ -192,5 +192,7 @@
   "units.untitled": "New unit",
   "units.other": "Other",
   "agents.task.translator": "Translating {title}",
-  "agents.task.translating": "Translating {course} into the other language"
+  "agents.task.translating": "Translating {course} into the other language",
+  "cli.limit.paused": "AI is paused in Settings. Switch it on again on the Usage page.",
+  "cli.limit.daily": "The daily token limit you set has been reached. Change it on the Usage page, or wait until tomorrow."
 }

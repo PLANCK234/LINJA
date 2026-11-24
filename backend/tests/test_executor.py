@@ -151,7 +151,7 @@ def test_the_chat_shows_the_runs_work_log(client: TestClient, ctx: services.Cont
     """REQUIREMENTS §4.12 (owner, 2026-11-19): Main's workflow, live, in the chat."""
     aid = _queue(client, "Essay")
     waiting = client.get(f"/api/assignments/{aid}/activity", headers=H).json()
-    assert waiting["queue"] == {"ahead": 0, "running": 0, "limit": 2} and waiting["steps"] == []
+    assert waiting["queue"] == {"ahead": 0, "running": 0, "limit": 2, "blocked": None} and waiting["steps"] == []
     assert Executor(ctx).tick() == aid
     log = client.get(f"/api/assignments/{aid}/activity", headers=H).json()
     assert log["queue"] is None and log["run"]["status"] == "done"

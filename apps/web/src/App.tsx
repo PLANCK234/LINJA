@@ -16,6 +16,7 @@ import { SettingsPage } from "./pages/Settings";
 import { WelcomePage } from "./pages/Welcome";
 import { api } from "./api";
 import { TodayPage } from "./pages/Today";
+import { UsagePage } from "./pages/Usage";
 
 /** Hash routes keep the static build servable from any path without a router dependency. */
 function useRoute(): string {
@@ -34,6 +35,7 @@ const NAV = [
   { href: "#/courses", key: "nav.courses", match: (r: string) => r.startsWith("/courses") || r.startsWith("/practice") },
   { href: "#/viewer", key: "nav.viewer", match: (r: string) => r === "/viewer" },
   { href: "#/files", key: "nav.files", match: (r: string) => r === "/files" },
+  { href: "#/usage", key: "nav.usage", match: (r: string) => r === "/usage" },
   { href: "#/settings", key: "nav.settings", match: (r: string) => r === "/settings" },
 ];
 
@@ -111,6 +113,7 @@ export function App() {
   else if (route === "/viewer") page = <ViewerPage />;
   else if (route === "/assignments") page = <AssignmentsPage />;
   else if (route === "/files") page = <FilesPage />;
+  else if (route === "/usage") page = <UsagePage />;
   else if (route === "/settings") page = <SettingsPage />;
   else page = <TodayPage />;
 

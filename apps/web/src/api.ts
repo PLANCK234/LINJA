@@ -282,7 +282,7 @@ export type RunActivity = {
   run: { id: number; status: string; started_at: string; finished_at: string | null } | null;
   steps: WorkStep[];
   activity_total: number;
-  queue: { ahead: number; running: number; limit: number } | null;
+  queue: { ahead: number; running: number; limit: number; blocked: UsageBlock } | null;
 };
 export type Slide = { id: number; title: string };
 
@@ -319,6 +319,31 @@ export type AgentState = {
   task: string;
   assignment_id: number | null;
   course_id: number | null;
+};
+export type UsageWindow = { pct: number; minutes: number | null; resets_at: number | null };
+type UsageScale = { usd: number | null; windows: number | null; windows_range: [number, number] | null };
+export type UsageTotal = UsageScale & { calls: number; input: number; cached: number; output: number; unpriced: number };
+export type UsageRow = UsageScale & { role: Role; kind: string; model: string; calls: number; failed: number; input: number; cached: number; output: number };
+export type UsageDay = { date: string; tokens: number; calls: number };
+export type UsageBlock = "paused" | "daily" | "window" | "week" | null;
+export type Usage = {
+  windows: { plan: string; read_at: string; primary: UsageWindow | null; secondary: UsageWindow | null } | null;
+  windows_error: string | null;
+  size: { credits: number; usd: number; measured_at: string; plan: string } | null;
+  today: UsageTotal;
+  week: UsageTotal;
+  rows: UsageRow[];
+  days: UsageDay[];
+  limits: {
+    paused: boolean;
+    daily_tokens: number;
+    background_5h_pct: number;
+    background_week_pct: number;
+    cny_per_usd: number;
+    tokens_today: number;
+  };
+  blocked: Record<"background" | "start" | "ask", UsageBlock>;
+  prices: { checked: string; sources: string[] };
 };
 export type Agents = { agents: AgentState[]; edges: { from: Role; to: Role; active: boolean; back: boolean }[] };
 
@@ -521,6 +546,9 @@ export const api = {
     }),
   petQuiet: () => call<{ quiet: boolean }>("POST", "/api/pet/quiet"),
   settings: () => call<Settings>("GET", "/api/settings"),
+  usage: () => call<Usage>("GET", "/api/usage"),
+  usageBlocked: () => call<Usage["blocked"]>("GET", "/api/usage/blocked"),
+  refreshUsage: () => call<Usage>("POST", "/api/usage/refresh"),
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
   canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),
   canvasLogout: () => call<{ logged_in: boolean }>("DELETE", "/api/sources/canvas/login"),
@@ -617,6 +645,8 @@ const EVENT_TYPES = [
   "sync_failed",
   "todo_added",
   "todo_resolved",
+  "usage_limited",
+  "usage_settings_changed",
   "translation_failed",
   "translation_ready",
   "urgent_notification",

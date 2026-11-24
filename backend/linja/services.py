@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from linja import usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
@@ -62,6 +63,8 @@ class Context:
     client_factory: Callable[[str, str, str], Any] = CanvasClient
     # Detects installed AI backends; tests inject a fake (no subprocess).
     detect_backends: Callable[[], list[dict[str, Any]]] | None = None
+    # Reads the GPT plan's windows (usage.py); None in tests: no subprocess.
+    read_windows: Callable[[], usage.Windows] | None = None
     # Opens the system file manager; tests replace it (no windows pop up during tests).
     reveal: Callable[[Path], None] | None = None
     local_clients: frozenset[str] = frozenset()  # extra hosts treated as local (tests)
@@ -92,8 +95,26 @@ class Context:
     def submission_target(self) -> Any:
         return self.target_factory() if self.target_factory is not None else None
 
-    def backend(self, cfg: cfgmod.Config, role: str | None = None) -> Any:
-        """The AI backend for a role (REQUIREMENTS §7: roles may use different models)."""
+    def backend(self, cfg: cfgmod.Config, role: str | None = None, gate: bool = True) -> Any:
+        """The AI backend for a role (REQUIREMENTS §7: roles may use different models),
+        counted (ARCHITECTURE 8.1). ``gate`` False: work that was let in already (a run, a
+        learning batch) is not cut off half-way by the student's limits."""
+        kind, model = cfg.backend.for_role(role or "")
+        if kind == "codex" and model is None:
+            model = usage.codex_default_model()
+
+        def check() -> str | None:
+            conn = self.connect()
+            try:
+                return usage.blocked(conn, cfg, "ask")
+            finally:
+                conn.close()
+
+        return usage.Metered(
+            self._raw_backend(cfg, role), self.connect, role or "main", kind, model, check if gate else None
+        )
+
+    def _raw_backend(self, cfg: cfgmod.Config, role: str | None) -> Any:
         if self.backend_factory is not None:
             return self.backend_factory(cfg, self.scratch)
         kind, model = cfg.backend.for_role(role or "")
@@ -121,7 +142,7 @@ def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None) -> Any:
 
 
 def default_context() -> Context:
-    return Context(cfgmod.data_dir())
+    return Context(cfgmod.data_dir(), read_windows=usage.read_codex_windows)
 
 
 # ------------------------------------------------------------------- reading
@@ -309,7 +330,7 @@ def make_orchestrator(
     ctx: Context, conn: sqlite3.Connection, timeout_s: int | None = None, work_name: str = "solver"
 ) -> Orchestrator:
     cfg = ctx.load_config()
-    main_backend, solver_backend, coach_backend = (ctx.backend(cfg, r) for r in ("main", "solver", "coach"))
+    main_backend, solver_backend, coach_backend = (ctx.backend(cfg, r, gate=False) for r in ("main", "solver", "coach"))
     canvas = ctx.canvas(cfg)
 
     def fetch_file(ref: str, dest: Path) -> Path:
@@ -449,6 +470,11 @@ EDITABLE = {
     "profile.student_id": ("profile.student_id", None),
     "profile.email": ("profile.email", None),
     "profile.notes": ("profile.notes", None),
+    "usage.paused": ("usage.paused", bool),
+    "usage.daily_tokens": ("usage.daily_tokens", int),
+    "usage.background_5h_pct": ("usage.background_5h_pct", set(range(101))),
+    "usage.background_week_pct": ("usage.background_week_pct", set(range(101))),
+    "usage.cny_per_usd": ("usage.cny_per_usd", float),
     "ui.language": ("ui.language", {"en", "zh"}),
     "translator.older": ("translator.older", bool),
     "learning.auto": ("learning.auto", bool),
@@ -536,6 +562,8 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(value, int | float) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"'{key}' must be a non-negative number")
             value = float(value)
+        if key == "usage.cny_per_usd" and not value > 0:
+            raise ValueError(f"'{key}' must be more than 0")
         if key == "canvas.base_url":
             value = origin_of(str(value))
         if key.startswith("backend.api."):
@@ -558,6 +586,12 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             target = getattr(target, p)
         setattr(target, leaf, value if value != "" else None if leaf == "model" else value)
     ctx.save_config(cfg)
+    if any(k.startswith("usage.") for k in changes):
+        conn = ctx.connect()
+        try:
+            db.record_event(conn, "usage_settings_changed")
+        finally:
+            conn.close()
     if "ui.language" in changes:
         set_language(cfg.ui.language)
         # Every window reloads what the backend words for it (pet lines, to-dos, agents).
@@ -892,8 +926,8 @@ def run_learning_batch(ctx: Context, conn: sqlite3.Connection, batch_id: int) ->
     return batches.run_batch(
         conn,
         batch_id,
-        ctx.backend(cfg, "coach"),
-        cfg.learning.max_batch_tokens,
+        ctx.backend(cfg, "coach", gate=False),
+        usage.batch_tokens(conn, cfg),
         assignment_terms=assignment_terms,
         plan=_learning_planner(ctx, conn, cfg),
         fetch_external=fetch if cfg.learning.external else None,
@@ -1318,7 +1352,7 @@ def practice_summary(conn: sqlite3.Connection) -> dict[str, Any]:
 def run_weekly_pack(ctx: Context, conn: sqlite3.Connection, pack_id: int) -> sqlite3.Row:
     from linja.learning import weekly
 
-    return weekly.run_pack(conn, pack_id, ctx.backend(ctx.load_config(), "coach"))
+    return weekly.run_pack(conn, pack_id, ctx.backend(ctx.load_config(), "coach", gate=False))
 
 
 def weekly_packs(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
@@ -1758,7 +1792,12 @@ def run_activity(ctx: Context, conn: sqlite3.Connection, aid: int) -> dict[str, 
         ]
         running = conn.execute("SELECT COUNT(*) FROM run WHERE status = 'running'").fetchone()[0]
         limit = parallel_runs(ctx.load_config().executor.parallel_runs)
-        out["queue"] = {"ahead": order.index(aid) if aid in order else 0, "running": int(running), "limit": limit}
+        out["queue"] = {
+            "ahead": order.index(aid) if aid in order else 0,
+            "running": int(running),
+            "limit": limit,
+            "blocked": usage.blocked(conn, ctx.load_config(), "start"),
+        }
     run = conn.execute(
         "SELECT id, status, started_at, finished_at FROM run WHERE assignment_id = ? ORDER BY id DESC LIMIT 1", (aid,)
     ).fetchone()
@@ -1953,7 +1992,7 @@ def translate_next(ctx: Context, conn: sqlite3.Connection, skip: set[int]) -> in
         if not text or brief.cached_translation(adir, text) is not None:
             continue
         try:
-            brief.translate(conn, aid, ctx.backend(ctx.load_config(), "translator"), origin)
+            brief.translate(conn, aid, ctx.backend(ctx.load_config(), "translator", gate=False), origin)
             db.record_event(conn, "translation_ready", "assignment", aid)
         except Exception as err:  # noqa: BLE001 - the student can still ask again on the page
             skip.add(aid)
@@ -1978,13 +2017,43 @@ def translate_content(
     row = conn.execute("SELECT code FROM course WHERE id = ?", (batch.course_id,)).fetchone()
     _TRANSLATING = row["code"] if row else ""
     try:
-        translate.run(conn, batch, lambda: ctx.backend(cfg, "translator"))
+        translate.run(conn, batch, lambda: ctx.backend(cfg, "translator", gate=False))
     except Exception as err:
         db.record_event(conn, "translation_failed", "course", batch.course_id, kind=batch.entity, error=str(err)[:200])
         raise
     finally:
         _TRANSLATING = ""
     return batch
+
+
+# ------------------------------------------------------- AI use and its limits
+
+
+def usage_report(ctx: Context, conn: sqlite3.Connection, force: bool = False) -> dict[str, Any]:
+    """The usage page (REQUIREMENTS §7.1). Reads the plan's windows again when the last
+    reading is older than a minute."""
+    cfg = ctx.load_config()
+    error = usage.refresh(conn, ctx.read_windows, 0 if force else usage.FRESH_PAGE_S)
+    return usage.report(conn, cfg, error)
+
+
+def usage_blocked(ctx: Context, conn: sqlite3.Connection) -> dict[str, Any]:
+    """What is waiting and why, from what is known already (cheap: asked on every page)."""
+    cfg = ctx.load_config()
+    return {w: usage.blocked(conn, cfg, w) for w in ("background", "start", "ask")}
+
+
+def held_back(ctx: Context, conn: sqlite3.Connection, what: str, role: str = "coach") -> str | None:
+    """Why the executor must wait with ``what``, after a look at the plan's windows when
+    that matters; records when a limit starts and stops holding work back."""
+    cfg = ctx.load_config()
+    u = cfg.usage
+    watched = what == "background" and (u.background_5h_pct or u.background_week_pct)
+    if watched and cfg.backend.for_role(role)[0] == "codex":
+        usage.refresh(conn, ctx.read_windows, usage.FRESH_BACKGROUND_S)
+    reason = usage.blocked(conn, cfg, what, role)
+    usage.note_blocked(conn, f"{what}:{role}", reason)
+    return reason
 
 
 # ------------------------------------------------ library downloads on request
@@ -2223,7 +2292,7 @@ def main_decides(
                           "\n".join(f"{t['id']}: [{t['level']}] {t['body']}" for t in open_items))]  # fmt: skip
     try:
         d = main_role.decide(
-            ctx.backend(cfg, "main"), node, allowed, suggested, rounds_left, facts,
+            ctx.backend(cfg, "main", gate=False), node, allowed, suggested, rounds_left, facts,
             student_context(ctx, conn, aid), tr("ai.output_language"),
         )  # fmt: skip
     except Exception as err:  # noqa: BLE001 - never let a failed judgement stop the relay

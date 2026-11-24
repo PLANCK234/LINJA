@@ -104,7 +104,7 @@ def test_role_choices_fall_back_and_round_trip(client: TestClient, ctx: services
     # Each role gets its own adapter with its own model (no fake factory here).
     cfg = ctx.load_config()
     real = services.Context(data_dir=ctx.data_dir)
-    solver, coach = real.backend(cfg, "solver"), real.backend(cfg, "coach")
+    solver, coach = real._raw_backend(cfg, "solver"), real._raw_backend(cfg, "coach")
     assert isinstance(solver, CodexBackend) and solver.model == "strong-model"
     assert isinstance(coach, CodexBackend) and coach.model == "base-model"
 

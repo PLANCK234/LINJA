@@ -4168,3 +4168,165 @@ div.course-card.is-dragging {
     animation: none;
   }
 }
+
+/* Usage (DESIGN 用量, 2026-11-24): one colour; state colours only when a limit is reached. */
+.usage-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--card-min-width), 1fr));
+  gap: var(--space-4);
+}
+
+.usage-big {
+  margin: 0;
+}
+
+.usage-number {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--tracking-title);
+}
+
+.usage-notice {
+  border-left: 3px solid var(--color-attention);
+}
+
+.meter {
+  position: relative;
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--gradient-ink);
+  transition: width var(--duration-ui) var(--ease);
+}
+
+.meter-fill.is-over {
+  background: var(--color-attention);
+}
+
+.meter-stop {
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  bottom: calc(var(--space-1) * -1);
+  width: 2px;
+  background: var(--color-text);
+  box-shadow: 0 0 0 2px var(--color-surface);
+}
+
+.day-bars {
+  position: relative;
+  display: flex;
+  height: var(--chart-height);
+  padding-top: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+
+.day-max {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.day-slot {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.day-slot.is-over {
+  background: var(--color-surface-2);
+}
+
+.day-bar {
+  width: min(60%, var(--space-5));
+  border-radius: var(--space-1) var(--space-1) 0 0;
+  background: var(--gradient-ink);
+}
+
+.day-label {
+  position: absolute;
+  top: 100%;
+  margin-top: var(--space-1);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.day-tip {
+  position: absolute;
+  top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-float);
+  font-size: var(--font-size-sm);
+  pointer-events: none;
+}
+
+.usage-scroll {
+  overflow-x: auto;
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-table th,
+.usage-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.usage-table th:first-child,
+.usage-table thead th:nth-child(2),
+.usage-table td:nth-child(2) {
+  text-align: left;
+}
+
+.usage-table thead th {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+}
+
+.usage-role {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.usage-slider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.usage-slider input {
+  flex: 1;
+  max-width: calc(var(--field-width) * 2);
+  accent-color: var(--color-primary);
+}
+
+.usage-source {
+  margin-right: var(--space-2);
+}
+
+/* A grid or flex child is as wide as its table unless told otherwise. */
+.content,
+.content > *,
+.usage-page > * {
+  min-width: 0;
+}

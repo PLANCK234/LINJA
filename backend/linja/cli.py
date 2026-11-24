@@ -13,6 +13,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from linja import usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import db, todos
 from linja.core.locks import LockBusy, assignment_lock, take_solver_slot
@@ -201,7 +202,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         _err(t("cli.no_general_pack", path=packs_dir))
         return 2
     scratch = cfgmod.data_dir() / "work"
-    backend = CodexBackend(scratch, cfg.backend.model, cfg.backend.chat_timeout_s)
+    reason = usage.blocked(conn, cfg, "start")
+    if reason:
+        _err(t(f"cli.limit.{reason}"))
+        return 2
+    raw = CodexBackend(scratch, cfg.backend.model, cfg.backend.chat_timeout_s)
+    model = cfg.backend.model or usage.codex_default_model()
+    main_ai = usage.Metered(raw, _conn, "main", "codex", model)
+    solver_ai = usage.Metered(raw, _conn, "solver", "codex", model)
     canvas = _client(cfg)  # optional: without a login, referenced course files become TODOs
 
     def fetch_file(ref: str, dest: Path) -> Path:
@@ -221,8 +229,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             work_name, slot = take_solver_slot(cfgmod.data_dir())
             orch = Orchestrator(
                 conn,
-                backend,
-                backend,
+                main_ai,
+                solver_ai,
                 packs_dir,
                 scratch,
                 args.timeout or cfg.backend.solver_timeout_s,

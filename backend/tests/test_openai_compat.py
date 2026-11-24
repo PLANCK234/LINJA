@@ -139,7 +139,7 @@ def test_api_keys_go_to_the_keychain_and_roles_can_use_them(client: Any, ctx: An
     from linja.backends.openai_compat import OpenAICompatBackend
 
     real = services.Context(data_dir=ctx.data_dir)
-    coach = real.backend(ctx.load_config(), "coach")
+    coach = real._raw_backend(ctx.load_config(), "coach")
     assert isinstance(coach, OpenAICompatBackend) and coach.model == "deepseek-v4-pro"
 
 

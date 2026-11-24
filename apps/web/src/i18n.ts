@@ -99,6 +99,12 @@ export function localDate(iso: string): string {
   return new Date(iso).toLocaleDateString(LOCALES[current], { year: "numeric", month, day: "numeric" });
 }
 
+/** Month and day of a local calendar day ("2026-11-24"), for charts. */
+export function localDay(day: string): string {
+  const month = current === "en" ? "short" : "numeric";
+  return new Date(`${day}T12:00:00`).toLocaleDateString(LOCALES[current], { month, day: "numeric" });
+}
+
 /** Hours and minutes only, for the work log (DESIGN 作业详情 工作记录). */
 export function clockTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(LOCALES[current], { hour: "2-digit", minute: "2-digit" });

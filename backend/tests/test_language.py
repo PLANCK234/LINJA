@@ -295,7 +295,7 @@ def test_the_executor_paces_failures(ctx: services.Context, monkeypatch: pytest.
     cid = _course(conn)
     _point(conn, cid, "Learning rate", "The step size used by gradient descent.")
     fake = FakeTranslator(fail=True)
-    monkeypatch.setattr(services.Context, "backend", lambda self, cfg, role=None: fake)
+    monkeypatch.setattr(services.Context, "backend", lambda self, cfg, role=None, gate=True: fake)
     ex = executor_mod.Executor(ctx)
     assert ex._translate_content(conn) is None
     asked = len(fake.prompts)
