@@ -803,5 +803,22 @@
   "update.installing": "正在安装，LINJA 马上会重新打开。",
   "update.failed": "更新没有成功：{detail}。什么都没有改动。",
   "update.auto": "自动检查新版本",
-  "update.autoHint": "LINJA 开着时每隔几小时看一次，只读取一个公开文件，不上传任何信息。不点更新就不会安装。"
+  "update.autoHint": "LINJA 开着时每隔几小时看一次，只读取一个公开文件，不上传任何信息。不点更新就不会安装。",
+  "phone.button": "手机练题",
+  "phone.title": "把题库带到手机上",
+  "phone.body": "手机打开 LINJA，点“扫码导入”，对准下面的码就行。还没装的话，用手机相机或浏览器扫，会给出下载。",
+  "phone.codeLabel": "给手机扫的二维码",
+  "phone.counts": "{courses} 门课，{n} 道题，带答案和解析",
+  "phone.got": "{device} 已经收到 {n} 道题，之后离线也能练。",
+  "phone.aPhone": "手机",
+  "phone.noNetwork": "这台电脑现在没有连到局域网。连上 Wi-Fi 或手机热点后，码会自己出现。",
+  "phone.trouble": "手机连不上？",
+  "phone.sameWifi": "手机和电脑要在同一个 Wi-Fi。学校的 Wi-Fi 常常不让设备互相访问，遇到这种情况用后面两种办法。",
+  "phone.firewall": "Windows 防火墙可能拦住了手机。点一下，在 Windows 的确认框里选“是”。只放行局域网访问这一个端口。",
+  "phone.firewallAllow": "允许手机连接",
+  "phone.hotspot": "手机开热点让电脑连，或者用 USB 线打开手机的“USB 网络共享”，码会自己换成新的。",
+  "phone.file": "或者导出成一个文件，用微信、QQ 发给自己的手机，在手机上选“用其他应用打开”→ LINJA。",
+  "phone.fileSave": "导出文件",
+  "phone.privacy": "只包含题目、答案和解析，不含课程资料和登录信息。关掉这个窗口链接就失效，最长 15 分钟。",
+  "phone.close": "关闭"
 }

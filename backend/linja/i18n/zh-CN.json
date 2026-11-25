@@ -201,5 +201,12 @@
   "term.answers": "AI 作答",
   "term.mine": "我的版本",
   "term.learn": "学习材料",
-  "term.weekly": "每周学习包"
+  "term.weekly": "每周学习包",
+  "phone.dir": "手机题库",
+  "phone.file": "LINJA题库",
+  "phone.page.open": "在 LINJA 里导入",
+  "phone.page.get": "下载 LINJA 安卓版",
+  "phone.page.counts": "{courses} 门课，{n} 道题，带答案和解析。",
+  "phone.page.order": "还没装的话先下载安装，再回来点导入。",
+  "phone.page.wechat": "微信和 QQ 里打不开下载：点右上角，选“在浏览器打开”。"
 }

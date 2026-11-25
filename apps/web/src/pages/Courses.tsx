@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { api, type Course, type Exam, type LabBrief, type Library, type WeeklyPack } from "../api";
 import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
 import { OpenFolder } from "../components/OpenFolder";
+import { PhoneButton } from "../components/PhoneLink";
 import { openFile } from "../viewer";
 import { inLang, lang, localDate, localTime, t } from "../i18n";
 import { useData } from "../useData";
@@ -30,7 +31,10 @@ export function CoursesPage() {
     <div>
       <div className="card-row">
         <h1>{t("courses.title")}</h1>
-        <OpenFolder kind="term" id={0} label={t("term.open")} />
+        <span className="card-row">
+          <PhoneButton />
+          <OpenFolder kind="term" id={0} label={t("term.open")} />
+        </span>
       </div>
       <p className="summary">{t("courses.summary")}</p>
       {note && (

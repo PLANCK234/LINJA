@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from linja import updates, usage
+from linja import phone, updates, usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
@@ -1940,6 +1940,34 @@ def open_folder(
     except filemanager.FileManagerError as err:
         raise NotFound(str(err)) from err
     return {"opened": str(resolved)}
+
+
+def phone_status(ctx: Context) -> dict[str, Any]:
+    return phone.status() | {"firewall": phone.firewall_state()}
+
+
+def phone_start(ctx: Context, conn: sqlite3.Connection) -> dict[str, Any]:
+    """Open the door for one phone (REQUIREMENTS §4.14)."""
+    if conn.execute("SELECT 1 FROM question WHERE retired = 0 LIMIT 1").fetchone() is None:
+        raise Conflict("there are no questions yet")
+    phone.start(conn, ctx.data_dir)
+    return phone_status(ctx)
+
+
+def phone_firewall() -> None:
+    try:
+        phone.allow_in_firewall()
+    except PermissionError as err:
+        raise Conflict(str(err)) from err
+
+
+def phone_export(ctx: Context, conn: sqlite3.Connection) -> dict[str, Any]:
+    path = phone.export_file(conn, ctx.data_dir, ctx.load_config().workspace_path)
+    try:
+        (ctx.reveal or filemanager.reveal)(path)
+    except filemanager.FileManagerError:
+        pass  # the page shows where it is
+    return {"path": str(path)}
 
 
 def report_update(conn: sqlite3.Connection, data: dict[str, Any]) -> None:

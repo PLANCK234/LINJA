@@ -26,7 +26,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from linja import __version__, services, updates
+from linja import __version__, phone, services, updates
 from linja.core.db import record_event
 from linja.i18n import set_language
 from linja.scheduler.executor import Executor
@@ -568,12 +568,36 @@ def create_app(
     def translate_brief(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.translate_brief(ctx, c, aid))  # type: ignore[no-any-return]
 
-    @app.post("/api/open", dependencies=[Auth])
-    def open_folder(body: OpenBody, request: Request, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+    def local_only(request: Request) -> None:
         # Only meaningful on the student's own computer (ARCHITECTURE §10, §13).
         host = request.client.host if request.client else ""
         if host not in LOCAL_CLIENTS | ctx.local_clients:
-            raise HTTPException(403, "folders can only be opened on this computer")
+            raise HTTPException(403, "only on this computer")
+
+    @app.get("/api/phone", dependencies=[Auth])
+    def phone_status() -> dict[str, Any]:
+        return services.phone_status(ctx)
+
+    @app.post("/api/phone/start", dependencies=[Auth, Depends(local_only)])
+    def phone_start(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.phone_start(ctx, c))  # type: ignore[no-any-return]
+
+    @app.post("/api/phone/stop", dependencies=[Auth])
+    def phone_stop() -> dict[str, Any]:
+        phone.stop()
+        return {"open": False}
+
+    @app.post("/api/phone/firewall", dependencies=[Auth, Depends(local_only)])
+    def phone_firewall() -> dict[str, Any]:
+        _call(services.phone_firewall)
+        return {"asked": True}
+
+    @app.post("/api/phone/export", dependencies=[Auth, Depends(local_only)])
+    def phone_export(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.phone_export(ctx, c))  # type: ignore[no-any-return]
+
+    @app.post("/api/open", dependencies=[Auth, Depends(local_only)])
+    def open_folder(body: OpenBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.open_folder(ctx, c, body.kind, body.id, body.area, body.path))  # type: ignore[no-any-return]
 
     @app.get("/api/assignments/{aid}/activity", dependencies=[Auth])

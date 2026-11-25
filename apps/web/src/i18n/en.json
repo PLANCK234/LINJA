@@ -803,5 +803,22 @@
   "update.installing": "Installing. LINJA opens again in a moment.",
   "update.failed": "The update did not work: {detail}. Nothing was changed.",
   "update.auto": "Look for new versions automatically",
-  "update.autoHint": "Every few hours while LINJA is open. It only reads a public file and sends nothing about you. Nothing is installed without your click."
+  "update.autoHint": "Every few hours while LINJA is open. It only reads a public file and sends nothing about you. Nothing is installed without your click.",
+  "phone.button": "Practise on the phone",
+  "phone.title": "Take the questions with you",
+  "phone.body": "Open LINJA on the phone, choose Scan, and point it at the code. Not installed yet? Scan it with the phone's camera or browser to get the app.",
+  "phone.codeLabel": "Code for the phone to scan",
+  "phone.counts": "{n} questions from {courses} courses, with answers and explanations",
+  "phone.got": "{device} has {n} questions now. They work offline.",
+  "phone.aPhone": "The phone",
+  "phone.noNetwork": "This computer is not on a local network. The code appears once it joins a Wi-Fi or the phone's hotspot.",
+  "phone.trouble": "The phone cannot connect?",
+  "phone.sameWifi": "Phone and computer have to be on the same Wi-Fi. School networks often keep devices apart; then use one of the last two ways.",
+  "phone.firewall": "The Windows firewall may be in the way. Press the button and choose Yes when Windows asks. It opens this one port, for local networks only.",
+  "phone.firewallAllow": "Let the phone in",
+  "phone.hotspot": "Turn on the phone's hotspot and connect the computer to it, or use USB tethering. The code changes by itself.",
+  "phone.file": "Or save a file, send it to your phone with any chat app, and open it there with LINJA.",
+  "phone.fileSave": "Save the file",
+  "phone.privacy": "Only questions, answers and explanations; no course files and no logins. The link ends when you close this window, after 15 minutes at the latest.",
+  "phone.close": "Close"
 }

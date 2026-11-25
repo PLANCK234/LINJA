@@ -4414,3 +4414,40 @@ div.course-card.is-dragging {
     opacity: 0;
   }
 }
+
+/* ---- the question bank on a phone (REQUIREMENTS §4.14) ---- */
+.phone-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  overflow: auto;
+  background: var(--veil);
+}
+
+.phone-dialog {
+  width: min(var(--wide-width) / 2, 100%);
+  background: var(--color-surface);
+}
+
+.phone-code {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+}
+
+.phone-code svg {
+  width: min(var(--card-min-width), 70vw);
+  border-radius: var(--radius-control);
+}
+
+/* Always dark on light: scanners do not read inverted codes. */
+.phone-code-ground {
+  fill: var(--qr-ground);
+}
+
+.phone-code-ink {
+  fill: var(--qr-ink);
+}

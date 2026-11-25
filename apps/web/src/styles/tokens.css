@@ -82,6 +82,9 @@
   --stage-row-compact: 104px;
   --highlighter: rgb(255 214 64 / 0.55); /* DESIGN 作业说明卡片 */
   --pdf-height: 78vh;
+  --veil: rgb(0 0 0 / 0.45); /* behind a dialog */
+  --qr-ground: #ffffff; /* never inverted: scanners do not read that */
+  --qr-ink: #000000;
   --study-chat-width: 400px; /* the Coach column of the course workspace */
   --ws-units-width: 248px; /* the unit list of the course workspace */
   --split-gutter: 8px; /* the draggable line between workspace columns */

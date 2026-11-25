@@ -201,5 +201,12 @@
   "term.answers": "AI answers",
   "term.mine": "My version",
   "term.learn": "Study notes",
-  "term.weekly": "Weekly packs"
+  "term.weekly": "Weekly packs",
+  "phone.dir": "Phone question banks",
+  "phone.file": "LINJA-bank",
+  "phone.page.open": "Import in LINJA",
+  "phone.page.get": "Download LINJA for Android",
+  "phone.page.counts": "{n} questions from {courses} courses, with answers and explanations.",
+  "phone.page.order": "Not installed yet? Download and install it, then come back and import.",
+  "phone.page.wechat": "Downloads do not work inside WeChat and QQ: use the menu at the top right to open this page in a browser."
 }

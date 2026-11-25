@@ -126,6 +126,15 @@ export type UpdateInfo = {
   running: number;
 };
 
+export type PhoneStatus = {
+  open: boolean;
+  firewall: "none" | "allowed" | "unknown";
+  url?: string;
+  questions?: number;
+  courses?: number;
+  devices?: { name: string; at: string }[];
+};
+
 export type BackendInfo = {
   name: string;
   installed: boolean;
@@ -612,6 +621,11 @@ export const api = {
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
   canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),
   canvasLogout: () => call<{ logged_in: boolean }>("DELETE", "/api/sources/canvas/login"),
+  phone: () => call<PhoneStatus>("GET", "/api/phone"),
+  phoneStart: () => call<PhoneStatus>("POST", "/api/phone/start"),
+  phoneStop: () => call<{ open: boolean }>("POST", "/api/phone/stop"),
+  phoneFirewall: () => call<{ asked: boolean }>("POST", "/api/phone/firewall"),
+  phoneExport: () => call<{ path: string }>("POST", "/api/phone/export"),
   update: () => call<UpdateInfo>("GET", "/api/update"),
   syncStatus: () => call<SyncStatus>("GET", "/api/sync/status"),
   startSync: (workspace: string) => call<SyncStatus>("POST", "/api/sync/start", { workspace }),
