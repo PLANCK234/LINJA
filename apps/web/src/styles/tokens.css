@@ -109,6 +109,31 @@
   --tide-water-hi: rgb(150 200 255 / 0.75);
   --tide-water-lo: rgb(90 150 230 / 0.5);
   --tide-ring: rgb(255 255 255 / 0.85);
+  /* Spirits and what the pet wears (DESIGN §2 exception): characters only. */
+  --spirit-1: #f08a9b;
+  --spirit-2: #f3a35c;
+  --spirit-3: #e9c44d;
+  --spirit-4: #9cc65a;
+  --spirit-5: #55bd92;
+  --spirit-6: #4fb6c9;
+  --spirit-7: #6a9cf0;
+  --spirit-8: #8f86ea;
+  --spirit-9: #c37fdc;
+  --spirit-10: #b08d72;
+  --spirit-ink: #2b2430;
+  --wear-green: #6fbf73;
+  --wear-green-line: #3f8a4a;
+  --wear-gold: #f7cf5e;
+  --wear-gold-line: #b98a1e;
+  --wear-red: #e0626f;
+  --wear-red-line: #a13c4b;
+  --wear-dark: #34323c;
+  --wear-glass: rgb(60 60 80 / 0.85);
+  --wear-feather: #ece8ff;
+  --wear-feather-line: #a9a2cf;
+  --snack-brown: #9a5b2f;
+  --pet-stage: 300px;
+  --dex-item: 116px;
   /* Edges (DESIGN §4.1 边框的小巧思): lit from above like paper; one step darker on hover. */
   --gradient-edge: linear-gradient(180deg, #efefed 0%, #d6d6d3 100%);
   --gradient-edge-hover: linear-gradient(180deg, #d9d9d6 0%, #a8a8a4 100%);

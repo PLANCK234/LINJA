@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { painter, VIEW } from "../petCanvas";
 import type { Fx, MotionId, Mouth as MouthShape, Prop } from "../petMotions";
 import { Puppet, RIGS, type Input, type Mat } from "../petRig";
+import { Wear, WEAR_AT, type WearId } from "./Wear";
 import { BodyProps, Effects, HandProps, Mouth, Speaker, UPRIGHT, Water } from "./PetEffects";
 
 /* 莓莓 and 汐汐 (DESIGN §6 形象): the owner's own pictures, taken apart (art/pet/tools) and moved
@@ -18,6 +19,8 @@ type Look = {
   eyes: [Pt, Pt];
   /** Invisible places for the mouse, drawn in this order (the last ones win). */
   zones: [PetZone, string][];
+  /** Where things are worn: the place, its depth, and what it moves with. */
+  wear: Record<"crown" | "side" | "eyes" | "ears" | "neck" | "back", { at: [number, number]; z: number; on: "head" | "body" }>;
 };
 const oval = (cx: number, cy: number, rx: number, ry: number): string =>
   `M${cx - rx} ${cy} a${rx} ${ry} 0 1 0 ${rx * 2} 0 a${rx} ${ry} 0 1 0 ${-rx * 2} 0 Z`;
@@ -37,6 +40,14 @@ const LOOKS: Record<Character, Look> = {
       ["face", oval(92, 116, 32, 14)],
       ["hand", `${oval(74, 150, 11, 14)} ${oval(113, 146, 12, 15)}`],
     ],
+    wear: {
+      crown: { at: [98, 12], z: -40, on: "head" },
+      side: { at: [141, 92], z: 130, on: "head" },
+      eyes: { at: [92.9, 113], z: 262, on: "head" },
+      ears: { at: [94, 104], z: 60, on: "head" },
+      neck: { at: [91, 131], z: 128, on: "body" },
+      back: { at: [93, 140], z: -90, on: "body" },
+    },
   },
   tide: {
     mouth: { x: 91.2, y: 99.5 },
@@ -51,6 +62,14 @@ const LOOKS: Record<Character, Look> = {
       ["face", oval(93, 94, 30, 13)],
       ["hand", `${oval(77, 116, 11, 16)} ${oval(136, 141, 22, 14)}`],
     ],
+    wear: {
+      crown: { at: [99, 14], z: 60, on: "head" },
+      side: { at: [136, 70], z: 120, on: "head" },
+      eyes: { at: [92.7, 87.4], z: 214, on: "head" },
+      ears: { at: [99, 84], z: 40, on: "head" },
+      neck: { at: [95, 112], z: 110, on: "body" },
+      back: { at: [97, 128], z: -80, on: "body" },
+    },
   },
 };
 
@@ -73,9 +92,13 @@ export type PetGirlProps = {
   onZone?: (z: PetZone | null) => void;
   /** A small speaker over her head after double-clicking the hat (DESIGN §6). */
   badge?: "sound-on" | "sound-off" | null;
+  /** What she has on, by slot. */
+  wearing?: Record<string, string>;
 };
 
-export function PetGirl({ character, motion, side = 1, take = 0, blink = false, live, onZone, badge = null }: PetGirlProps) {
+const BARE: Record<string, string> = {};
+
+export function PetGirl({ character, motion, side = 1, take = 0, blink = false, live, onZone, badge = null, wearing = BARE }: PetGirlProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const L = LOOKS[character];
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -84,6 +107,7 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
   const onHandL = useRef<SVGGElement>(null);
   const onHandR = useRef<SVGGElement>(null);
   const ground = useRef<SVGGElement>(null);
+  const worn = useRef(new Map<string, SVGGElement>());
   const [shown, setShown] = useState<Shown>(NOTHING);
   const latest = useRef({ motion, side, take, blink, live });
   latest.current = { motion, side, take, blink, live };
@@ -109,7 +133,21 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
       if (el.height !== h) el.height = h;
       gl.draw(puppet, t, ctx);
       onFace.current?.setAttribute("transform", matrix(puppet.faceTransform()));
+      // Turned away, there is no face to draw on.
+      onFace.current?.setAttribute("opacity", Math.max(0, Math.min(1, (puppet.facing() - 0.15) * 5)).toFixed(2));
+      onBody.current?.setAttribute("opacity", Math.cos(puppet.now.spin + puppet.now.turn) > 0.1 ? "1" : "0");
       onBody.current?.setAttribute("transform", matrix(puppet.bodyTransform()));
+      for (const [key, el] of worn.current) {
+        const [layer, id] = key.split(":") as ["front" | "behind", WearId];
+        const how = WEAR_AT[id];
+        const place = LOOKS[character].wear[how.on];
+        const { m, front } = puppet.pin(place.on, place.at, place.z, how.as === "card");
+        el.setAttribute("transform", matrix(m));
+        // What is on her back is in front of her once she has turned round.
+        const bowed = how.on === "neck" && (puppet.now.pitch > 0.5 || puppet.now.chest > 0.22); // her head hides it
+        const shows = how.round ? true : bowed ? false : how.behind ? (layer === "behind") === front > 0 : how.as === "pin" || front > 0.12;
+        el.setAttribute("opacity", shows ? "1" : "0");
+      }
       const upright = puppet.frame.prop !== undefined && UPRIGHT.includes(puppet.frame.prop);
       for (const [ref, hand] of [[onHandL, "L"], [onHandR, "R"]] as const) {
         const p = puppet.handPlace(hand);
@@ -178,6 +216,19 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
     };
   }, [character]);
 
+  const things = Object.values(wearing).filter((id): id is WearId => id in WEAR_AT);
+  const worn_ = (layer: "front" | "behind", id: WearId) => (
+    <g
+      key={id}
+      opacity="0"
+      ref={(el) => {
+        if (el) worn.current.set(`${layer}:${id}`, el);
+        else worn.current.delete(`${layer}:${id}`);
+      }}
+    >
+      <Wear id={id} gap={WEAR_AT[id].on === "ears" ? (character === "berry" ? 31 : 29) : 31} half={WEAR_AT[id].round ? layer : undefined} />
+    </g>
+  );
   const blush = `blush${uid}`;
   const place = {
     left: `${VIEW.x / 2}%`,
@@ -191,6 +242,7 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
     <div className={cls} aria-hidden="true">
       <svg className="girl-layer" viewBox="0 0 200 220">
         <g ref={ground}>{character === "berry" ? <ellipse className="girl-shadow" cx="97" cy="207" rx="46" ry="5.5" /> : <Water />}</g>
+        {things.filter((id) => WEAR_AT[id].behind || WEAR_AT[id].round).map((id) => worn_("behind", id))}
       </svg>
       {character === "berry" && (
         <>
@@ -224,6 +276,7 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
         <g ref={onHandR}>
           <HandProps prop={shown.props} hand="R" />
         </g>
+        {things.map((id) => worn_("front", id))}
         <Effects where="air" fx={shown.fx} character={character} mouth={L.mouth} eyes={L.eyes} />
         {badge && <Speaker on={badge === "sound-on"} />}
         {/* Places for the mouse (DESIGN §6 鼠标互动): drawn last, invisible. "head" is the hat. */}

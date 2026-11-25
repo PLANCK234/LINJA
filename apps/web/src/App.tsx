@@ -12,7 +12,7 @@ import { ViewerPage } from "./pages/Viewer";
 import { FilesPage } from "./pages/Files";
 import { PetPage } from "./pages/Pet";
 import { PetQuizPage } from "./pages/PetQuiz";
-import { PetGrowthPage } from "./pages/PetGrowth";
+import { CompanionPage } from "./pages/Companion";
 import { SettingsPage } from "./pages/Settings";
 import { WelcomePage } from "./pages/Welcome";
 import { api } from "./api";
@@ -109,7 +109,7 @@ export function App() {
   const drill = route.match(/^\/practice\/(\d+)$/);
   let page;
   if (detail?.[1]) page = <AssignmentDetailPage id={Number(detail[1])} />;
-  else if (route === "/companion") page = <PetGrowthPage />;
+  else if (route === "/companion") page = <CompanionPage />;
   else if (drill?.[1]) page = <PracticePage id={Number(drill[1])} />;
   else if (route === "/courses") page = <CoursesPage />;
   else if (route === "/viewer") page = <ViewerPage />;

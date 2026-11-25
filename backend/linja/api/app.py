@@ -26,7 +26,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from linja import __version__, pet_growth, phone, services, updates
+from linja import __version__, pet_growth, pet_spirits, phone, services, updates
 from linja.core.db import record_event
 from linja.i18n import set_default_language, set_language
 from linja.scheduler.executor import Executor
@@ -123,6 +123,24 @@ class KeyBody(BaseModel):
 
 class SyncStartBody(BaseModel):
     workspace: str = ""  # where the course files go; only before the first sync
+
+
+class MotionsBody(BaseModel):
+    ids: list[str] = Field(max_length=100)
+
+
+class FollowBody(BaseModel):
+    spirit: int | None = None
+
+
+class BattleBody(BaseModel):
+    course_id: int
+    unit_id: int | None = None
+
+
+class BattleAnswerBody(BaseModel):
+    answer: str = Field(max_length=2000)
+    seconds: int | None = None
 
 
 class OpenBody(BaseModel):
@@ -692,8 +710,9 @@ def create_app(
         return _call(lambda: services.practice_finish(ctx, c, pid))  # type: ignore[no-any-return]
 
     @app.get("/api/pet", dependencies=[Auth])
-    def pet(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        return services.pet_view(ctx, c, focus)
+    def pet(focus: bool = False, after: int = -1, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        """``after``: the last event the pet has reacted to; what happened since is in ``moments``."""
+        return services.pet_view(ctx, c, focus, after)
 
     @app.get("/api/pet/growth", dependencies=[Auth])
     def growth(c: sqlite3.Connection = Conn) -> dict[str, Any]:
@@ -701,15 +720,49 @@ def create_app(
 
     @app.post("/api/pet/growth/interactions/{action}", dependencies=[Auth])
     def growth_interaction(action: str, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        if action not in pet_growth.INTERACTIONS:
-            raise HTTPException(404, "Unknown pet interaction")
-        return pet_growth.interact(c, action)
+        return _call(lambda: services.pet_do(lambda: pet_growth.interact(c, action)))  # type: ignore[no-any-return]
 
-    @app.post("/api/pet/growth/skills/{skill}", dependencies=[Auth])
-    def growth_unlock(skill: str, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        if skill not in pet_growth.SKILLS:
-            raise HTTPException(404, "Unknown pet skill")
-        return pet_growth.unlock(c, skill)
+    @app.post("/api/pet/growth/feed/{snack}", dependencies=[Auth])
+    def growth_feed(snack: str, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_do(lambda: pet_growth.feed(c, snack)))  # type: ignore[no-any-return]
+
+    @app.post("/api/pet/growth/buy/{item}", dependencies=[Auth])
+    def growth_buy(item: str, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_do(lambda: pet_growth.buy(c, item)))  # type: ignore[no-any-return]
+
+    @app.post("/api/pet/growth/wear/{item}", dependencies=[Auth])
+    def growth_wear(item: str, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_do(lambda: pet_growth.wear(c, item)))  # type: ignore[no-any-return]
+
+    @app.post("/api/pet/growth/motions", dependencies=[Auth])
+    def growth_motions(body: MotionsBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return {"fresh": _call(lambda: pet_growth.saw_motions(c, body.ids))}
+
+    @app.get("/api/pet/spirits", dependencies=[Auth])
+    def spirits(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return {"regions": pet_spirits.regions(c), "courses": pet_spirits.collection(c)}
+
+    @app.post("/api/pet/spirits/follow", dependencies=[Auth])
+    def spirit_follow(body: FollowBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        _call(lambda: services.pet_do(lambda: pet_spirits.follow(c, body.spirit)))
+        return pet_growth.view(c)
+
+    @app.post("/api/pet/battles", dependencies=[Auth])
+    def battle_start(body: BattleBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_do(lambda: pet_spirits.encounter(c, body.course_id, body.unit_id)))  # type: ignore[no-any-return]
+
+    @app.get("/api/pet/battles/{battle_id}", dependencies=[Auth])
+    def battle_view(battle_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_do(lambda: pet_spirits.battle(c, battle_id)))  # type: ignore[no-any-return]
+
+    @app.post("/api/pet/battles/{battle_id}/answer", dependencies=[Auth])
+    def battle_answer(battle_id: int, body: BattleAnswerBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_battle_answer(ctx, c, battle_id, body.answer, body.seconds))  # type: ignore[no-any-return]
+
+    @app.post("/api/pet/battles/{battle_id}/leave", dependencies=[Auth])
+    def battle_leave(battle_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        _call(lambda: services.pet_do(lambda: pet_spirits.leave(c, battle_id)))
+        return {"left": battle_id}
 
     @app.get("/api/pet/line", dependencies=[Auth])
     def pet_line(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any] | None:

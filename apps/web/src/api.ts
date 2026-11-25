@@ -60,20 +60,55 @@ export type Today = {
   recently_finished: { run_id: number; status: string; finished_at: string; assignment_id: number; title: string; course_code: string }[];
 };
 
-export type PetSkill = { id: string; affinity: number; days: number; stars: number; unlocked: boolean; ready: boolean };
+export type PetAttr = "insight" | "memory" | "logic" | "words" | "craft" | "grit";
+export type PetQuest = { id: string; have: number; need: number; done: boolean; paid: boolean };
 export type PetGrowth = {
-  affinity: number;
-  learning_days: number;
+  level: number;
+  xp: number;
+  xp_need: number;
+  bond: number;
+  stage: "new" | "familiar" | "close" | "partner";
+  days: number;
+  run: number;
   stars: number;
-  stage: string;
-  mood: string;
-  mood_until: string | null;
-  today_effort: number;
-  today_reviewed: boolean;
-  skills: PetSkill[];
-  memories: { kind: string; at: string; skill?: string }[];
+  attrs: Record<PetAttr, number>;
+  needs: { fullness: number; energy: number; joy: number };
+  emotion: { id: string; why: string; params: Record<string, number> };
+  quests: PetQuest[];
+  snacks: { id: string; n: number; fullness: number; joy: number; energy: number; cost: number }[];
+  wear: { id: string; slot: string; level: number; cost: number; owned: boolean }[];
+  wearing: Record<string, string>;
+  learned: string[];
+  learns: Record<string, number>;
+  motions: string[];
+  memories: { kind: string; at: string; item: string }[];
+  follow: number | null;
 };
-export type PetInteraction = "pat" | "highfive" | "rps";
+export type PetInteraction = "meet" | "pat" | "highfive" | "rps" | "play" | "dance" | "poke";
+export type PetMoment = { id: number; moment: string } & Record<string, unknown>;
+
+/** Spirits and challenges (ARCHITECTURE §13.1). */
+export type SpiritView = { id: number; rank: number; state: "unknown" | "met" | "friend" | "mastered"; wins: number; title?: string; tr?: { title: string; body: string } | null };
+export type SpiritPlace = { id: number; title: string; total: number; met: number; friends: number; mastered: number };
+export type Spirits = {
+  regions: { id: number; code: string; name: string; units: SpiritPlace[] }[];
+  courses: { id: number; code: string; name: string; spirits: SpiritView[] }[];
+};
+export type Battle = {
+  id: number;
+  course_id: number;
+  status: "open" | "won" | "lost" | "left";
+  spirit: { id: number; title: string; tr?: { title: string } | null; rank: number; friend: boolean; mastered: boolean; wins: number };
+  hearts: number;
+  hearts_full: number;
+  foe: number;
+  foe_full: number;
+  combo: number;
+  left: number;
+  question: Question | null;
+  last?: { correct: boolean; hit: number; given: string; question: Question };
+  won?: { friend?: boolean; mastered?: boolean; counted?: boolean };
+};
 
 export type PetState = {
   state: "idle" | "new_assignment" | "working" | "done" | "needs_you" | "deadline" | "submission";
@@ -84,7 +119,10 @@ export type PetState = {
   character: "berry" | "tide"; // DESIGN §6: which drawing
   sound: boolean; // off in focus mode and after "安静一会儿"
   volume: number;
+  quiet: boolean;
   growth: PetGrowth;
+  last: number; // the newest event
+  moments: PetMoment[];
 };
 export type PetLine = {
   kind: "tip" | "nudge" | "quiz";
@@ -621,10 +659,19 @@ export const api = {
   deleteApiKey: (kind: string) => call<{ stored: boolean }>("DELETE", `/api/backends/${kind}/key`),
   testApi: (kind: string) =>
     call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
-  pet: (focus = false) => call<PetState>("GET", `/api/pet${focus ? "?focus=true" : ""}`),
+  pet: (focus = false, after = -1) => call<PetState>("GET", `/api/pet?focus=${focus}&after=${after}`),
   petGrowth: () => call<PetGrowth>("GET", "/api/pet/growth"),
   petInteract: (action: PetInteraction) => call<PetGrowth>("POST", `/api/pet/growth/interactions/${action}`),
-  petUnlock: (id: string) => call<PetGrowth>("POST", `/api/pet/growth/skills/${encodeURIComponent(id)}`),
+  petFeed: (snack: string) => call<PetGrowth>("POST", `/api/pet/growth/feed/${snack}`),
+  petBuy: (item: string) => call<PetGrowth>("POST", `/api/pet/growth/buy/${item}`),
+  petWear: (item: string) => call<PetGrowth>("POST", `/api/pet/growth/wear/${item}`),
+  petMotions: (ids: string[]) => call<{ fresh: string[] }>("POST", "/api/pet/growth/motions", { ids }),
+  petSpirits: () => call<Spirits>("GET", "/api/pet/spirits"),
+  petFollow: (spirit: number | null) => call<PetGrowth>("POST", "/api/pet/spirits/follow", { spirit }),
+  petBattle: (courseId: number, unitId: number | null) => call<Battle>("POST", "/api/pet/battles", { course_id: courseId, unit_id: unitId }),
+  petBattleView: (id: number) => call<Battle>("GET", `/api/pet/battles/${id}`),
+  petBattleAnswer: (id: number, answer: string, seconds: number) => call<Battle>("POST", `/api/pet/battles/${id}/answer`, { answer, seconds }),
+  petBattleLeave: (id: number) => call<{ left: number }>("POST", `/api/pet/battles/${id}/leave`),
   petLine: (focus = false) => call<PetLine | null>("GET", `/api/pet/line${focus ? "?focus=true" : ""}`),
   petQuizQuestion: (questionId: number) =>
     call<{ question_id: number; kind: "true_false" | "choice"; stem: string; options: string[] }>("GET", `/api/pet/quiz/${questionId}`),
@@ -682,6 +729,7 @@ const EVENT_TYPES = [
   "learning_planned",
   "practice_checked",
   "pet_growth_changed",
+  "pet_moment",
   "mistake_saved",
   "mistake_explained",
   "mistake_explanation_failed",

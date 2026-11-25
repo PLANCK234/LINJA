@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type PetInteraction, type PetLine, type PetState } from "../api";
+import { api, type PetInteraction, type PetLine, type PetMoment, type PetState } from "../api";
 import { PetGirl, type PetZone } from "../components/PetGirl";
 import { PetMenu } from "../components/PetMenu";
 import { asMath, Rich, RichInline } from "../components/Rich";
+import { Spirit } from "../components/Spirit";
 import { t } from "../i18n";
 import { Gestures, judge, THROWS, Wheel, type Throw } from "../petGestures";
-import { canPlay, idlePool, motion as motionOf, motionsOf, type MotionId } from "../petMotions";
+import { contextOf, useBlink, useSeen, type Act } from "../petActor";
+import { canPlay, foremost, Life, motionsAt, Presence } from "../petLife";
+import { motion as motionOf, motionsOf, type MotionId } from "../petMotions";
 import { playBeat, playSound, unlockSound, type PetSound } from "../petSound";
 import { useData } from "../useData";
 import { questionShown } from "../question";
@@ -33,7 +36,17 @@ const DRAG_OVER_MS = 170; // no more movement for this long: she has been put do
 const between = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 const pick = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)] as T;
 
-const POKED: MotionId[] = ["coy", "hop", "pout", "shy"];
+const SAY_MS = 7000;
+/** How long she shows what the assignments ask for, and how often again: a TODO of three weeks
+ * must not make a statue of her. A deadline and a submission stay. */
+const SHOW_MS = 30_000;
+const SHOW_AGAIN_MS = 4 * 60_000;
+/** Moments with a word to go with them; the others are only answered with a motion. */
+const SAID = new Set([
+  "hello", "reunion", "new_day", "level_up", "spirit_friend", "spirit_master", "quest_done", "streak", "fed", "new_wear", "battle_lost", "practice_finished",
+  "weekly_pack", "sitting", "back", "run_failed", "trouble",
+]); // prettier-ignore
+const SOUNDS: Record<string, PetSound> = { level_up: "cheer", spirit_friend: "win", spirit_master: "cheer", quest_done: "right", streak: "clap", hello: "hello", reunion: "hello", fed: "pop" };
 const CLICKED: Record<PetZone, { motion: MotionId; sound: PetSound }> = {
   head: { motion: "coy", sound: "poke" },
   ear: { motion: "earflick", sound: "pop" },
@@ -64,7 +77,6 @@ function motionFor(state: PetState["state"], working: "write" | "read"): MotionI
   }
 }
 
-type Act = { id: MotionId; side: 1 | -1; take: number };
 type Answered = { correct: boolean; answer: string; explanation: string; kind: string };
 type Press = { x: number; y: number; zone: PetZone | null; mode: "press" | "drag" | "pull" | "pat"; timer: number; pointer: number };
 type Game = { stage: "choose" } | { stage: "shown"; mine: Throw; hers: Throw };
@@ -73,12 +85,14 @@ type ShellEvent = { cursor?: [number, number]; moved?: [number, number] };
 
 export function PetPage() {
   const focus = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("focus") === "1";
-  const { data, reload } = useData(() => api.pet(focus), [focus]);
+  const lastEvent = useRef(-1);
+  const { data, reload } = useData(() => api.pet(focus, lastEvent.current), [focus]);
   const [hidden, setHidden] = useState(false);
   const [line, setLine] = useState<PetLine | null>(null);
   const [answered, setAnswered] = useState<Answered | null>(null);
   const [act, setAct] = useState<Act | null>(null);
-  const [blink, setBlink] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const blink = useBlink();
   const [zone, setZone] = useState<PetZone | null>(null);
   const [working, setWorking] = useState<"write" | "read">("write");
   const [lastTouch, setLastTouch] = useState(Date.now());
@@ -97,6 +111,7 @@ export function PetPage() {
   const take = useRef(0);
   const pokes = useRef<number[]>([]);
   const prevState = useRef<PetState["state"] | null>(null);
+  const since = useRef(Date.now());
   const stopBeat = useRef<() => void>(() => undefined);
   const live = useRef<{ look: { x: number; y: number }; drag: { x: number; y: number }; pull: { x: number; y: number; dx: number; dy: number } | null }>({
     look: { x: 0, y: 0 },
@@ -108,16 +123,24 @@ export function PetPage() {
   const volume = data?.volume ?? 60;
   const heard = useRef({ sound, volume });
   heard.current = { sound, volume };
-  const unlocked = useRef<string[]>([]);
-  unlocked.current = data?.growth.skills.filter((skill) => skill.unlocked).map((skill) => skill.id) ?? [];
   const growth = useRef(data?.growth);
   growth.current = data?.growth;
-  const [growthError, setGrowthError] = useState(false);
+  const hush = focus || (data?.quiet ?? false);
+  const who = useRef<{ character: "berry" | "tide"; hush: boolean; talks: boolean }>({ character: "berry", hush: false, talks: false });
+  who.current = { character: data?.character ?? "berry", hush, talks: (data?.talk_every_s ?? 0) > 0 && !hush };
+  const life = useRef(new Life());
+  const presence = useRef(new Presence());
+  const waiting = useRef<PetMoment[]>([]);
+  const seen = useSeen(data?.growth.motions);
+  const around = useCallback(() => contextOf(growth.current, who.current.character, who.current.hush), []);
 
-  const interact = (action: PetInteraction) => {
-    if (focus) return;
-    void api.petInteract(action).then(() => setGrowthError(false)).catch(() => setGrowthError(true));
-  };
+  const interact = useCallback(
+    (action: PetInteraction) => {
+      // Not recorded this time is no reason to bother anyone: she has reacted already.
+      if (!focus) api.petInteract(action).catch(() => undefined);
+    },
+    [focus],
+  );
 
   const play = useCallback((kind: PetSound) => {
     if (heard.current.sound) playSound(kind, heard.current.volume);
@@ -132,8 +155,10 @@ export function PetPage() {
 
   /** Do one motion now, for its own length or ``ms``; dances bring their beat. */
   const perform = useCallback((id: MotionId, opts: { ms?: number; quiet?: boolean; touched?: boolean } = {}) => {
-    if (!canPlay(id, unlocked.current)) return;
+    if (growth.current && !canPlay(id, contextOf(growth.current, who.current.character))) return;
     const m = motionOf(id);
+    life.current.did(id, new Date());
+    seen(id);
     window.clearTimeout(actTimer.current);
     stopBeat.current();
     stopBeat.current = () => undefined;
@@ -145,8 +170,70 @@ export function PetPage() {
       stopBeat.current();
       stopBeat.current = () => undefined;
       setAct((a) => (a?.take === take.current ? null : a));
-    }, opts.ms ?? m.secs * 1000);
-  }, []);
+    }, opts.ms ?? (m.loop ? Math.min(m.secs, 4) : m.secs) * 1000);
+  }, [seen]);
+
+  /** The motion that answers something (petLife.ts). */
+  const respond = useCallback(
+    (cue: string, opts: { quiet?: boolean; touched?: boolean } = {}): MotionId | null => {
+      const id = life.current.choose(cue, around());
+      if (id) perform(id, opts);
+      return id;
+    },
+    [around, perform],
+  );
+  const answerMoment = useCallback(
+    (m: PetMoment) => {
+      respond(`on:${m.moment}`, { touched: false });
+      const sound_ = SOUNDS[m.moment];
+      if (sound_ && !who.current.hush) play(sound_);
+      if (!who.current.talks || !SAID.has(m.moment)) return;
+      const learned = typeof m.learned === "string" && m.learned ? t(`pet.motion.${m.learned}`) : "";
+      const key = m.moment === "level_up" && learned ? "pet.moment.level_up.learned" : `pet.moment.${m.moment}`;
+      setSaid(t(key, { name: t(`petSettings.character.${who.current.character}`), days: Number(m.days ?? 0), level: Number(m.level ?? 0), n: Number(m.n ?? 0), motion: learned }));
+    },
+    [play, respond],
+  );
+  useEffect(() => {
+    if (!said) return undefined;
+    const timer = window.setTimeout(() => setSaid(null), SAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [said]);
+
+  // What has happened since she last looked; the most important of it is answered, after
+  // whatever she is doing.
+  useEffect(() => {
+    if (!data) return;
+    const first = lastEvent.current < 0;
+    const news = first ? [] : data.moments.filter((m) => m.id > lastEvent.current);
+    lastEvent.current = Math.max(lastEvent.current, data.last);
+    const m = foremost(news);
+    if (m) waiting.current = [...waiting.current, m].slice(-3);
+  }, [data]);
+  const busy = useRef(false);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (busy.current || document.hidden) return;
+      const m = waiting.current.shift();
+      if (m) answerMoment(m);
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [answerMoment]);
+
+  // Meeting her: on opening, and after having been away (the backend counts it once a while).
+  useEffect(() => {
+    interact("meet");
+    const timer = window.setInterval(() => {
+      if (presence.current.satLong(Date.now()) && !who.current.hush) waiting.current.push({ id: 0, moment: "sitting" });
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [interact]);
+  const active = useCallback(() => {
+    if (presence.current.moved(Date.now()) === "back") {
+      interact("meet");
+      waiting.current.push({ id: 0, moment: "back" });
+    }
+  }, [interact]);
 
   useEffect(() => {
     return () => stopBeat.current();
@@ -173,51 +260,30 @@ export function PetPage() {
       play("cheer");
     }
     if (data.state === "submission" && prevState.current !== "submission" && prevState.current !== null) play("hello");
+    if (prevState.current !== data.state) since.current = Date.now();
     prevState.current = data.state;
   }, [data?.state]); // only on a change of state: re-running on the settings would cheer again
 
-  // Blinking.
   useEffect(() => {
-    let timer = 0;
-    const shut = () => {
-      setBlink(true);
-      timer = window.setTimeout(open, 130);
-    };
-    const open = () => {
-      setBlink(false);
-      timer = window.setTimeout(shut, between(2600, 6500));
-    };
-    timer = window.setTimeout(shut, 2500);
     const clock = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearInterval(clock);
-    };
+    return () => window.clearInterval(clock);
   }, []);
 
-  // Every 20-40 s something by herself, a different thing each time (DESIGN §6 待机).
+  // Now and then something by herself, as she feels and as the hour is (petLife.ts).
   const idle = useRef(true);
   const character = data?.character ?? "berry";
   useEffect(() => {
     let timer = 0;
-    let last: MotionId | null = null;
     const something = () => {
       if (idle.current && !document.hidden) {
-        const current = growth.current;
-        const mood = current?.mood_until && Date.parse(current.mood_until) > Date.now() ? current.mood : "calm";
-        const pool = idlePool(character);
-        if (!focus && mood === "happy") pool.push(canPlay("study_bow", unlocked.current) ? "study_bow" : "thumbs");
-        if (!focus && mood === "playful") pool.push(canPlay("heart_spin", unlocked.current) ? "heart_spin" : "laugh");
-        let next = pick(pool);
-        if (next === last) next = pick(pool);
-        last = next;
-        perform(next, { quiet: true, touched: false });
+        const own = life.current.idle(around());
+        if (own) perform(own.id, { quiet: true, touched: false });
       }
-      timer = window.setTimeout(something, between(20_000, 40_000));
+      timer = window.setTimeout(something, life.current.pace(around()));
     };
-    timer = window.setTimeout(something, between(8000, 15_000));
+    timer = window.setTimeout(something, between(6000, 12_000));
     return () => window.clearTimeout(timer);
-  }, [character, focus, perform]);
+  }, [around, perform]);
 
   // A dance party: one dance after another until she is clicked.
   useEffect(() => {
@@ -225,7 +291,7 @@ export function PetPage() {
     let timer = 0;
     let last: MotionId | null = null;
     const next = () => {
-      const available = motionsOf("dance").filter((id) => canPlay(id, unlocked.current));
+      const available = motionsOf("dance").filter((id) => canPlay(id, around()));
       let id = pick(available);
       if (id === last) id = pick(available);
       last = id;
@@ -237,7 +303,7 @@ export function PetPage() {
       window.clearTimeout(timer);
       stop();
     };
-  }, [party, perform, stop]);
+  }, [party, around, perform, stop]);
 
   // While working: writing, now and then turning a page.
   useEffect(() => {
@@ -297,6 +363,8 @@ export function PetPage() {
   // What the shell knows and the page cannot: the mouse outside the window, the window moving.
   useEffect(() => {
     let speed = { x: 0, y: 0 };
+    let shakes: number[] = [];
+    let at_ = "";
     let lastDrag = 0;
     let lastMove = 0;
     let timer = 0;
@@ -308,7 +376,11 @@ export function PetPage() {
       }
       setHolding((h) => {
         if (h === "dangle") {
-          perform("land");
+          // Shaken to and fro on the way, she is dizzy; otherwise she lands.
+          const late = performance.now() - 2500;
+          if (shakes.filter((x) => x > late).length >= 5) respond("touch:shake");
+          else perform("land");
+          shakes = [];
           play("land");
         }
         return h === "dangle" ? null : h;
@@ -316,6 +388,8 @@ export function PetPage() {
     };
     const onShell = (e: ShellEvent) => {
       if (e.cursor) {
+        if (at_ !== e.cursor.join()) active();
+        at_ = e.cursor.join();
         lookAt(e.cursor[0], e.cursor[1]);
         const box = figure.current?.getBoundingClientRect();
         if (box && (e.cursor[0] < box.left || e.cursor[0] > box.right || e.cursor[1] < box.top || e.cursor[1] > box.bottom)) setZone(null);
@@ -324,6 +398,7 @@ export function PetPage() {
       if (e.moved && (press.current?.mode === "drag" || at - lastDrag < DRAG_REST_MS)) {
         if (press.current?.mode !== "drag") lastDrag = at;
         setHolding("dangle");
+        if (Math.abs(e.moved[0]) > 6 && e.moved[0] * speed.x < 0) shakes = [...shakes, at].slice(-12);
         const dt = Math.max(8, Math.min(80, at - lastMove)) / 1000;
         lastMove = at;
         speed = { x: speed.x * 0.5 + (e.moved[0] / dt) * 0.5, y: speed.y * 0.5 + (e.moved[1] / dt) * 0.5 };
@@ -338,18 +413,19 @@ export function PetPage() {
       window.clearTimeout(timer);
       delete w.linjaPet;
     };
-  }, [perform, play]);
+  }, [perform, play, respond, active]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
+      active();
       lookAt(e.clientX, e.clientY);
       const p = fromHer(e.clientX, e.clientY);
       if (!p || press.current) return;
-      const seen = gestures.current.move(p.x, p.y, e.timeStamp);
-      if (seen === "circle") {
-        perform("dizzy");
+      const rubbed = gestures.current.move(p.x, p.y, e.timeStamp);
+      if (rubbed === "circle") {
+        respond("touch:circle");
         play("giggle");
-      } else if (seen === "rub") {
+      } else if (rubbed === "rub") {
         const over = (e.target as Element | null)?.closest?.("[data-zone]")?.getAttribute("data-zone");
         if (over === "belly") {
           perform("tickle");
@@ -357,6 +433,7 @@ export function PetPage() {
         } else if (over === "head" || over === "ear" || over === "face") {
           perform("pat", { ms: 2200 });
           play("pat");
+          interact("pat");
         }
       }
     };
@@ -370,7 +447,7 @@ export function PetPage() {
       window.removeEventListener("pointermove", onMove);
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
-  }, [perform, play]);
+  }, [active, interact, perform, play, respond]);
 
   // The shell lets clicks through everywhere else (DESIGN §6 不挡事).
   const inShell = document.documentElement.classList.contains("in-shell");
@@ -394,8 +471,9 @@ export function PetPage() {
     const at = Date.now();
     pokes.current = [...pokes.current.filter((p) => at - p < 3000), at];
     // Poked over and over: she stamps her feet (DESIGN §6 鼠标互动).
-    perform(pokes.current.length >= 4 ? "stomp" : pick(POKED));
+    respond(pokes.current.length >= 4 ? "touch:poked" : "touch:poke");
     play("poke");
+    interact("poke");
   };
 
   const toggleSound = () => {
@@ -476,7 +554,11 @@ export function PetPage() {
     if (!p) return;
     window.clearTimeout(p.timer);
     if (p.mode === "pat") {
-      window.setTimeout(() => setHolding(null), 400);
+      const cross = growth.current?.emotion.id === "grumpy";
+      window.setTimeout(() => {
+        setHolding(null);
+        if (cross) respond("touch:coax"); // made up
+      }, 400);
       return;
     }
     if (p.mode === "pull") {
@@ -523,16 +605,16 @@ export function PetPage() {
   };
   const onWheel = (e: React.WheelEvent) => {
     if ((e.target as Element).closest(".context-menu, .pet-bubble")) return; // those scroll
-    const seen = wheel.current.turn(e.deltaY, e.timeStamp);
-    if (!seen) return;
-    perform(seen);
-    play(seen === "spin" ? "pop" : seen === "dizzy" ? "giggle" : "land");
+    const turned = wheel.current.turn(e.deltaY, e.timeStamp);
+    if (!turned) return;
+    perform(turned);
+    play(turned === "spin" ? "pop" : turned === "dizzy" ? "giggle" : "land");
   };
   const onEnter = () => {
     setLastTouch(Date.now());
     if (Date.now() - lastWave.current > 60_000 && idle.current) {
       lastWave.current = Date.now();
-      perform("wave");
+      respond("touch:enter");
     }
   };
   const onContextMenu = (e: React.MouseEvent) => {
@@ -551,7 +633,7 @@ export function PetPage() {
     interact("rps");
     window.setTimeout(() => {
       const end = judge(mine, hers);
-      perform(end === "win" ? pick(["pout", "stomp", "cry"] as MotionId[]) : end === "lose" ? "fistpump" : "laugh");
+      respond(`play:${end}`);
       play(end === "win" ? "win" : end === "lose" ? "lose" : "giggle");
     }, 1500);
   };
@@ -576,7 +658,7 @@ export function PetPage() {
       .petQuiz(line.quiz.question_id, choice)
       .then((a) => {
         setAnswered(a);
-        perform(a.correct ? "cheer" : "pout");
+        respond(a.correct ? "on:right" : "feel:caring"); // a wrong answer is met with kindness
         play(a.correct ? "right" : "wrong");
       })
       .catch(() => setLine(null));
@@ -592,20 +674,30 @@ export function PetPage() {
   if (!data) return null;
   const hour = new Date(now).getHours();
   const showState = Boolean(data.bubble && !hidden);
-  const resting = data.state === "idle" && !showState && !line && !game && !party;
+  const shows = ["working", "deadline", "submission"].includes(data.state) || (now - since.current) % SHOW_AGAIN_MS < SHOW_MS;
+  const resting = (data.state === "idle" || !shows) && !line && !game && !party;
   const sleepy = resting && (hour >= 23 || hour < 7 || now - lastTouch > SLEEPY_AFTER_MS);
-  let base = motionFor(data.state, working);
+  let base = shows ? motionFor(data.state, working) : null;
   if (!base && sleepy && !zone) base = "sleep";
   if (!base && game?.stage === "choose") base = "rpsready";
   if (!base && line) base = line.quiz ? (answered ? "attention" : "think") : "attention";
   if (!base && zone) base = HOVERED[zone] ?? null;
-  idle.current = resting && !sleepy && !zone && !holding && !act;
+  // At work she also looks up now and then.
+  idle.current = (resting || data.state === "working") && !line && !game && !party && !sleepy && !zone && !holding && !act;
+  busy.current = Boolean(holding || act || party || game || press.current);
   const now_: Act = holding ? { id: holding, side: 1, take: 0 } : (act ?? { id: base as MotionId, side: 1, take: 0 });
+  seen(now_.id ?? null);
   const other = data.character === "berry" ? "tide" : "berry";
 
   return (
     <div className="pet" onPointerEnter={onEnter} onContextMenu={onContextMenu} onWheel={onWheel}>
-      {showState && data.bubble ? (
+      {said ? (
+        <div className="pet-bubble pet-said" role="status">
+          <p>
+            <RichInline text={said} />
+          </p>
+        </div>
+      ) : showState && data.bubble ? (
         <div className="pet-bubble" role="status">
           <p>{data.bubble.text}</p>
           <div className="card-row">
@@ -660,11 +752,17 @@ export function PetPage() {
           blink={blink}
           live={live}
           badge={badge}
+          wearing={data.growth.wearing}
           onZone={(z) => {
             setZone(z);
             if (z) setLastTouch(Date.now());
           }}
         />
+        {data.growth.follow !== null && (
+          <span className="pet-follower">
+            <Spirit id={data.growth.follow} rank={2} />
+          </span>
+        )}
       </div>
       {menu && (
         <PetMenu
@@ -679,13 +777,17 @@ export function PetPage() {
             if (inShell) window.location.href = to.href;
             else window.open(to.href, to.target);
           }}
-          unlocked={unlocked.current}
-          growthError={growthError}
+          growth={data.growth}
           onMotion={(id) => {
             setParty(false);
             perform(id);
+            if (motionsAt("play:menu").includes(id)) interact("play");
+            else if (motionOf(id).kind === "dance") interact("dance");
           }}
-          onParty={() => setParty(true)}
+          onParty={() => {
+            interact("dance");
+            setParty(true);
+          }}
           onGame={() => setGame({ stage: "choose" })}
           onStroll={stroll}
           onSound={toggleSound}

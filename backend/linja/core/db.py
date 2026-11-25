@@ -543,9 +543,56 @@ CREATE INDEX pet_growth_kind_at ON pet_growth(kind, at)
 """
 
 
+# v17: raising the pet (ARCHITECTURE §13.1): the ledger of v16 with experience and stars, her
+# state, things, the spirits, challenges and the motions seen.
+SCHEMA_V17 = """
+CREATE TABLE pet_ledger (
+    key TEXT PRIMARY KEY,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    item TEXT NOT NULL DEFAULT '',
+    xp INTEGER NOT NULL DEFAULT 0,
+    bond INTEGER NOT NULL DEFAULT 0,
+    stars INTEGER NOT NULL DEFAULT 0,
+    attr TEXT NOT NULL DEFAULT '',
+    attempt_id INTEGER UNIQUE
+);
+CREATE INDEX pet_ledger_kind_at ON pet_ledger(kind, at);
+INSERT INTO pet_ledger (key, at, kind, item, xp, bond, attempt_id)
+    SELECT key, at, kind, item, CASE WHEN kind IN ('study', 'review') THEN affinity * 4 ELSE 0 END, affinity, attempt_id
+    FROM pet_growth WHERE kind != 'skill';
+DROP TABLE pet_growth;
+CREATE TABLE pet_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE pet_item (item TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE pet_motion (id TEXT PRIMARY KEY, first_at TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE pet_spirit (
+    point_id INTEGER PRIMARY KEY REFERENCES knowledge_point(id) ON DELETE CASCADE,
+    met_at TEXT NOT NULL,
+    last_at TEXT NOT NULL,
+    wins INTEGER NOT NULL DEFAULT 0,
+    befriended_at TEXT,
+    mastered_at TEXT
+);
+CREATE TABLE pet_battle (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL,
+    point_id INTEGER NOT NULL,
+    practice_id INTEGER NOT NULL,
+    questions_json TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    hearts INTEGER NOT NULL,
+    foe INTEGER NOT NULL,
+    foe_full INTEGER NOT NULL,
+    combo INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
+    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
 ]  # fmt: skip
 
 

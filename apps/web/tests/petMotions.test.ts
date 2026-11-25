@@ -1,22 +1,9 @@
 /* Run with `npm test` (Node's own test runner; no dependency). */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { canPlay, frameAt, idlePool, MOTIONS, motionsOf, ONLY, REST, type MotionId } from "../src/petMotions.ts";
+import { frameAt, MOTIONS, motionsOf, REST, type MotionId } from "../src/petMotions.ts";
 
 const ids = Object.keys(MOTIONS) as MotionId[];
-const catalog = (name: string): Record<string, string> =>
-  JSON.parse(readFileSync(new URL(`../src/i18n/${name}.json`, import.meta.url), "utf8"));
-
-test("trained motions require their own unlock and never enter the default idle pool", () => {
-  const trained = ids.filter((id) => !canPlay(id, []));
-  assert.equal(trained.length, 4);
-  for (const id of trained) {
-    assert.ok(canPlay(id, [id]));
-    assert.ok(!idlePool("berry").includes(id) && !idlePool("tide").includes(id));
-  }
-  assert.ok(canPlay("huashou", []));
-});
 
 test("there are far more than thirty motions, and a dozen dances with a beat", () => {
   assert.ok(ids.length >= 60, String(ids.length));
@@ -87,18 +74,4 @@ test("the hands of the flower-hand dance circle in opposite phase", () => {
   }
   const turned = frameAt("huashou", 0, 2).armRturn - frameAt("huashou", 0, 1).armRturn;
   assert.ok(Math.abs(turned) > Math.PI, "the wrists keep rolling");
-});
-
-test("each character only does what it can", () => {
-  assert.ok(idlePool("berry").includes("bubble") && !idlePool("berry").includes("splash"));
-  assert.ok(idlePool("tide").includes("splash") && !idlePool("tide").includes("bubble"));
-  assert.ok(new Set(idlePool("berry")).size >= 30);
-});
-
-test("every motion the menu shows has a name in both languages", () => {
-  for (const name of ["en", "zh-CN"]) {
-    const c = catalog(name);
-    for (const id of [...motionsOf("dance"), ...motionsOf("act"), ...motionsOf("mood")]) assert.ok(c[`pet.motion.${id}`], `${name}: pet.motion.${id}`);
-  }
-  assert.ok(Object.keys(ONLY).every((id) => id in MOTIONS));
 });

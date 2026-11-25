@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
-import { canPlay, motionsOf, ONLY, type Kind, type MotionId } from "../petMotions";
+import type { PetGrowth } from "../api";
+import { canPlay } from "../petLife";
+import { motionsOf, type Kind, type MotionId } from "../petMotions";
 import type { Character } from "./PetGirl";
 
 /* The pet's right-click menu (DESIGN §6 鼠标互动): small pages inside her own window, so it needs
@@ -17,8 +19,7 @@ export function PetMenu(props: {
   onClose: () => void;
   onOpen: () => void;
   onGrowth: () => void;
-  unlocked: readonly string[];
-  growthError: boolean;
+  growth: PetGrowth;
   onMotion: (id: MotionId) => void;
   onParty: () => void;
   onGame: () => void;
@@ -85,16 +86,19 @@ export function PetMenu(props: {
   );
   const list = (kind: Kind) =>
     motionsOf(kind)
-      .filter((id) => (!ONLY[id] || ONLY[id] === character) && canPlay(id, props.unlocked))
+      .filter((id) => props.growth.motions.includes(id) && canPlay(id, { character, learned: props.growth.learned, learns: props.growth.learns }))
       .map((id) => <span key={id}>{item(t(`pet.motion.${id}`), () => props.onMotion(id))}</span>);
+  const shown = (kind: Kind) => {
+    const all = list(kind);
+    return all.length ? <div className="pet-menu-grid">{all}</div> : <p className="muted small pet-menu-note">{t("pet.menu.nothingYet")}</p>;
+  };
 
   return (
     <div ref={box} className="context-menu pet-menu" role="menu" style={{ left: place.x, top: place.y }}>
       {page === "main" && (
         <>
           {item(t("pet.menu.open"), props.onOpen)}
-          {item(t("pet.growth.title"), props.onGrowth)}
-          {props.growthError && <p className="muted" role="status">{t("pet.growth.interactionError")}</p>}
+          {item(t("pet.menu.companion"), props.onGrowth)}
           {into("dance", true)}
           {into("act")}
           {into("mood")}
@@ -117,13 +121,13 @@ export function PetMenu(props: {
         <>
           {back}
           {item(t("pet.menu.party"), props.onParty)}
-          <div className="pet-menu-grid">{list("dance")}</div>
+          {shown("dance")}
         </>
       )}
       {(page === "act" || page === "mood") && (
         <>
           {back}
-          <div className="pet-menu-grid">{list(page)}</div>
+          {shown(page)}
         </>
       )}
       {page === "play" && (

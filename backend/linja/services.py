@@ -1768,7 +1768,7 @@ def course_chat_reply(ctx: Context, course_id: int, reply_id: int, slide_id: int
 # ------------------------------------------------- the desk pet talks (DESIGN §6 说话)
 
 
-def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, Any]:
+def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool, after: int = -1) -> dict[str, Any]:
     from linja import pet, pet_growth
 
     state = pet.pet_state(conn, focus=focus)
@@ -1778,7 +1778,42 @@ def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, A
     # DESIGN §6 声音: silent in focus mode and after "安静一会儿".
     state.sound = cfg.pet.sound and not focus and not pet.is_quiet(conn)
     state.volume = cfg.pet.volume
-    return {**state.to_dict(), "growth": pet_growth.view(conn)}
+    return {
+        **state.to_dict(),
+        "quiet": focus or pet.is_quiet(conn),
+        "growth": pet_growth.view(conn),
+        **pet_growth.moments(conn, after, datetime.now(UTC)),
+    }
+
+
+def pet_do(fn: Callable[[], Any]) -> Any:
+    """Something done with or for the pet; what she refuses is said in the student's language."""
+    from linja.i18n import t
+    from linja.learning.practice import PracticeError
+    from linja.pet_growth import Refused
+    from linja.pet_spirits import NothingHere
+
+    try:
+        return fn()
+    except NothingHere as err:
+        raise Conflict(t("pet.refused.nobody")) from err
+    except Refused as err:
+        raise Conflict(t(f"pet.refused.{err.reason}")) from err
+    except PracticeError as err:
+        raise Conflict(str(err)) from err
+    except LookupError as err:
+        raise NotFound(str(err)) from err
+
+
+def pet_battle_answer(
+    ctx: Context, conn: sqlite3.Connection, battle_id: int, given: str, seconds: int | None
+) -> dict[str, Any]:
+    from linja import pet_spirits
+
+    result: dict[str, Any] = pet_do(lambda: pet_spirits.answer(conn, battle_id, given, seconds=seconds))
+    # A wrong answer gets the Coach's analysis, like everywhere else.
+    start_check(ctx, int(conn.execute("SELECT practice_id FROM pet_battle WHERE id = ?", (battle_id,)).fetchone()[0]))
+    return result
 
 
 def pet_line(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, Any] | None:

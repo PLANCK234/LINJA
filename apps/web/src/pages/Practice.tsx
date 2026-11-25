@@ -277,7 +277,7 @@ export function fillPieces(stem: string): { pieces: StemPiece[]; inMath: number[
 }
 
 /** The blanks of a fill-in question are inputs inside the sentence. */
-function FillStem({ q, value, onChange, onEnter }: { q: Question; value: string; onChange: (v: string) => void; onEnter: () => void }) {
+export function FillStem({ q, value, onChange, onEnter }: { q: Question; value: string; onChange: (v: string) => void; onEnter: () => void }) {
   const { pieces, inMath, count } = fillPieces(questionShown(q).stem);
   const values = value.split(" | ");
   const set = (n: number, v: string) => {

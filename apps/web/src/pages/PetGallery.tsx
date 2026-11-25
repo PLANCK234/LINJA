@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PetGirl, type Character } from "../components/PetGirl";
-import { MOTIONS, ONLY, type MotionId } from "../petMotions";
+import { ONLY } from "../petLife";
+import { MOTIONS, type MotionId } from "../petMotions";
 
 /* Development only (#/dev/pet, only in the Vite dev server): every motion of 莓莓 and 汐汐 side by
  * side, over and over, for reviewing the design (DESIGN §6). ?only=tide shows one character,

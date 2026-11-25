@@ -16,6 +16,7 @@ export type Prop = "book" | "desk" | "paper" | "questionpaper" | "watch" | "ligh
 export type Aim = {
   x: number; y: number; lean: number; sx: number; sy: number;
   spin: number; // turning on the spot
+  turn: number; // standing turned to one side (radians), eased into and out of
   roll: number; // head over heels
   chest: number; head: number; headX: number; headY: number; yaw: number; pitch: number;
   armLw: number; armLout: number; armLup: number; armLturn: number;
@@ -28,7 +29,7 @@ export type Aim = {
 };
 
 export const REST: Aim = {
-  x: 0, y: 0, lean: 0, sx: 1, sy: 1, spin: 0, roll: 0, chest: 0, head: 0, headX: 0, headY: 0, yaw: 0, pitch: 0,
+  x: 0, y: 0, lean: 0, sx: 1, sy: 1, spin: 0, turn: 0, roll: 0, chest: 0, head: 0, headX: 0, headY: 0, yaw: 0, pitch: 0,
   armLw: 0, armLout: 0.2, armLup: -0.9, armLturn: 0, armRw: 0, armRout: 0.2, armRup: -0.9, armRturn: 0,
   legL: 0, legR: 0, kickL: 0, kickR: 0, ears: 0, hatY: 0, eyes: 1,
 };
@@ -46,12 +47,9 @@ export type Frame = Partial<Aim> & {
 export type Kind = "dance" | "act" | "mood" | "work" | "touch";
 export type Motion = {
   kind: Kind;
-  growth?: boolean;
   secs: number; // how long once; looping ones repeat until something else happens
   loop?: boolean;
   bpm?: number; // dances: the beat played with them
-  /** The page may pick it by itself while idle. */
-  idle?: number;
   at: (s: number, side: 1 | -1) => Frame;
 };
 
@@ -96,7 +94,7 @@ export const MOTIONS = {
   // ---------------------------------------------------------------- dances
   /** 摇花手: both hands roll round each other, high, low and to the sides. */
   huashou: {
-    kind: "dance", secs: 9.6, bpm: 132, idle: 2,
+    kind: "dance", secs: 9.6, bpm: 132,
     at: (s) => {
       const b = beats(s, 132);
       const bar = floor(b / 4) % 4;
@@ -116,7 +114,7 @@ export const MOTIONS = {
     },
   },
   sway: {
-    kind: "dance", secs: 8, bpm: 104, idle: 1,
+    kind: "dance", secs: 8, bpm: 104,
     at: (s) => {
       const b = beats(s, 104);
       const w = sin(b * PI * 0.5);
@@ -128,7 +126,7 @@ export const MOTIONS = {
     },
   },
   step: {
-    kind: "dance", secs: 8, bpm: 120, idle: 1,
+    kind: "dance", secs: 8, bpm: 120,
     at: (s) => {
       const b = beats(s, 120);
       const l = max(0, sin(b * PI));
@@ -141,7 +139,7 @@ export const MOTIONS = {
     },
   },
   bunny: {
-    kind: "dance", secs: 8, bpm: 128, idle: 1,
+    kind: "dance", secs: 8, bpm: 128,
     at: (s) => {
       const b = beats(s, 128);
       const h = hopAt(b / 1);
@@ -154,7 +152,7 @@ export const MOTIONS = {
     },
   },
   duck: {
-    kind: "dance", secs: 8, bpm: 116, idle: 1,
+    kind: "dance", secs: 8, bpm: 116,
     at: (s) => {
       const b = beats(s, 116);
       const q = floor(b / 4) % 2;
@@ -165,12 +163,12 @@ export const MOTIONS = {
     },
   },
   moonwalk: {
-    kind: "dance", secs: 7.2, bpm: 100, idle: 1,
+    kind: "dance", secs: 7.2, bpm: 100,
     at: (s, side) => {
       const b = beats(s, 100);
       const glide = sin((s / 7.2) * TAU);
       return {
-        x: 34 * glide * side, lean: -0.13 * cos((s / 7.2) * TAU) * side, chest: 0.1 * side, yaw: -0.8 * side, head: 0.08 * side,
+        x: 34 * glide * side, turn: -0.5 * side, lean: -0.13 * cos((s / 7.2) * TAU) * side, chest: 0.1 * side, yaw: -0.3 * side, head: 0.08 * side,
         legL: 0.45 * max(0, sin(b * PI)), legR: 0.45 * max(0, -sin(b * PI)), kickL: 0.3 * sin(b * PI), kickR: -0.3 * sin(b * PI),
         ...left(0.9, 0.3, 0.85), ...right(0.8, 0.6, -0.7 + 0.25 * sin(b * PI)), handL: "open", handR: "fist",
         hatY: 2, face: "wink", mouth: "grin", fx: ["notes", "dust"],
@@ -179,18 +177,18 @@ export const MOTIONS = {
   },
   /** 机械波浪: a wave runs from one hand through the shoulders to the other. */
   armwave: {
-    kind: "dance", secs: 8, bpm: 96, idle: 1,
+    kind: "dance", secs: 8, bpm: 96,
     at: (s) => {
       const p = beats(s, 96) * PI * 0.5;
       return {
         ...left(1, 1.05, 0.05 + 0.45 * sin(p), 0.5 * sin(p - 0.5)), ...right(1, 1.05, 0.05 + 0.45 * sin(p - PI * 0.9), -0.5 * sin(p - PI * 0.9 - 0.5)),
-        handL: "open", handR: "open", chest: 0.12 * sin(p - 1.1), lean: 0.06 * sin(p - 1.4), head: -0.14 * sin(p - 1.6), y: -3 - 3 * sin(p - 1.2),
+        handL: "open", handR: "open", turn: 0.3 * sin(p - 0.9), chest: 0.12 * sin(p - 1.1), lean: 0.06 * sin(p - 1.4), head: -0.14 * sin(p - 1.6), y: -3 - 3 * sin(p - 1.2),
         face: "open", mouth: "smile", fx: ["notes"], ears: 0.3 * sin(p - 1.8),
       };
     },
   },
   headbang: {
-    kind: "dance", secs: 7.2, bpm: 138, idle: 1,
+    kind: "dance", secs: 7.2, bpm: 138,
     at: (s) => {
       const b = beats(s, 138);
       const d = sin(b * PI);
@@ -203,7 +201,7 @@ export const MOTIONS = {
   },
   /** 应援舞: light sticks, up, down and crossed. */
   cheerdance: {
-    kind: "dance", secs: 8, bpm: 126, idle: 1,
+    kind: "dance", secs: 8, bpm: 126,
     at: (s) => {
       const b = beats(s, 126);
       const q = floor(b / 4) % 2;
@@ -216,7 +214,7 @@ export const MOTIONS = {
     },
   },
   twirl: {
-    kind: "dance", secs: 7, bpm: 90, idle: 1,
+    kind: "dance", secs: 7, bpm: 90,
     at: (s) => {
       const t = s % 3.5;
       const turning = t > 1.2;
@@ -230,7 +228,7 @@ export const MOTIONS = {
     },
   },
   disco: {
-    kind: "dance", secs: 8, bpm: 118, idle: 1,
+    kind: "dance", secs: 8, bpm: 118,
     at: (s) => {
       const b = beats(s, 118);
       const up = floor(b) % 2 === 0;
@@ -239,20 +237,20 @@ export const MOTIONS = {
       const high: Partial<Aim> = r ? right(1, up ? 0.8 : 0.2, up ? 1 : -0.6) : left(1, up ? 0.8 : 0.2, up ? 1 : -0.6);
       const hip: Partial<Aim> = r ? left(1, 0.45, -0.45) : right(1, 0.45, -0.45);
       return {
-        ...high, ...hip, handL: r ? "fist" : "point", handR: r ? "point" : "fist", chest: (r ? 1 : -1) * 0.12 * w, lean: (r ? -1 : 1) * 0.07,
+        ...high, ...hip, handL: r ? "fist" : "point", handR: r ? "point" : "fist", turn: (r ? 0.28 : -0.28), chest: (r ? 1 : -1) * 0.12 * w, lean: (r ? -1 : 1) * 0.07,
         head: (r ? 1 : -1) * 0.1, y: -4 * bounce(b), kickL: 0.2 * max(0, w), face: "wink", mouth: "grin", fx: ["notes", "stars"],
       };
     },
   },
   /** 扭胯舞: knees in and out, hands pulled in and thrown out. */
   hipswing: {
-    kind: "dance", secs: 8, bpm: 130, idle: 1,
+    kind: "dance", secs: 8, bpm: 130,
     at: (s) => {
       const b = beats(s, 130);
       const w = sin(b * PI);
       const throwOut = floor(b) % 4 === 3 ? 1 : 0;
       return {
-        chest: 0.17 * w, lean: -0.1 * w, x: 7 * w, head: -0.1 * w, kickL: 0.32 * max(0, w), kickR: 0.32 * max(0, -w),
+        turn: 0.22 * w, chest: 0.17 * w, lean: -0.1 * w, x: 7 * w, head: -0.1 * w, kickL: 0.32 * max(0, w), kickR: 0.32 * max(0, -w),
         legL: 0.25 * max(0, w), legR: 0.25 * max(0, -w), ...left(1, throwOut ? 1.1 : 0.35, throwOut ? 0.1 : 0.0 + 0.2 * w),
         ...right(1, throwOut ? 1.1 : 0.35, throwOut ? 0.1 : 0.0 - 0.2 * w), armLturn: throwOut ? 0.6 : -b * PI, armRturn: throwOut ? -0.6 : b * PI,
         handL: "open", handR: "open", y: -4 * bounce(b), face: "happy", mouth: "smile", fx: ["notes"],
@@ -260,7 +258,7 @@ export const MOTIONS = {
     },
   },
   clapdance: {
-    kind: "dance", secs: 8, bpm: 112, idle: 1,
+    kind: "dance", secs: 8, bpm: 112,
     at: (s) => {
       const b = beats(s, 112);
       const c = 0.5 - 0.5 * cos(b * TAU);
@@ -273,13 +271,13 @@ export const MOTIONS = {
     },
   },
   robot: {
-    kind: "dance", secs: 8, bpm: 92, idle: 1,
+    kind: "dance", secs: 8, bpm: 92,
     at: (s) => {
       const b = floor(beats(s, 92) * 2) / 2; // moves in jerks
       const q = floor(b * 2) % 8;
       return {
         ...left(1, 0.9, q < 4 ? -0.1 : 0.8, q < 4 ? 0 : 1.2), ...right(1, 0.9, q % 4 < 2 ? 0.8 : -0.6, q % 4 < 2 ? -1.2 : 0),
-        handL: "fist", handR: "fist", head: q % 2 ? 0.14 : -0.14, chest: q < 4 ? 0.07 : -0.07, yaw: q < 4 ? 0.8 : -0.8, y: q % 2 ? -2 : 0,
+        handL: "fist", handR: "fist", head: q % 2 ? 0.14 : -0.14, chest: q < 4 ? 0.07 : -0.07, turn: q < 4 ? 0.4 : -0.4, yaw: q < 4 ? 0.4 : -0.4, y: q % 2 ? -2 : 0,
         eyes: 1.06, mouth: "o", face: "open", fx: ["notes"],
       };
     },
@@ -287,14 +285,14 @@ export const MOTIONS = {
 
   // ---------------------------------------------------------------- acts
   wave: {
-    kind: "act", secs: 2.6, idle: 2,
+    kind: "act", secs: 2.6,
     at: (s) => {
       const k = span(s, 2.6);
-      return { ...right(k, 0.95, 0.85 + 0.12 * cos(s * 12), 0.5 * sin(s * 12)), handR: "open", lean: -0.07 * k, head: 0.12 * k + 0.04 * sin(s * 6), y: -2.5 * abs(sin(s * 6)) * k, face: "happy", mouth: "open", ears: 0.2 * sin(s * 12) * k };
+      return { turn: -0.18 * k, ...right(k, 0.95, 0.85 + 0.12 * cos(s * 12), 0.5 * sin(s * 12)), handR: "open", lean: -0.07 * k, head: 0.12 * k + 0.04 * sin(s * 6), y: -2.5 * abs(sin(s * 6)) * k, face: "happy", mouth: "open", ears: 0.2 * sin(s * 12) * k };
     },
   },
   bigwave: {
-    kind: "act", secs: 3, idle: 1,
+    kind: "act", secs: 3,
     at: (s) => {
       const k = span(s, 3);
       const w = sin(s * 7);
@@ -302,36 +300,36 @@ export const MOTIONS = {
     },
   },
   bow: {
-    kind: "act", secs: 2.4, idle: 1,
+    kind: "act", secs: 2.4,
     at: (s) => {
       const k = span(s, 2.4, 0.5);
       return { chest: 0.1 * k, pitch: 1.1 * k, headY: 12 * k, sy: 1 - 0.06 * k, head: 0.05 * k, ...both(k, 0.12, -0.45), handL: "open", handR: "open", ears: -0.5 * k, hatY: 0, face: "closed", mouth: "smile" };
     },
   },
   salute: {
-    kind: "act", secs: 2.2, idle: 1,
+    kind: "act", secs: 2.2,
     at: (s) => {
       const k = span(s, 2.2, 0.15);
       return { ...right(k, 0.55, 1.0, -0.8), handR: "open", sy: 1 + 0.02 * k, chest: -0.02 * k, pitch: -0.3 * k, face: "open", mouth: "rest", eyes: 1.05, ears: 0.4 * k };
     },
   },
   kiss: {
-    kind: "act", secs: 2.8, idle: 1,
+    kind: "act", secs: 2.8,
     at: (s) => {
       const to = smooth(0, 0.4, s) * (1 - smooth(0.9, 1.3, s));
       const fly = smooth(0.9, 1.3, s) * (1 - smooth(2.3, 2.8, s));
-      return { ...right(max(to, fly), 0.1 * to + 1.05 * fly, 0.35 * to + 0.55 * fly, -0.6 * fly), handR: "open", head: 0.14 * (to + fly), lean: -0.05 * fly, yaw: 0.3 * fly, face: s < 1.1 ? "closed" : "wink", mouth: "o", fx: fly > 0.2 ? ["kissheart", "blush"] : ["blush"] };
+      return { turn: 0.3 * fly, ...right(max(to, fly), 0.1 * to + 1.05 * fly, 0.35 * to + 0.55 * fly, -0.6 * fly), handR: "open", head: 0.14 * (to + fly), lean: -0.05 * fly, yaw: 0.3 * fly, face: s < 1.1 ? "closed" : "wink", mouth: "o", fx: fly > 0.2 ? ["kissheart", "blush"] : ["blush"] };
     },
   },
   heart: {
-    kind: "act", secs: 2.8, idle: 1,
+    kind: "act", secs: 2.8,
     at: (s) => {
       const k = span(s, 2.8);
       return { ...left(k, 0.58, 0.52 + 0.06 * sin(s * 6), 0.68), ...right(k, 0.58, 0.52 + 0.06 * sin(s * 6), -0.68), handL: "heart", handR: "heart", head: 0.1 * sin(s * 3) * k, lean: 0.06 * sin(s * 3) * k, y: -3 * abs(sin(s * 5)) * k, face: "wink", mouth: "smile", fx: ["hearts", "blush"] };
     },
   },
   peace: {
-    kind: "act", secs: 2.6, idle: 1,
+    kind: "act", secs: 2.6,
     at: (s) => {
       const k = span(s, 2.6);
       return { ...right(k, 0.6, 0.95, 0.15 * sin(s * 8)), ...left(k * 0.9, 0.45, -0.4), handR: "peace", handL: "fist", head: 0.16 * k, lean: 0.06 * k, kickL: 0.25 * k, legL: 0.3 * k, face: "wink", mouth: "grin", fx: ["sparks"] };
@@ -361,7 +359,7 @@ export const MOTIONS = {
     },
   },
   jump: {
-    kind: "act", secs: 1.1, idle: 1,
+    kind: "act", secs: 1.1,
     at: (s) => {
       const j = jump(s, 0.95, 36, 1);
       return { ...j, ...both(smooth(0, 0.4, j.up), 0.75, 0.9), handL: "open", handR: "open", face: "happy", mouth: "open", fx: j.up > 0.5 ? ["sparks"] : [] };
@@ -375,7 +373,7 @@ export const MOTIONS = {
     },
   },
   backflip: {
-    kind: "act", secs: 1.7, idle: 1,
+    kind: "act", secs: 1.7,
     at: (s) => {
       const crouch = smooth(0, 0.3, s) * (1 - smooth(0.3, 0.42, s));
       const p = clamp((s - 0.36) / 0.9, 0, 1);
@@ -385,21 +383,21 @@ export const MOTIONS = {
     },
   },
   cartwheel: {
-    kind: "act", secs: 2.6, idle: 1,
+    kind: "act", secs: 2.6,
     at: (s, side) => {
       const p = smooth(0.2, 2.2, s);
       return { x: 40 * sin(p * TAU) * side, roll: TAU * p * side, y: -16 * abs(sin(p * TAU)), ...both(span(s, 2.6, 0.2), 0.8, 0.95), handL: "open", handR: "open", legL: 0.4, legR: 0.4, kickL: 0.3, kickR: 0.3, face: "happy", mouth: "open", fx: ["dust"] };
     },
   },
   spin: {
-    kind: "act", secs: 1.3, idle: 1,
+    kind: "act", secs: 1.3,
     at: (s) => ({ spin: TAU * smooth(0.08, 1.15, s), y: -14 * sin(min(1, s / 1.2) * PI), ...both(span(s, 1.3, 0.2), 0.95, 0.35), handL: "open", handR: "open", face: "happy", mouth: "smile", fx: ["sparks"] }),
   },
   run: {
-    kind: "act", secs: 3.2, idle: 1,
+    kind: "act", secs: 3.2,
     at: (s, side) => {
       const w = sin(s * 16);
-      return { lean: 0.16 * side, yaw: 0.9 * side, x: 6 * side, y: -5 * abs(w), legL: 0.85 * max(0, w), legR: 0.85 * max(0, -w), kickL: 0.2 * w, kickR: -0.2 * w, ...both(1, 0.5, -0.2), armLup: -0.25 + 0.5 * w, armRup: -0.25 - 0.5 * w, handL: "fist", handR: "fist", head: 0.04 * w, face: "open", mouth: "open", fx: ["dust", "sweat"] };
+      return { turn: 0.48 * side, lean: 0.16 * side, yaw: 0.2 * side, x: 6 * side, y: -5 * abs(w), legL: 0.85 * max(0, w), legR: 0.85 * max(0, -w), kickL: 0.2 * w, kickR: -0.2 * w, ...both(1, 0.5, -0.2), armLup: -0.25 + 0.5 * w, armRup: -0.25 - 0.5 * w, handL: "fist", handR: "fist", head: 0.04 * w, face: "open", mouth: "open", fx: ["dust", "sweat"] };
     },
   },
   march: {
@@ -410,7 +408,7 @@ export const MOTIONS = {
     },
   },
   jumpingjack: {
-    kind: "act", secs: 3.6, idle: 1,
+    kind: "act", secs: 3.6,
     at: (s) => {
       const p = 0.5 - 0.5 * cos(s * 7);
       return { y: -12 * abs(sin(s * 7)), kickL: 0.5 * p, kickR: 0.5 * p, ...both(1, 0.75, -0.8 + 1.75 * p), handL: "open", handR: "open", sy: 1 + 0.03 * p, face: "open", mouth: "open", fx: ["sweat"], ears: -0.4 + 0.8 * p };
@@ -424,21 +422,21 @@ export const MOTIONS = {
     },
   },
   stretch: {
-    kind: "act", secs: 2.6, idle: 2,
+    kind: "act", secs: 2.6,
     at: (s) => {
       const k = span(s, 2.6, 0.6);
       return { ...both(k, 0.28, 1.15), handL: "fist", handR: "fist", sy: 1 + 0.08 * k, sx: 1 - 0.03 * k, pitch: -0.7 * k, lean: 0.07 * sin(s * 2.4) * k, face: "closed", mouth: "o", ears: 0.5 * k };
     },
   },
   yawn: {
-    kind: "act", secs: 2.4, idle: 2,
+    kind: "act", secs: 2.4,
     at: (s) => {
       const k = span(s, 2.4, 0.5);
       return { ...left(k, 0.12, 0.45), handL: "open", pitch: -0.8 * k, head: -0.1 * k, sy: 1 + 0.025 * k, face: "closed", mouth: k > 0.4 ? "o" : "rest", fx: k > 0.6 ? ["tear"] : [] };
     },
   },
   sneeze: {
-    kind: "act", secs: 1.8, idle: 1,
+    kind: "act", secs: 1.8,
     at: (s) => {
       const back = smooth(0, 0.8, s) * (1 - smooth(0.8, 0.88, s));
       const out = smooth(0.82, 0.9, s) * (1 - smooth(1.0, 1.5, s));
@@ -453,18 +451,18 @@ export const MOTIONS = {
     },
   },
   taichi: {
-    kind: "act", secs: 8, idle: 1,
+    kind: "act", secs: 8,
     at: (s) => {
       const p = s * 0.95;
-      return { ...left(1, 0.55 + 0.4 * cos(p), 0.1 + 0.35 * sin(p), 0.4 * sin(p)), ...right(1, 0.55 + 0.4 * cos(p + PI), 0.1 + 0.35 * sin(p + PI), -0.4 * sin(p)), handL: "open", handR: "open", x: 8 * sin(p), chest: 0.08 * sin(p), lean: 0.05 * sin(p), sy: 0.97, head: -0.05 * sin(p), kickL: 0.2, kickR: 0.2, face: "closed", mouth: "rest" };
+      return { ...left(1, 0.55 + 0.4 * cos(p), 0.1 + 0.35 * sin(p), 0.4 * sin(p)), ...right(1, 0.55 + 0.4 * cos(p + PI), 0.1 + 0.35 * sin(p + PI), -0.4 * sin(p)), handL: "open", handR: "open", turn: 0.4 * sin(p - 0.3), x: 8 * sin(p), chest: 0.08 * sin(p), lean: 0.05 * sin(p), sy: 0.97, head: -0.05 * sin(p), kickL: 0.2, kickR: 0.2, face: "closed", mouth: "rest" };
     },
   },
   kick: {
-    kind: "act", secs: 1.6, idle: 1,
+    kind: "act", secs: 1.6,
     at: (s, side) => {
       const k = smooth(0.2, 0.36, s) * (1 - smooth(0.7, 1.1, s));
       const leg: Partial<Aim> = side > 0 ? { legR: 0.9 * k, kickR: 1.1 * k } : { legL: 0.9 * k, kickL: 1.1 * k };
-      return { ...leg, lean: -0.17 * k * side, y: -6 * k, ...both(span(s, 1.6, 0.2), 0.6, 0.1 + 0.4 * k), handL: "fist", handR: "fist", head: 0.1 * k * side, face: "open", mouth: "open", fx: k > 0.7 ? ["shock"] : [] };
+      return { ...leg, turn: 0.42 * k * side, lean: -0.17 * k * side, y: -6 * k, ...both(span(s, 1.6, 0.2), 0.6, 0.1 + 0.4 * k), handL: "fist", handR: "fist", head: 0.1 * k * side, face: "open", mouth: "open", fx: k > 0.7 ? ["shock"] : [] };
     },
   },
   punch: {
@@ -473,19 +471,19 @@ export const MOTIONS = {
       const n = floor(s / 0.4);
       const p = sin(clamp(((s % 0.4) / 0.4) * PI, 0, PI));
       const r = n % 2 === 0;
-      return { ...(r ? right(1, 0.3 + 0.95 * p, 0.2) : right(1, 0.3, 0.1)), ...(r ? left(1, 0.3, 0.1) : left(1, 0.3 + 0.95 * p, 0.2)), handL: "fist", handR: "fist", chest: (r ? -1 : 1) * 0.12 * p, x: (r ? 1 : -1) * 4 * p, y: -2 * p, face: "open", mouth: "open", eyes: 0.94, fx: p > 0.8 ? ["shock"] : [] };
+      return { ...(r ? right(1, 0.3 + 0.95 * p, 0.2) : right(1, 0.3, 0.1)), ...(r ? left(1, 0.3, 0.1) : left(1, 0.3 + 0.95 * p, 0.2)), handL: "fist", handR: "fist", turn: (r ? -1 : 1) * 0.42 * p, chest: (r ? -1 : 1) * 0.12 * p, x: (r ? 1 : -1) * 4 * p, y: -2 * p, face: "open", mouth: "open", eyes: 0.94, fx: p > 0.8 ? ["shock"] : [] };
     },
   },
   /** 脱帽致意: 汐汐 lifts her cap, 莓莓 waves her bow's ears. */
   hattip: {
-    kind: "act", secs: 2.6, idle: 2,
+    kind: "act", secs: 2.6,
     at: (s) => {
       const k = span(s, 2.6, 0.4);
       return { ...right(k, 0.5, 1.0), handR: "open", hatY: 18 * k, ears: 0.7 * sin(s * 9) * k, pitch: 0.4 * k, head: 0.12 * k, chest: 0.05 * k, face: "happy", mouth: "smile" };
     },
   },
   peekaboo: {
-    kind: "act", secs: 3.4, idle: 1,
+    kind: "act", secs: 3.4,
     at: (s) => {
       const hide = span(s, 2, 0.35);
       const boo = smooth(1.9, 2.1, s) * (1 - smooth(2.9, 3.4, s));
@@ -493,7 +491,7 @@ export const MOTIONS = {
     },
   },
   tea: {
-    kind: "act", secs: 4.2, idle: 1,
+    kind: "act", secs: 4.2,
     at: (s) => {
       const k = span(s, 4.2, 0.4);
       const sip = smooth(1, 1.5, s) * (1 - smooth(2.6, 3, s));
@@ -501,7 +499,7 @@ export const MOTIONS = {
     },
   },
   magic: {
-    kind: "act", secs: 3.4, idle: 1,
+    kind: "act", secs: 3.4,
     at: (s) => {
       const k = span(s, 3.4, 0.3);
       const p = s * 5;
@@ -509,34 +507,34 @@ export const MOTIONS = {
     },
   },
   sing: {
-    kind: "act", secs: 6, bpm: 96, idle: 1,
+    kind: "act", secs: 6, bpm: 96,
     at: (s) => {
       const k = span(s, 6, 0.4);
       const b = beats(s, 96);
-      return { ...right(k, 0.18, 0.28), ...left(k, 0.85, 0.35 + 0.35 * sin(b * PI * 0.5), 0.3 * sin(b)), handR: "fist", handL: "open", prop: "mic", lean: 0.06 * sin(b * PI * 0.5), head: 0.12 * sin(b * PI * 0.5 + 0.5), y: -3 * bounce(b), face: floor(b) % 4 < 2 ? "closed" : "happy", mouth: floor(b * 2) % 3 === 0 ? "o" : "open", fx: ["notes"] };
+      return { ...right(k, 0.18, 0.28), ...left(k, 0.85, 0.35 + 0.35 * sin(b * PI * 0.5), 0.3 * sin(b)), handR: "fist", handL: "open", prop: "mic", turn: 0.28 * sin(b * PI * 0.25), lean: 0.06 * sin(b * PI * 0.5), head: 0.12 * sin(b * PI * 0.5 + 0.5), y: -3 * bounce(b), face: floor(b) % 4 < 2 ? "closed" : "happy", mouth: floor(b * 2) % 3 === 0 ? "o" : "open", fx: ["notes"] };
     },
   },
   bubble: {
-    kind: "act", secs: 3, idle: 2,
+    kind: "act", secs: 3,
     at: (s) => ({ pitch: -0.25, head: 0.06 * sin(s * 3), ...left(span(s, 3), 0.15, 0.3), handL: "fist", face: "closed", mouth: "o", fx: ["bubbles"] }),
   },
   splash: {
-    kind: "act", secs: 2.6, idle: 2,
+    kind: "act", secs: 2.6,
     at: (s) => {
       const w = max(0, sin(s * 7));
       return { kickR: 0.75 * w, lean: -0.1 * w, ...both(span(s, 2.6), 0.8, 0.15 + 0.2 * w), handL: "open", handR: "open", face: "happy", mouth: "open", fx: ["bubbles"] };
     },
   },
-  look: { kind: "act", secs: 2.6, idle: 3, at: (s) => ({ yaw: 1.1 * sin(s * 2.6), head: 0.06 * sin(s * 2.6), chest: 0.05 * sin(s * 2.6), ears: 0.2 * sin(s * 5), eyes: 1.04 }) },
-  tilt: { kind: "act", secs: 2, idle: 2, at: (s) => ({ head: 0.26 * sin(min(1, s / 2) * PI), lean: 0.05 * sin(min(1, s / 2) * PI), ears: 0.4 * sin(s * 8) * exp(-s) }) },
-  hum: { kind: "act", secs: 4, idle: 2, at: (s) => ({ y: -3 * abs(sin(s * 5)), head: 0.13 * sin(s * 5), chest: 0.06 * sin(s * 5), ...both(0.5, 0.25, -0.5), ears: 0.3 * sin(s * 5), face: "closed", mouth: "cat", fx: ["notes"] }) },
+  look: { kind: "act", secs: 2.6, at: (s) => ({ turn: 0.3 * sin(s * 2.6 - 0.3), yaw: 1.1 * sin(s * 2.6), head: 0.06 * sin(s * 2.6), chest: 0.05 * sin(s * 2.6), ears: 0.2 * sin(s * 5), eyes: 1.04 }) },
+  tilt: { kind: "act", secs: 2, at: (s) => ({ head: 0.26 * sin(min(1, s / 2) * PI), lean: 0.05 * sin(min(1, s / 2) * PI), ears: 0.4 * sin(s * 8) * exp(-s) }) },
+  hum: { kind: "act", secs: 4, at: (s) => ({ y: -3 * abs(sin(s * 5)), head: 0.13 * sin(s * 5), chest: 0.06 * sin(s * 5), ...both(0.5, 0.25, -0.5), ears: 0.3 * sin(s * 5), face: "closed", mouth: "cat", fx: ["notes"] }) },
 
   // ---------------------------------------------------------------- moods
   nod: { kind: "mood", secs: 1.8, at: (s) => ({ pitch: 0.9 * abs(sin(s * 6.5)), headY: 6 * abs(sin(s * 6.5)), chest: 0.04 * abs(sin(s * 6.5)), face: "happy", mouth: "smile" }) },
   shake: { kind: "mood", secs: 1.8, at: (s) => ({ yaw: 1.2 * sin(s * 12), head: 0.05 * sin(s * 12), headX: 3 * sin(s * 12), face: "closed", mouth: "wave", ears: 0.5 * sin(s * 12 - 0.6) }) },
   question: { kind: "mood", secs: 3, loop: true, at: (s) => ({ head: 0.2 + 0.03 * sin(s * 1.7), lean: 0.05, ...right(1, 0.75, 0.3), handR: "fist", prop: "questionpaper", fx: ["question"], mouth: "wave" }) },
-  think: { kind: "mood", secs: 4, loop: true, idle: 1, at: (s) => ({ head: -0.15 + 0.04 * sin(s * 1.3), pitch: -0.7, yaw: 0.5, ...left(1, -0.12, 0.06), handL: "point", lean: -0.04, legR: 0.14 * max(0, sin(s * 5)), fx: ["dots"], mouth: "wave" }) },
-  coy: { kind: "mood", secs: 2.6, at: (s) => ({ chest: 0.14 * sin(s * 3.6), lean: 0.08 * sin(s * 3.6), x: 5 * sin(s * 3.6), head: 0.15 * sin(s * 3.6 + 0.7), ...both(1, 0.22, 0.35), handL: "fist", handR: "fist", yaw: 0.5 * sin(s * 3.6), face: "happy", mouth: "cat", fx: ["hearts", "blush"], ears: -0.2 }) },
+  think: { kind: "mood", secs: 4, loop: true, at: (s) => ({ head: -0.15 + 0.04 * sin(s * 1.3), pitch: -0.7, turn: 0.22, yaw: 0.4, ...left(1, -0.12, 0.06), handL: "point", lean: -0.04, legR: 0.14 * max(0, sin(s * 5)), fx: ["dots"], mouth: "wave" }) },
+  coy: { kind: "mood", secs: 2.6, at: (s) => ({ turn: 0.4 * sin(s * 3.6 - 0.4), chest: 0.14 * sin(s * 3.6), lean: 0.08 * sin(s * 3.6), x: 5 * sin(s * 3.6), head: 0.15 * sin(s * 3.6 + 0.7), ...both(1, 0.22, 0.35), handL: "fist", handR: "fist", yaw: 0.5 * sin(s * 3.6), face: "happy", mouth: "cat", fx: ["hearts", "blush"], ears: -0.2 }) },
   pout: {
     kind: "mood", secs: 2.4,
     at: (s) => {
@@ -553,7 +551,7 @@ export const MOTIONS = {
   },
   cry: { kind: "mood", secs: 3, at: (s) => ({ ...both(1, 0.2, 0.38), handL: "fist", handR: "fist", headY: 3 + 2 * sin(s * 9), head: 0.05 * sin(s * 4.5), sy: 0.97 + 0.01 * sin(s * 9), pitch: 0.5, ears: -0.8, face: "closed", mouth: "sad", fx: ["tear"] }) },
   laugh: { kind: "mood", secs: 2.8, at: (s) => ({ y: -5 * abs(sin(s * 11)), chest: 0.05 * sin(s * 11), head: 0.12 * sin(s * 5.5), pitch: -0.5, ...both(1, 0.12, -0.35 + 0.08 * sin(s * 11)), handL: "open", handR: "open", sy: 1 + 0.03 * sin(s * 22), face: "happy", mouth: "open", fx: ["tear"], ears: 0.3 * sin(s * 11) }) },
-  shy: { kind: "mood", secs: 2.6, at: (s) => ({ yaw: -0.9, pitch: 0.7, head: -0.18 + 0.02 * sin(s * 2), lean: -0.06, chest: -0.07, ...both(1, 0.14, 0.4), handL: "open", handR: "open", x: -3, ears: -0.5, face: "closed", mouth: "rest", fx: ["blush"] }) },
+  shy: { kind: "mood", secs: 2.6, at: (s) => ({ turn: -0.5, yaw: -0.5, pitch: 0.7, head: -0.18 + 0.02 * sin(s * 2), lean: -0.06, chest: -0.07, ...both(1, 0.14, 0.4), handL: "open", handR: "open", x: -3, ears: -0.5, face: "closed", mouth: "rest", fx: ["blush"] }) },
   surprised: {
     kind: "mood", secs: 1.8,
     at: (s) => {
@@ -564,7 +562,7 @@ export const MOTIONS = {
   },
   dizzy: { kind: "mood", secs: 3.2, at: (s) => ({ x: 8 * sin(s * 4), lean: 0.14 * sin(s * 4), head: 0.18 * sin(s * 4 + 0.8), headX: 3 * cos(s * 8), headY: 2 * sin(s * 8), ...both(0.7, 0.7, -0.3 + 0.2 * sin(s * 4)), handL: "open", handR: "open", ears: -0.4, face: "closed", mouth: "wave", fx: ["dizzy"] }) },
   love: { kind: "mood", secs: 3, at: (s) => ({ ...both(1, 0.2, 0.3), handL: "open", handR: "open", y: -4 * abs(sin(s * 5)), head: 0.1 * sin(s * 2.5), lean: 0.05 * sin(s * 2.5), ears: 0.3, face: "happy", mouth: "cat", fx: ["hearts", "blush"] }) },
-  angry: { kind: "mood", secs: 2.2, at: (s) => ({ ...both(1, 0.5, -0.4), handL: "fist", handR: "fist", x: 1.4 * sin(s * 40), yaw: 0.8, head: -0.06, sy: 1.02, ears: -0.6, eyes: 0.86, mouth: "sad", fx: ["anger"] }) },
+  angry: { kind: "mood", secs: 2.2, at: (s) => ({ ...both(1, 0.5, -0.4), handL: "fist", handR: "fist", x: 1.4 * sin(s * 40), turn: 0.42, yaw: 0.4, head: -0.06, sy: 1.02, ears: -0.6, eyes: 0.86, mouth: "sad", fx: ["anger"] }) },
   sleep: { kind: "mood", secs: 8, loop: true, at: (s) => ({ head: 0.2 + 0.035 * sin(s * 1.3), headY: 5 + 1.5 * sin(s * 1.3), pitch: 0.9, sy: 0.975 + 0.016 * sin(s * 1.3), lean: 0.03 * sin(s * 0.65), ears: -0.5, face: "closed", mouth: "rest", fx: ["zzz"] }) },
 
   // ---------------------------------------------------------------- work (what the backend says)
@@ -611,25 +609,25 @@ export const MOTIONS = {
     kind: "touch", secs: 2, loop: true,
     at: (s, side) => {
       const w = sin(s * 9);
-      return { yaw: 0.9 * side, lean: 0.05 * side, y: -3 * abs(w), legL: 0.5 * max(0, w), legR: 0.5 * max(0, -w), ...both(0.8, 0.35, -0.5), armLup: -0.55 + 0.25 * w, armRup: -0.55 - 0.25 * w, handL: "fist", handR: "fist", head: 0.04 * w, mouth: "smile" };
+      return { turn: 0.46 * side, yaw: 0.2 * side, lean: 0.05 * side, y: -3 * abs(w), legL: 0.5 * max(0, w), legR: 0.5 * max(0, -w), ...both(0.8, 0.35, -0.5), armLup: -0.55 + 0.25 * w, armRup: -0.55 - 0.25 * w, handL: "fist", handR: "fist", head: 0.04 * w, mouth: "smile" };
     },
   },
   study_bow: {
-    kind: "act", growth: true, secs: 2.3,
+    kind: "act", secs: 2.3,
     at: (s) => {
       const k = span(s, 2.3, 0.45) * sin(Math.PI * s / 2.3);
       return { ...both(k, 0.12, -0.25), chest: 0.4 * k, head: 0.32 * k, pitch: 0.55 * k, face: "happy", mouth: "smile", fx: k > 0.5 ? ["stars"] : [] };
     },
   },
   heart_spin: {
-    kind: "act", growth: true, secs: 3,
+    kind: "act", secs: 3,
     at: (s, side) => {
       const lift = span(s, 3, 0.3);
       return { ...both(lift, 0.35, 0.75), handL: "heart", handR: "heart", spin: side * TAU * smooth(0.35, 1.65, s), y: -10 * span(s, 1.9, 0.8), face: "wink", mouth: "smile", fx: lift > 0.5 ? ["hearts"] : [] };
     },
   },
   ribbon_dance: {
-    kind: "dance", growth: true, secs: 6, bpm: 108,
+    kind: "dance", secs: 6, bpm: 108,
     at: (s) => {
       const k = span(s, 6, 0.35);
       const phase = s * TAU * 1.8;
@@ -637,7 +635,7 @@ export const MOTIONS = {
     },
   },
   encore: {
-    kind: "dance", growth: true, secs: 6.4, bpm: 120,
+    kind: "dance", secs: 6.4, bpm: 120,
     at: (s, side) => {
       const k = span(s, 6.4, 0.35);
       const hop = jump(s, 0.9, 18, 4);
@@ -652,24 +650,8 @@ export function motion(id: MotionId): Motion {
   return MOTIONS[id];
 }
 
-export function canPlay(id: MotionId, unlocked: readonly string[]): boolean {
-  return !motion(id).growth || unlocked.includes(id);
-}
-
 export function motionsOf(kind: Kind): MotionId[] {
   return (Object.keys(MOTIONS) as MotionId[]).filter((id) => MOTIONS[id].kind === kind);
-}
-
-/** Only one of the two can do these. */
-export const ONLY: Partial<Record<MotionId, "berry" | "tide">> = { bubble: "berry", splash: "tide" };
-
-/** What she may do by herself, as often as its weight says. */
-export function idlePool(character: "berry" | "tide"): MotionId[] {
-  return (Object.keys(MOTIONS) as MotionId[]).flatMap((id) => {
-    const m: Motion = MOTIONS[id];
-    if (ONLY[id] && ONLY[id] !== character) return [];
-    return Array.from({ length: m.idle ?? 0 }, () => id);
-  });
 }
 
 /** The whole pose ``s`` seconds into a motion, over the breathing that never stops. */
