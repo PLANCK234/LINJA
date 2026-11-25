@@ -3,6 +3,7 @@ import { api, inShell } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { useData } from "../useData";
+import { ApiRow } from "./Settings";
 
 const STEPS = ["ai", "canvas", "trigger", "done"] as const;
 
@@ -42,12 +43,15 @@ export function WelcomePage({ onDone }: { onDone: () => void }) {
 }
 
 function AiStep({ next }: { next: () => void }) {
-  const { data } = useData(api.backends, []);
+  const { data, reload } = useData(api.backends, []);
   if (!data) return <p className="loading">{t("loading")}</p>;
   const usable = data.filter((b) => b.installed && b.logged_in);
+  // Settings cannot be reached from here, so a service gets its key on the spot.
+  const programs = data.filter((b) => !b.api);
+  const services = data.filter((b) => b.api);
   return (
     <div className="stack">
-      {data.map((b) => (
+      {programs.map((b) => (
         <div key={b.name} className="card">
           <div className="card-row">
             <strong>{b.name}</strong>
@@ -58,6 +62,13 @@ function AiStep({ next }: { next: () => void }) {
           {b.detail && <span className="muted small">{b.detail}</span>}
         </div>
       ))}
+      <div className="card">
+        <strong>{t("ai.title")}</strong>
+        <p className="muted small">{t("welcome.ai.orKey")}</p>
+        {services.map((b) => (
+          <ApiRow key={b.name} b={b} reload={reload} />
+        ))}
+      </div>
       {usable.length === 0 && <p className="muted">{t("welcome.ai.none")}</p>}
       <div>
         <button className="button button-primary button-large" type="button" disabled={usable.length === 0} onClick={next}>

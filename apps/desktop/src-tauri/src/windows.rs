@@ -104,8 +104,11 @@ pub fn show_dashboard(app: &AppHandle, route: &str) {
         return;
     };
     let route = if route.is_empty() { "/" } else { route };
+    // No material to show through on Linux: the page then paints its own background.
+    let see_through = !cfg!(target_os = "linux");
+    let extra = if see_through { "" } else { "&material=0" };
     if let Some(window) = app.get_webview_window(DASHBOARD) {
-        if let Ok(url) = page_url(&ep, route, "") {
+        if let Ok(url) = page_url(&ep, route, extra) {
             let _ = window.navigate(url);
         }
         let _ = window.unminimize();
@@ -113,7 +116,7 @@ pub fn show_dashboard(app: &AppHandle, route: &str) {
         let _ = window.set_focus();
         return;
     }
-    let Ok(url) = page_url(&ep, route, "") else {
+    let Ok(url) = page_url(&ep, route, extra) else {
         return;
     };
     let built = WebviewWindowBuilder::new(app, DASHBOARD, WebviewUrl::External(url))
@@ -123,10 +126,11 @@ pub fn show_dashboard(app: &AppHandle, route: &str) {
         .inner_size(1180.0, 780.0)
         .min_inner_size(360.0, 480.0)
         // DESIGN §4.1: system material behind the sidebar; the page paints the content area.
-        .transparent(true)
+        .transparent(see_through)
         .effects(
             EffectsBuilder::new()
-                .effects([Effect::Mica, Effect::Acrylic])
+                // Each system takes the first one it knows: Windows 11, Windows 10, macOS.
+                .effects([Effect::Mica, Effect::Acrylic, Effect::Sidebar])
                 .build(),
         )
         .on_navigation(intercept_open(app.clone()))

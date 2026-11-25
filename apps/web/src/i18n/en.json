@@ -144,6 +144,7 @@
   "welcome.ai.title": "Choose an AI",
   "welcome.ai.ready": "Signed in, ready to use",
   "welcome.ai.loginNeeded": "Installed but not signed in. Run codex login in a terminal.",
+  "welcome.ai.orKey": "Or connect a model of your own: open one, paste its API key and name a model.",
   "welcome.ai.missing": "Not found. Install this command-line tool and sign in first.",
   "welcome.ai.none": "At least one working AI backend is needed to continue.",
   "welcome.canvas.title": "Connect Canvas",

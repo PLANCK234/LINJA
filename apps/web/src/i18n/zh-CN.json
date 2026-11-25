@@ -144,6 +144,7 @@
   "welcome.ai.title": "选择 AI",
   "welcome.ai.ready": "已登录，可以使用",
   "welcome.ai.loginNeeded": "已安装，但还没有登录。请在终端运行 codex login。",
+  "welcome.ai.orKey": "也可以接自己的模型：点开一个，填 API key 和模型名。",
   "welcome.ai.missing": "没有找到。请先安装并登录这个命令行工具。",
   "welcome.ai.none": "需要至少一个可以使用的 AI 后端才能继续。",
   "welcome.canvas.title": "连接 Canvas",

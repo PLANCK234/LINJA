@@ -176,8 +176,61 @@ impl Supervisor {
                     .stderr(Stdio::null())
                     .status();
             }
+            #[cfg(unix)]
+            stop_gently(&mut child, Duration::from_secs(8));
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+/// SIGKILL would end `uv run` alone and leave Python behind, so it is asked first: uv forwards
+/// SIGTERM to the program it runs, though not SIGKILL (docs.astral.sh/uv, Signal handling), and
+/// ends with it. std has no call for SIGTERM; the kill program is part of POSIX.
+#[cfg(unix)]
+fn stop_gently(child: &mut Child, patience: Duration) {
+    let asked = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !asked.is_ok_and(|s| s.success()) {
+        return;
+    }
+    let start = Instant::now();
+    while start.elapsed() < patience {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str) -> Child {
+        let child = Command::new("sh").args(["-c", script]).spawn().unwrap();
+        thread::sleep(Duration::from_millis(200)); // until its trap is set
+        child
+    }
+
+    #[test]
+    fn a_program_that_listens_ends_by_itself() {
+        let mut child = sh("trap 'exit 7' TERM; while :; do sleep 0.05; done");
+        stop_gently(&mut child, Duration::from_secs(5));
+        assert_eq!(child.try_wait().unwrap().and_then(|s| s.code()), Some(7));
+    }
+
+    #[test]
+    fn a_program_that_does_not_listen_is_not_waited_for_forever() {
+        let mut child = sh("trap '' TERM; while :; do sleep 0.05; done");
+        let start = Instant::now();
+        stop_gently(&mut child, Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(child.try_wait().unwrap().is_none());
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 }

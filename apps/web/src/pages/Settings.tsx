@@ -474,7 +474,7 @@ function ApiSection({ reload }: { reload: () => void }) {
   );
 }
 
-function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
+export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
   const [url, setUrl] = useState(b.base_url ?? "");

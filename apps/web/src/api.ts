@@ -419,6 +419,15 @@ export function captureToken(): void {
     /* the class below still applies for this page */
   }
   if (inShell) document.documentElement.classList.add("in-shell");
+  // A shell whose window has no system material behind it (Linux, DESIGN §4.1).
+  let solid = params.get("material") === "0";
+  try {
+    if (solid) sessionStorage.setItem("linja-solid", "1");
+    solid = solid || sessionStorage.getItem("linja-solid") === "1";
+  } catch {
+    /* the class below still applies for this page */
+  }
+  if (solid) document.documentElement.classList.add("solid");
 }
 
 /** Split `#/route?a=b` (or the legacy `#token=...`) into route, params and token. */

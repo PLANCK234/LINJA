@@ -1081,9 +1081,10 @@ a.context-item {
 
 /* ---- inside the desktop shell (DESIGN §4.1) ----
    The window paints Mica (Windows) / vibrancy (macOS); the sidebar lets it show
-   through while the reading area stays a solid paper surface. */
-html.in-shell,
-html.in-shell body {
+   through while the reading area stays a solid paper surface. Linux has no such
+   material: the window is opaque and the page keeps its own background. */
+html.in-shell:not(.solid),
+html.in-shell:not(.solid) body {
   background: transparent;
 }
 
