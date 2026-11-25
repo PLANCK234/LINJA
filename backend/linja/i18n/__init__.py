@@ -17,6 +17,7 @@ LOCALES = {"en": "en", "zh": "zh-CN"}
 DISK_LOCALE = "zh-CN"  # folder and file names; existing workspaces already use these
 
 _current = "en"  # one student, one language at a time (ui.language)
+_default = "en"  # what new content is written in (ui.default_language)
 
 
 def set_language(lang: str) -> None:
@@ -29,6 +30,19 @@ def set_language(lang: str) -> None:
 def language() -> str:
     """The language the student reads the interface in: ``en`` or ``zh``."""
     return _current
+
+
+def set_default_language(lang: str) -> None:
+    global _default
+    if lang not in LOCALES:
+        raise ValueError(f"unknown language {lang!r}")
+    _default = lang
+
+
+def default_language() -> str:
+    """The language the Coach writes content in, whatever is shown right now; the
+    Translator adds the other one (REQUIREMENTS §4.10.01, owner 2026-11-24)."""
+    return _default
 
 
 def locale_of(lang: str) -> str:

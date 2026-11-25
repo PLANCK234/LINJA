@@ -25,8 +25,7 @@ from linja.core import todos
 from linja.core.db import record_event, utcnow
 from linja.core.locks import LockBusy, assignment_lock
 from linja.core.states import IN_PROGRESS, State, TransitionError, transition
-from linja.i18n import language_name, t
-from linja.learning import translate
+from linja.i18n import default_language, language_name, t
 from linja.library.sync import read_index, text_of
 from linja.packs import loader
 from linja.roles import coach as coach_role
@@ -1021,8 +1020,7 @@ class Orchestrator:
         from linja.packs.compiler import PromptCompiler
 
         rdir = adir / ".linja" / "runs" / str(run_id)
-        course_id = int(self.conn.execute("SELECT course_id FROM assignment WHERE id = ?", (aid,)).fetchone()[0])
-        language = language_name(translate.course_language(self.conn, course_id))
+        language = language_name(default_language())
         pc = PromptCompiler(coach_role.distill_task(language, pack.distill))
         pc.add_data("Assignment", assignment_text, 20_000)
         for name, text in attachment_documents(adir):

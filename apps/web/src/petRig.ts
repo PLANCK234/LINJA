@@ -1,6 +1,7 @@
 import type { Character } from "./components/PetGirl";
 import rigBoxes from "./assets/pet/rig.json";
 import { frameAt, REST, type Aim, type Face, type Frame, type HandShape, type MotionId } from "./petMotions";
+import { ovalFalloff, projection, wristOffset } from "./petDepth";
 
 /* The puppet (DESIGN §6 形象): the owner's two pictures in layers (art/pet/tools) on one
  * skeleton. Every layer is a mesh; its corners follow bones, so the head always goes where the
@@ -59,8 +60,8 @@ export const RIGS: Record<Character, Rig> = {
     ...box("berry"),
     unit: 0.1625, x: 9.5, y: -3.7,
     ground: [525, 1296], middle: [525, 830], hip: [525, 1080], waist: [525, 985], neck: [505, 812],
-    armL: { shoulder: [400, 850], hand: [398, 1008], reach: 245, side: -1, bend: -0.16, scale: 0.92 },
-    armR: { shoulder: [618, 830], hand: [640, 990], reach: 245, side: 1, bend: 0.16, scale: 0.92 },
+    armL: { shoulder: [400, 850], hand: [398, 1008], reach: 245, side: -1, bend: -0.16, scale: 1.07 },
+    armR: { shoulder: [618, 830], hand: [640, 990], reach: 245, side: 1, bend: 0.16, scale: 1.07 },
     hairL: { root: [335, 800], tip: [120, 1180] },
     hairR: { root: [770, 780], tip: [850, 1240] },
     face: [505, 700], eyes: [[416, 722], [610, 712]], eyeSize: 52,
@@ -73,8 +74,8 @@ export const RIGS: Record<Character, Rig> = {
     ...box("tide"),
     unit: 0.1855, x: 26.1, y: 4.7,
     ground: [395, 1030], middle: [395, 640], hip: [385, 760], waist: [385, 668], neck: [382, 560],
-    armL: { shoulder: [286, 700], hand: [278, 524], reach: 225, side: -1, bend: -0.1, scale: 0.74 },
-    armR: { shoulder: [466, 662], hand: [688, 716], reach: 245, side: 1, bend: 0.12, scale: 0.74 },
+    armL: { shoulder: [286, 700], hand: [278, 524], reach: 225, side: -1, bend: -0.1, scale: 0.91 },
+    armR: { shoulder: [466, 662], hand: [688, 716], reach: 245, side: 1, bend: 0.12, scale: 0.91 },
     hairL: { root: [215, 520], tip: [110, 770] },
     hairR: { root: [590, 500], tip: [620, 670] },
     face: [385, 480], eyes: [[276, 456], [442, 441]], eyeSize: 44,
@@ -163,7 +164,7 @@ export class Puppet {
   frame: Aim & Frame = { ...REST };
   blink = false;
   private springs = {
-    hairL: spring(), hairR: spring(), skirt: spring(), flare: spring(), tuft: spring(), hat: spring(), hatUp: spring(),
+    hairL: spring(), hairR: spring(), skirt: spring(), flare: spring(), tuft: spring(), fringe: spring(), scarf: spring(), hat: spring(), hatUp: spring(),
     earL: spring(), earR: spring(), clipL: spring(), clipR: spring(), swing: spring(), pullX: spring(), pullY: spring(),
   };
   private eye = { x: 0, y: 0 };
@@ -243,6 +244,8 @@ export class Puppet {
       step(sp.skirt, sway * 0.8, 110, 8, d);
       step(sp.flare, clamp(lift, -0.12, 0.4), 120, 9, d);
       step(sp.tuft, sway, 130, 8, d);
+      step(sp.fringe, sway * 0.55 - this.now.yaw * 0.08, 170, 12, d);
+      step(sp.scarf, sway * 0.6 + this.now.chest * 0.25, 100, 10, d);
       step(sp.hat, sway * 0.5, 150, 9, d);
       step(sp.hatUp, clamp(-vy * 0.05, -4, 12) + this.now.hatY, 190, 12, d);
       step(sp.earL, this.now.ears * 0.5 + lift * 0.9 - sway * 0.6, 160, 8, d);
@@ -264,6 +267,16 @@ export class Puppet {
   hand(side: "L" | "R"): { shape: HandShape; visible: number } {
     const w = side === "L" ? this.now.armLw : this.now.armRw;
     return { shape: (side === "L" ? this.frame.handL : this.frame.handR) ?? "open", visible: smooth(0.06, 0.4, w) };
+  }
+
+  /** Sleeves and their wrist seams keep their order as the nearer arm crosses the farther one. */
+  paintOrder(): readonly LayerName[] {
+    const order = RIGS[this.character].order;
+    const p = this.now;
+    const depth = p.yaw * 0.32 + (Math.sin(p.spin) * 0.25)
+      + (p.armRw * Math.max(0, -p.armRout) - p.armLw * Math.max(0, -p.armLout)) * 0.28;
+    if (Math.abs(depth) < 0.055) return order;
+    return [...order.slice(0, -4), ...(depth > 0 ? ["handL", "armL", "handR", "armR"] : ["handR", "armR", "handL", "armL"])];
   }
 
   bones(): Record<"root" | "chest" | "head" | "legL" | "legR", Mat> {
@@ -323,6 +336,8 @@ export class Puppet {
     const sp = this.springs;
     const mirrored = Math.cos(p.spin) < 0 ? -1 : 1;
     const arms = layer.startsWith("arm") || layer.startsWith("hand") ? this.arms() : null;
+    const headTurn = this.headTurn(layer);
+    const bodyTurn = this.bodyTurn();
     const hatPivot: Pt = this.character === "berry" ? [549, 470] : [385, 250];
     for (let i = 0; i < rest.length; i += 2) {
       let x = rest[i]!;
@@ -334,17 +349,13 @@ export class Puppet {
         case "head":
         case "mouth": {
           if (layer === "head") [x, y] = this.looked(x, y);
-          [x, y] = this.turned(x, y);
-          // Loose strands at the sides and below the cheeks.
-          const loose = smooth(0.45, 0.95, Math.abs(x0 - r.face[0]) / r.skull.rx) * smooth(r.face[1] - 180, r.face[1] + 120, y0);
-          x += sp.tuft.v * 46 * loose * mirrored;
-          y += Math.sin(t * 1.7 + x0 * 0.01) * 2 * loose;
+          [x, y] = headTurn(x, y);
           m = b.head;
           break;
         }
         case "beret":
         case "hat": {
-          [x, y] = this.turned(x, y);
+          [x, y] = headTurn(x, y);
           const up = layer === "hat" ? sp.hatUp.v : sp.hatUp.v * 0.35;
           m = mul(b.head, around(hatPivot, sp.hat.v * 0.28 * mirrored + (layer === "hat" ? p.ears * 0.1 : 0), 1, 1, 0, -up / r.unit));
           break;
@@ -352,7 +363,7 @@ export class Puppet {
         case "bowL":
         case "bowR": {
           const left = layer === "bowL";
-          [x, y] = this.turned(x, y);
+          [x, y] = headTurn(x, y);
           const flap = left ? sp.earL.v : -sp.earR.v;
           // The tips bend more than the roots, like ears.
           const far = clamp(Math.abs(x0 - 432) / 260, 0, 1);
@@ -360,13 +371,13 @@ export class Puppet {
           break;
         }
         case "knot":
-          [x, y] = this.turned(x, y);
+          [x, y] = headTurn(x, y);
           m = b.head;
           break;
         case "clipL":
         case "clipR": {
           const left = layer === "clipL";
-          [x, y] = this.turned(x, y);
+          [x, y] = headTurn(x, y);
           m = mul(b.head, around(left ? [205, 470] : [800, 425], (left ? sp.clipL.v : sp.clipR.v) * 0.4 * mirrored));
           break;
         }
@@ -378,7 +389,8 @@ export class Puppet {
           const s = clamp(((x - root[0]) * (tip[0] - root[0]) + (y - root[1]) * (tip[1] - root[1])) / (len * len), 0, 1.15);
           const wave = Math.sin(t * 1.5 - s * 2.6 + (left ? 0 : 0.9)) * 0.045;
           const angle = ((left ? sp.hairL.v : sp.hairR.v) * mirrored * Math.pow(s, 0.9) + wave * s) * 1.1;
-          [x, y] = at(around(root, angle), x - p.yaw * 8 * (1 - s), y);
+          const [tx, ty] = headTurn(x, y);
+          [x, y] = at(around(root, angle), x + (tx - x) * (1 - 0.5 * s), y + (ty - y) * (1 - 0.65 * s));
           m = mix(b.head, b.chest, 0.62 * smooth(0, 0.6, s));
           break;
         }
@@ -398,6 +410,7 @@ export class Puppet {
           const off = d * across + bend;
           x = a.shoulder[0] + pose.ux * along - pose.uy * off;
           y = a.shoulder[1] + pose.uy * along + pose.ux * off;
+          [x, y] = bodyTurn(x, y);
           m = b.chest;
           break;
         }
@@ -406,14 +419,12 @@ export class Puppet {
           const left = layer === "handL";
           const a = left ? r.armL : r.armR;
           const pose = left ? arms!.L : arms!.R;
-          const { visible } = this.hand(left ? "L" : "R");
-          const k = a.scale * (0.55 + 0.45 * visible) * (visible > 0.01 ? 1 : 0);
-          const turn = Math.atan2(pose.uy, pose.ux) + Math.PI / 2 + (left ? p.armLturn : p.armRturn) * visible;
-          const hx = x * (left ? -1 : 1) * k;
-          const hy = y * k;
-          // The wrist sits a little inside the cuff.
-          x = pose.tip[0] - pose.ux * 10 + Math.cos(turn) * hx - Math.sin(turn) * hy;
-          y = pose.tip[1] - pose.uy * 10 + Math.sin(turn) * hx + Math.cos(turn) * hy;
+          const { point, turn } = this.wrist(left ? "L" : "R", pose);
+          const hx = x * (left ? -1 : 1) * a.scale;
+          const hy = y * a.scale;
+          x = point[0] + Math.cos(turn) * hx - Math.sin(turn) * hy;
+          y = point[1] + Math.sin(turn) * hx + Math.cos(turn) * hy;
+          [x, y] = bodyTurn(x, y);
           m = b.chest;
           break;
         }
@@ -444,7 +455,13 @@ export class Puppet {
             x += (sp.skirt.v * 60 * mirrored + side * sp.flare.v * 70 + Math.sin(t * 1.6 + x0 * 0.012) * 3) * cloth;
             y -= (Math.abs(side) * Math.max(0, sp.flare.v) * 46 + step_) * cloth;
           }
-          x += p.yaw * 6 * up;
+          // The scarf (Berry) or cape (Tide) moves around its attachment while the shirt stays planted.
+          const fabric = this.character === "berry"
+            ? ovalFalloff(x0, y0, 510, 879, 90, 139)
+            : ovalFalloff(x0, y0, 391, 745, 181, 113);
+          const fixed = this.character === "berry" ? 760 : 650;
+          x += sp.scarf.v * 39 * fabric * smooth(fixed, fixed + 79, y0);
+          [x, y] = bodyTurn(x, y);
         }
       }
       let [qx, qy] = at(m, x, y);
@@ -461,18 +478,43 @@ export class Puppet {
     }
   }
 
-  /** A point of the head turned towards the mouse: the middle moves most, the rim stays. */
-  private turned(x: number, y: number): Pt {
+  /** Separate relief for the painted face, the hat and the hair behind the shoulders. */
+  private headTurn(layer: LayerName): (x: number, y: number) => Pt {
     const r = RIGS[this.character];
-    const nx = (x - r.skull.c[0]) / r.skull.rx;
-    const ny = (y - r.skull.c[1]) / r.skull.ry;
-    const z = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-    const fx = (x - r.face[0]) / (r.skull.rx * 0.55);
-    const fy = (y - r.face[1]) / (r.skull.ry * 0.45);
-    const near = Math.exp(-(fx * fx + fy * fy));
-    const yaw = clamp(this.now.yaw, -1.4, 1.4);
-    const pitch = clamp(this.now.pitch, -1.4, 1.4);
-    return [x + yaw * r.skull.rx * (0.05 * z + 0.035 * near), y + pitch * r.skull.ry * (0.035 * z + 0.035 * near)];
+    const { c, rx, ry } = r.skull;
+    const [fx, fy] = r.face;
+    const yaw = clamp(this.now.yaw, -1.4, 1.4) * 0.29;
+    const pitch = clamp(this.now.pitch, -1.4, 1.4) * 0.16;
+    const turn = projection([fx, c[1] + ry * 0.32], yaw, pitch);
+    const sp = this.springs;
+    if (layer.startsWith("hair")) {
+      return (x, y) => turn(x, y, -rx * (0.07 + 0.13 * smooth(fy - 80, r.neck[1] + 110, y)));
+    }
+    if (layer === "hat" || layer === "beret" || layer.startsWith("bow") || layer === "knot") {
+      const base = layer === "hat" || layer === "beret" ? 0.10 : 0.17;
+      return (x, y) => turn(x, y, rx * (base + 0.14 * ovalFalloff(x, y, c[0], c[1] - ry * 0.25, rx, ry * 0.8)));
+    }
+    return (x, y) => {
+      const face = ovalFalloff(x, y, fx, fy, rx * 0.78, ry * 0.56);
+      const fringe = ovalFalloff(x, y, fx, fy - ry * 0.33, rx * 0.74, ry * 0.24);
+      const side = smooth(0.43, 0.88, Math.abs(x - fx) / rx) * ovalFalloff(x, y, fx, fy - ry * 0.12, rx * 1.9, ry * 0.74);
+      const depth = rx * (0.11 + 0.30 * face + 0.16 * fringe + 0.06 * side);
+      const hair = layer !== "mouth" ? sp.fringe.v * 29 * fringe + sp.tuft.v * 31 * side : 0;
+      return turn(x + hair, y, depth);
+    };
+  }
+
+  private bodyTurn(): (x: number, y: number) => Pt {
+    const r = RIGS[this.character];
+    const turn = projection(r.waist, clamp(this.now.yaw, -1.4, 1.4) * 0.10, clamp(this.now.pitch, -1.4, 1.4) * 0.04);
+    return (x, y) => turn(x, y, 32);
+  }
+
+  private wrist(side: "L" | "R", pose: ReturnType<Puppet["armPose"]>): { point: Pt; turn: number } {
+    const { visible } = this.hand(side);
+    const offset = wristOffset(visible);
+    const turn = Math.atan2(pose.uy, pose.ux) + Math.PI / 2 + (side === "L" ? this.now.armLturn : this.now.armRturn) * visible;
+    return { point: [pose.tip[0] + pose.ux * offset, pose.tip[1] + pose.uy * offset], turn };
   }
 
   /** The eyes: the iris slides towards the mouse, and the whole eye opens or narrows. */
@@ -497,12 +539,11 @@ export class Puppet {
   /** The transform, in the 200 x 220 space, of things drawn on the face (mouth, blush, tears). */
   faceTransform(): Mat {
     const r = RIGS[this.character];
-    const [tx, ty] = this.turned(r.face[0], r.face[1]);
-    return this.inUnits(mul(this.bones().head, [1, 0, 0, 1, tx - r.face[0], ty - r.face[1]]));
+    return this.inUnits(mul(this.bones().head, localAffine(this.headTurn("mouth"), r.face)));
   }
 
   bodyTransform(): Mat {
-    return this.inUnits(this.bones().chest);
+    return this.inUnits(mul(this.bones().chest, localAffine(this.bodyTurn(), RIGS[this.character].waist)));
   }
 
   /** Where a hand is and which way it points (degrees), in the 200 x 220 space. */
@@ -510,9 +551,11 @@ export class Puppet {
     const r = RIGS[this.character];
     const pose = side === "L" ? this.arms().L : this.arms().R;
     const chest = this.bones().chest;
-    const [x, y] = at(chest, pose.tip[0], pose.tip[1]);
-    const a = Math.atan2(pose.uy, pose.ux) + Math.PI / 2 + (side === "L" ? this.now.armLturn : this.now.armRturn) + Math.atan2(chest[1], chest[0]);
-    return { x: x * r.unit + r.x, y: y * r.unit + r.y, deg: (a * 180) / Math.PI, visible: this.hand(side).visible };
+    const { point, turn } = this.wrist(side, pose);
+    const project = this.bodyTurn();
+    const [x, y] = at(chest, ...project(...point));
+    const [ex, ey] = at(chest, ...project(point[0] + Math.cos(turn), point[1] + Math.sin(turn)));
+    return { x: x * r.unit + r.x, y: y * r.unit + r.y, deg: (Math.atan2(ey - y, ex - x) * 180) / Math.PI, visible: this.hand(side).visible };
   }
 
   private inUnits(m: Mat): Mat {
@@ -521,4 +564,12 @@ export class Puppet {
     const from: Mat = [1 / r.unit, 0, 0, 1 / r.unit, -r.x / r.unit, -r.y / r.unit];
     return mul(to, mul(m, from));
   }
+}
+
+function localAffine(warp: (x: number, y: number) => Pt, [x, y]: Pt): Mat {
+  const [cx, cy] = warp(x, y);
+  const [rx, ry] = warp(x + 1, y);
+  const [dx, dy] = warp(x, y + 1);
+  const a = rx - cx, b = ry - cy, c = dx - cx, d = dy - cy;
+  return [a, b, c, d, cx - a * x - c * y, cy - b * x - d * y];
 }

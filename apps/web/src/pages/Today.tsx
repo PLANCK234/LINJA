@@ -9,6 +9,7 @@ import { useData } from "../useData";
 import { useFlip } from "../useFlip";
 import { Feedback } from "./Feedback";
 import { UsageBanner } from "./Usage";
+import { PetGrowthCard } from "./PetGrowth";
 
 /** "Today": what needs me, what is due soon, what did the AI finish (DESIGN.md §5).
  * No charts, no usage stats. */
@@ -51,6 +52,7 @@ export function TodayPage() {
       </section>
 
       <PracticeHero />
+      <PetGrowthCard />
 
       <section className="section" aria-labelledby="due-soon">
         <h2 id="due-soon">{t("today.dueSoon")}</h2>

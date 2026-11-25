@@ -74,8 +74,10 @@ def _chinese(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     English default."""
     monkeypatch.setattr(cfgmod, "DEFAULT_LANGUAGE", "zh")
     i18n.set_language("zh")
+    i18n.set_default_language("zh")
     yield
     i18n.set_language("zh")
+    i18n.set_default_language("zh")
 
 
 @pytest.fixture

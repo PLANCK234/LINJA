@@ -10,7 +10,7 @@ from typing import Any
 
 from linja.backends import BackendError, ChatBackend
 from linja.core.db import record_event, utcnow
-from linja.learning import batches, practice
+from linja.learning import batches, practice, translate
 from linja.roles import coach
 
 
@@ -72,6 +72,7 @@ def detail(conn: sqlite3.Connection, qid: int) -> dict[str, Any] | None:
         "lesson": row["lesson"],
         "variants": json.loads(row["variants_json"]),
         "error": row["error"],
+        "tr": translate.mistake_tr(conn, row),
     }
 
 

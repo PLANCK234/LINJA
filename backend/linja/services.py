@@ -23,7 +23,7 @@ from linja import phone, updates, usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
-from linja.i18n import language_name, relocalize, set_language
+from linja.i18n import default_language, language_name, relocalize, set_default_language, set_language
 from linja.learning import translate
 from linja.packs import loader
 from linja.roles import main as main_role
@@ -605,6 +605,7 @@ EDITABLE = {
     "usage.background_week_pct": ("usage.background_week_pct", set(range(101))),
     "usage.cny_per_usd": ("usage.cny_per_usd", float),
     "ui.language": ("ui.language", {"en", "zh"}),
+    "ui.default_language": ("ui.default_language", {"en", "zh"}),
     "translator.older": ("translator.older", bool),
     "learning.auto": ("learning.auto", bool),
     "learning.run_code": ("learning.run_code", bool),
@@ -666,7 +667,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "volume": cfg.pet.volume,
         },
         "executor": {"parallel_runs": cfg.executor.parallel_runs},
-        "ui": {"language": cfg.ui.language},
+        "ui": {"language": cfg.ui.language, "default_language": cfg.ui.default_language},
         "translator": {"older": cfg.translator.older},
     }
 
@@ -716,6 +717,10 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
         for p in parents:
             target = getattr(target, p)
         setattr(target, leaf, value if value != "" else None if leaf == "model" else value)
+    if "ui.default_language" in changes:
+        cfg.ui.language = changes.get("ui.language", cfg.ui.default_language)
+        if cfg.ui.default_language == "zh" and not cfg.ui.chinese_since:
+            cfg.ui.chinese_since = db.utcnow()
     ctx.save_config(cfg)
     if any(k.startswith("usage.") for k in changes):
         conn = ctx.connect()
@@ -729,8 +734,9 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             refresh_term(ctx, conn)
         finally:
             conn.close()
-    if "ui.language" in changes:
+    if "ui.language" in changes or "ui.default_language" in changes:
         set_language(cfg.ui.language)
+        set_default_language(cfg.ui.default_language)
         # Every window reloads what the backend words for it (pet lines, to-dos, agents).
         conn = ctx.connect()
         try:
@@ -1482,7 +1488,6 @@ _MISTAKES_LOCK = threading.Lock()
 
 
 def start_mistake(ctx: Context, qid: int) -> None:
-    from linja.i18n import t
     from linja.learning import mistakes as notes
 
     key = (str(ctx.data_dir.resolve()), qid)
@@ -1502,7 +1507,7 @@ def start_mistake(ctx: Context, qid: int) -> None:
                     c,
                     qid,
                     ctx.backend(cfg, "coach"),
-                    t("ai.output_language"),
+                    language_name(default_language()),
                     ctx.scratch if cfg.learning.run_code else None,
                 )
         except Exception as err:  # backend configuration can fail before the Coach call
@@ -1764,7 +1769,7 @@ def course_chat_reply(ctx: Context, course_id: int, reply_id: int, slide_id: int
 
 
 def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, Any]:
-    from linja import pet
+    from linja import pet, pet_growth
 
     state = pet.pet_state(conn, focus=focus)
     cfg = ctx.load_config()
@@ -1773,7 +1778,7 @@ def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, A
     # DESIGN §6 声音: silent in focus mode and after "安静一会儿".
     state.sound = cfg.pet.sound and not focus and not pet.is_quiet(conn)
     state.volume = cfg.pet.volume
-    return state.to_dict()
+    return {**state.to_dict(), "growth": pet_growth.view(conn)}
 
 
 def pet_line(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, Any] | None:
@@ -2262,7 +2267,7 @@ def translate_content(
     everything is translated. Failures are the caller's to pace (quota, no network)."""
     global _TRANSLATING
     cfg = ctx.load_config()
-    batch = translate.next_batch(conn, cfg.translator.older, skip)
+    batch = translate.next_batch(conn, cfg.translator.older, skip, cfg.ui.chinese_since)
     if batch is None:
         return None
     row = conn.execute("SELECT code FROM course WHERE id = ?", (batch.course_id,)).fetchone()
@@ -2917,9 +2922,7 @@ def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force
     if force or compiler.needs_organizing(conn, course_id):
         compiler.organize(conn, course_id, main)
     try:
-        compiler.write_lab_briefs(
-            conn, course_id, ctx.backend(cfg, "coach"), language_name(translate.course_language(conn, course_id))
-        )
+        compiler.write_lab_briefs(conn, course_id, ctx.backend(cfg, "coach"), language_name(default_language()))
     except Exception as err:  # noqa: BLE001 - descriptions are extra; the batch goes on
         db.record_event(conn, "lab_brief_failed", "course", course_id, error=f"{type(err).__name__}: {err}"[:300])
 
@@ -2976,7 +2979,7 @@ def rewrite_lab_brief(ctx: Context, course_id: int, folder: str) -> None:
             c,
             course_id,
             ctx.backend(cfg, "coach"),
-            language_name(translate.course_language(c, course_id)),
+            language_name(default_language()),
             only=folder,
         ),
     )

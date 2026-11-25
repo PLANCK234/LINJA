@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { api, type Question } from "../api";
-import { localTime, t } from "../i18n";
+import { inLang, localTime, t } from "../i18n";
 import { questionShown } from "../question";
 import { asMath, Rich, RichInline } from "./Rich";
 
@@ -34,7 +34,7 @@ export function SaveMistake({ pid, q, onSaved }: { pid: number; q: Question; onS
 
 export function MistakeCard({ question, onChanged }: { question: Question; onChanged: () => void }) {
   const q = questionShown(question);
-  const d = q.detail;
+  const d = q.detail && inLang(q.detail);
   const id = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);

@@ -26,8 +26,8 @@ from typing import Any
 from linja import prompts
 from linja.backends import ChatBackend, Usage
 from linja.core.db import record_event, utcnow
-from linja.i18n import disk, language_name
-from linja.learning import practice, runner, translate
+from linja.i18n import default_language, disk, language_name
+from linja.learning import practice, runner
 from linja.library.catalog import CATEGORIES
 from linja.library.sync import text_of
 from linja.roles import coach
@@ -325,7 +325,7 @@ def run_batch(
     batch = conn.execute("SELECT * FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
     course = conn.execute("SELECT * FROM course WHERE id = ?", (batch["course_id"],)).fetchone()
     course_id = int(course["id"])
-    language = language or language_name(translate.course_language(conn, course_id))
+    language = language or language_name(default_language())
     conn.execute("UPDATE learning_batch SET status = 'running' WHERE id = ?", (batch_id,))
     record_event(conn, "learning_started", "course", course_id, batch=batch_id)
     budget = _Budget(max_tokens)

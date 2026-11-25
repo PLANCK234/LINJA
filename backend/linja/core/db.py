@@ -528,9 +528,24 @@ CREATE TABLE quota_reading (
 )
 """
 
+SCHEMA_V16 = """
+CREATE TABLE pet_growth (
+    key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('study', 'review', 'interaction', 'skill')),
+    at TEXT NOT NULL,
+    item TEXT NOT NULL,
+    affinity INTEGER NOT NULL DEFAULT 0,
+    effort INTEGER NOT NULL DEFAULT 0,
+    spent INTEGER NOT NULL DEFAULT 0,
+    attempt_id INTEGER UNIQUE
+);
+CREATE INDEX pet_growth_kind_at ON pet_growth(kind, at)
+"""
+
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
+    SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
 ]  # fmt: skip
 
 

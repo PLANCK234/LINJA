@@ -195,15 +195,21 @@ DEFAULT_LANGUAGE = "en"
 
 @dataclass
 class UiSettings:
-    """The language of the interface and of everything LINJA says (owner, 2026-11-23)."""
+    """Two languages (owner, 2026-11-23; default language 2026-11-24)."""
 
+    # What is shown now; flipping the EN / 中 switch changes only this.
     language: str = field(default_factory=lambda: DEFAULT_LANGUAGE)  # en | zh
+    # What new content is written in; it is translated into the other one.
+    default_language: str = field(default_factory=lambda: DEFAULT_LANGUAGE)  # en | zh
+    # When Chinese first became the default. Chinese content from then on is translated
+    # into English; earlier content only with translator.older.
+    chinese_since: str = ""
 
 
 @dataclass
 class TranslatorSettings:
-    # Chinese content made before 2026-11-23 is translated into English only on request: it
-    # costs a lot of quota.
+    # Chinese content from before ui.chinese_since is translated into English only on
+    # request: it costs a lot of quota.
     older: bool = False
 
 

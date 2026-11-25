@@ -60,6 +60,21 @@ export type Today = {
   recently_finished: { run_id: number; status: string; finished_at: string; assignment_id: number; title: string; course_code: string }[];
 };
 
+export type PetSkill = { id: string; affinity: number; days: number; stars: number; unlocked: boolean; ready: boolean };
+export type PetGrowth = {
+  affinity: number;
+  learning_days: number;
+  stars: number;
+  stage: string;
+  mood: string;
+  mood_until: string | null;
+  today_effort: number;
+  today_reviewed: boolean;
+  skills: PetSkill[];
+  memories: { kind: string; at: string; skill?: string }[];
+};
+export type PetInteraction = "pat" | "highfive" | "rps";
+
 export type PetState = {
   state: "idle" | "new_assignment" | "working" | "done" | "needs_you" | "deadline" | "submission";
   urgent: boolean;
@@ -69,6 +84,7 @@ export type PetState = {
   character: "berry" | "tide"; // DESIGN §6: which drawing
   sound: boolean; // off in focus mode and after "安静一会儿"
   volume: number;
+  growth: PetGrowth;
 };
 export type PetLine = {
   kind: "tip" | "nudge" | "quiz";
@@ -97,7 +113,7 @@ export type Settings = {
   learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
   pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: "berry" | "tide"; sound: boolean; volume: number };
   executor: { parallel_runs: number };
-  ui: { language: Lang };
+  ui: { language: Lang; default_language: Lang };
   translator: { older: boolean };
 };
 
@@ -272,6 +288,7 @@ export type MistakeDetail = {
   lesson: string;
   variants: MistakeVariant[];
   error: string;
+  tr?: { lang: Lang; summary: string; lesson: string; variants: MistakeVariant[] } | null;
 };
 /** Shown instead of the original; what is sent and graded stays the original. */
 export type QuestionTr = { lang: Lang; stem: string; options: string[]; point?: string; answer?: string; explanation?: string };
@@ -605,6 +622,9 @@ export const api = {
   testApi: (kind: string) =>
     call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
   pet: (focus = false) => call<PetState>("GET", `/api/pet${focus ? "?focus=true" : ""}`),
+  petGrowth: () => call<PetGrowth>("GET", "/api/pet/growth"),
+  petInteract: (action: PetInteraction) => call<PetGrowth>("POST", `/api/pet/growth/interactions/${action}`),
+  petUnlock: (id: string) => call<PetGrowth>("POST", `/api/pet/growth/skills/${encodeURIComponent(id)}`),
   petLine: (focus = false) => call<PetLine | null>("GET", `/api/pet/line${focus ? "?focus=true" : ""}`),
   petQuizQuestion: (questionId: number) =>
     call<{ question_id: number; kind: "true_false" | "choice"; stem: string; options: string[] }>("GET", `/api/pet/quiz/${questionId}`),
@@ -661,6 +681,7 @@ const EVENT_TYPES = [
   "language_changed",
   "learning_planned",
   "practice_checked",
+  "pet_growth_changed",
   "mistake_saved",
   "mistake_explained",
   "mistake_explanation_failed",

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, inShell } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
+import { DefaultLanguage } from "../components/DefaultLanguage";
 import { FirstSync } from "../components/FirstSync";
 import { useData } from "../useData";
 import { ApiRow } from "./Settings";
@@ -24,11 +25,26 @@ export function WelcomePage({ onDone }: { onDone: () => void }) {
       </ol>
       <h1>{t(`welcome.${name}.title`)}</h1>
       <div className="welcome-body">
-        {name === "ai" && <AiStep next={() => setStep(1)} />}
+        {name === "ai" && (
+          <div className="stack">
+            <LanguageChoice />
+            <AiStep next={() => setStep(1)} />
+          </div>
+        )}
         {name === "canvas" && <CanvasStep next={(asked) => (setCanvas(asked), setStep(2))} />}
         {name === "trigger" && <TriggerStep next={() => setStep(3)} />}
         {name === "done" && <DoneStep canvas={canvas} finish={() => void api.updateSettings({ onboarded: true }).then(onDone)} />}
       </div>
+    </div>
+  );
+}
+
+function LanguageChoice() {
+  const { data, reload } = useData(api.settings, []);
+  if (!data) return null;
+  return (
+    <div className="card">
+      <DefaultLanguage value={data.ui.default_language} onChanged={reload} />
     </div>
   );
 }

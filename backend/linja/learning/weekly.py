@@ -17,7 +17,7 @@ from typing import Any
 
 from linja.backends import ChatBackend
 from linja.core.db import record_event, utcnow
-from linja.i18n import DISK_LOCALE, disk, language_name, locale_of, t
+from linja.i18n import DISK_LOCALE, default_language, disk, language_name, locale_of, t
 from linja.learning import practice, translate
 from linja.roles import coach
 from linja.workspace import paths
@@ -218,7 +218,7 @@ def run_pack(
     conn.execute(
         "UPDATE weekly_pack SET status = 'running', week_no = ? WHERE id = ?", (week_no(course, monday, tz), pack_id)
     )
-    lang = translate.course_language(conn, cid)
+    lang = default_language()
     language = language or language_name(lang)
     name = label(course, monday, tz, locale_of(lang))
     try:

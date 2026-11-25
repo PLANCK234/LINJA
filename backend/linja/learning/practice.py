@@ -24,7 +24,8 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from linja.core.db import record_event, utcnow
+from linja import pet_growth
+from linja.core.db import record_event
 from linja.i18n import relocalize
 from linja.learning import translate
 
@@ -516,7 +517,7 @@ def record(
     cur = conn.execute(
         "INSERT INTO attempt (question_id, practice_id, answer, seconds, graded_by, score, correct, error_type, "
         "coach_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (qid, pid, given, secs, graded_by, score, correct, cause, status, utcnow()),
+        (qid, pid, given, secs, graded_by, score, correct, cause, status, _iso(now)),
     )
     if status == "none":
         _settle(conn, int(cur.lastrowid or 0), now)
@@ -608,6 +609,17 @@ def _settle(conn: sqlite3.Connection, attempt_id: int, now: datetime) -> None:
         return
     qid = a["question_id"]
     item = conn.execute("SELECT * FROM review_item WHERE question_id = ?", (qid,)).fetchone()
+    if a["error_type"] != "unanswered" and not is_blank(a["answer"]):
+        q = conn.execute("SELECT kind, options_json FROM question WHERE id = ?", (qid,)).fetchone()
+        kind, given = q["kind"], _norm(a["answer"])
+        if kind == "choice":
+            valid = given in {_norm(option) for option in json.loads(q["options_json"])}
+        elif kind == "true_false":
+            valid = grade_objective(kind, "true", given) or grade_objective(kind, "false", given)
+        else:
+            valid = True
+        if valid:
+            pet_growth.record_study(conn, a, kind, item, now)
     last = len(INTERVAL_DAYS) - 1
     tomorrow = _iso(now + timedelta(days=INTERVAL_DAYS[0]))
     if a["correct"]:

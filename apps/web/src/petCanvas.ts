@@ -216,7 +216,7 @@ class GLPainter implements Painter {
     const cx = (VIEW.x + VIEW.w / 2 - r.x) / r.unit;
     const cy = (VIEW.y + VIEW.h / 2 - r.y) / r.unit;
     gl.uniform4f(this.view, cx, cy, (2 * r.unit) / VIEW.w, (-2 * r.unit) / VIEW.h);
-    for (const layer of r.order) {
+    for (const layer of puppet.paintOrder()) {
       if (skipped(puppet, layer)) continue;
       const tex = this.texture(`${c}/${pictureOf(puppet, layer)}`) ?? this.texture(`${c}/${layerPicture(layer)}`);
       if (!tex) continue;
@@ -251,7 +251,7 @@ class FlatPainter implements Painter {
     const ky = height / VIEW.h;
     out.setTransform(1, 0, 0, 1, 0, 0);
     out.clearRect(0, 0, width, height);
-    for (const layer of r.order) {
+    for (const layer of puppet.paintOrder()) {
       if (skipped(puppet, layer)) continue;
       const img = images.get(`${c}/${pictureOf(puppet, layer)}`) ?? images.get(`${c}/${layerPicture(layer)}`);
       if (!img) continue;

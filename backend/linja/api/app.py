@@ -26,9 +26,9 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from linja import __version__, phone, services, updates
+from linja import __version__, pet_growth, phone, services, updates
 from linja.core.db import record_event
-from linja.i18n import set_language
+from linja.i18n import set_default_language, set_language
 from linja.scheduler.executor import Executor
 from linja.scheduler.scheduler import Scheduler
 from linja.scheduler.sync import SyncAuthError
@@ -160,7 +160,9 @@ def create_app(
 ) -> FastAPI:
     if len(token) < 16:
         raise ValueError("API token too short")
-    set_language(ctx.load_config().ui.language)
+    ui = ctx.load_config().ui
+    set_language(ui.language)
+    set_default_language(ui.default_language)
     executor = Executor(ctx)
     scheduler = Scheduler(ctx, target_factory=ctx.submission_target)
 
@@ -692,6 +694,22 @@ def create_app(
     @app.get("/api/pet", dependencies=[Auth])
     def pet(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return services.pet_view(ctx, c, focus)
+
+    @app.get("/api/pet/growth", dependencies=[Auth])
+    def growth(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return pet_growth.view(c)
+
+    @app.post("/api/pet/growth/interactions/{action}", dependencies=[Auth])
+    def growth_interaction(action: str, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        if action not in pet_growth.INTERACTIONS:
+            raise HTTPException(404, "Unknown pet interaction")
+        return pet_growth.interact(c, action)
+
+    @app.post("/api/pet/growth/skills/{skill}", dependencies=[Auth])
+    def growth_unlock(skill: str, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        if skill not in pet_growth.SKILLS:
+            raise HTTPException(404, "Unknown pet skill")
+        return pet_growth.unlock(c, skill)
 
     @app.get("/api/pet/line", dependencies=[Auth])
     def pet_line(focus: bool = False, c: sqlite3.Connection = Conn) -> dict[str, Any] | None:

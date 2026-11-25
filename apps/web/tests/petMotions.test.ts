@@ -2,11 +2,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { frameAt, idlePool, MOTIONS, motionsOf, ONLY, REST, type MotionId } from "../src/petMotions.ts";
+import { canPlay, frameAt, idlePool, MOTIONS, motionsOf, ONLY, REST, type MotionId } from "../src/petMotions.ts";
 
 const ids = Object.keys(MOTIONS) as MotionId[];
 const catalog = (name: string): Record<string, string> =>
   JSON.parse(readFileSync(new URL(`../src/i18n/${name}.json`, import.meta.url), "utf8"));
+
+test("trained motions require their own unlock and never enter the default idle pool", () => {
+  const trained = ids.filter((id) => !canPlay(id, []));
+  assert.equal(trained.length, 4);
+  for (const id of trained) {
+    assert.ok(canPlay(id, [id]));
+    assert.ok(!idlePool("berry").includes(id) && !idlePool("tide").includes(id));
+  }
+  assert.ok(canPlay("huashou", []));
+});
 
 test("there are far more than thirty motions, and a dozen dances with a beat", () => {
   assert.ok(ids.length >= 60, String(ids.length));

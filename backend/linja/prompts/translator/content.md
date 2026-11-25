@@ -10,7 +10,8 @@ Rules:
 - Lists keep the same number of entries in the same order.
 - Technical terms: use the term usual in {language} textbooks, followed by the original term in parentheses
   the first time it appears in an item, for example 梯度下降 (gradient descent). Leave abbreviations (SVM,
-  CNN, CPU) as they are. In the fields "answer" and "options" write the term only, without parentheses.
+  CNN, CPU) as they are. In the fields "answer" and "options" (also v1_answer,
+  v2_options and the like) write the term only, without parentheses.
 - An empty value stays empty.
 
 Example. Item k1: {"title": "Learning rate", "chapter": "Optimisation", "body": "The step size $\\eta$ in

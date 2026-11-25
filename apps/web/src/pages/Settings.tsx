@@ -3,6 +3,7 @@ import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from 
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { PetGirl } from "../components/PetGirl";
+import { DefaultLanguage } from "../components/DefaultLanguage";
 import { LangSwitch } from "../components/LangSwitch";
 import { OpenFolder } from "../components/OpenFolder";
 import { UpdateSection } from "../components/Update";
@@ -67,13 +68,16 @@ function TermSection({ s, reload }: { s: Settings; reload: () => void }) {
   );
 }
 
-/** The language (DESIGN §8, 2026-11-23), and whether old Chinese content is translated too. */
+/** The default language, what is shown now (DESIGN §8), and whether earlier Chinese content
+ * is translated too. */
 function LanguageSection({ s, reload }: { s: Settings; reload: () => void }) {
   return (
     <section className="section" aria-labelledby="language">
       <h2 id="language">{t("settings.language")}</h2>
-      <div className="card stack stack-tight">
-        <div>
+      <div className="card stack">
+        <DefaultLanguage value={s.ui.default_language} onChanged={reload} />
+        <div className="card-row">
+          <span>{t("settings.showNow")}</span>
           <LangSwitch />
         </div>
         <label className="check-row">

@@ -13,14 +13,17 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from linja.backends import ChatBackend
 from linja.core.db import record_event, utcnow
+from linja.i18n import default_language
 
 POINTS_PER_CALL = 8
 QUESTIONS_PER_CALL = 10
+MISTAKES_PER_CALL = 2  # an explanation and two whole questions each
 DOC_CHARS = 24_000  # longer documents stay in the original language
 
 _HAN = re.compile(r"[一-鿿]")
@@ -40,15 +43,6 @@ def other(lang: str) -> str:
     return "zh" if lang == "en" else "en"
 
 
-def course_language(conn: sqlite3.Connection, course_id: int) -> str:
-    """The language the Coach writes a course in: a course that already has Chinese
-    points goes on in Chinese, so one course is never half and half."""
-    n = {"zh": 0, "en": 0}
-    for r in conn.execute("SELECT title, body FROM knowledge_point WHERE course_id = ? LIMIT 200", (course_id,)):
-        n[language_of(f"{r['title']} {r['body']}")] += 1
-    return "zh" if n["zh"] > n["en"] else "en"
-
-
 # ------------------------------------------------------------------ sources
 
 
@@ -57,23 +51,39 @@ def _point(r: sqlite3.Row) -> dict[str, Any]:
 
 
 def _question(r: sqlite3.Row) -> dict[str, Any]:
+    return _question_fields(r["kind"], r["stem"], json.loads(r["options_json"] or "[]"), r["answer"], r["explanation"])
+
+
+def _question_fields(kind: str, stem: str, options: list[Any], answer: str, explanation: str) -> dict[str, Any]:
     # A choice answer is one of the options and a true/false answer is a keyword: neither
     # is translated by itself, so it can never drift from what is graded.
-    answer = "" if r["kind"] in ("choice", "true_false") else r["answer"]
     return {
-        "stem": r["stem"],
-        "options": [str(o) for o in json.loads(r["options_json"] or "[]")],
-        "answer": answer,
-        "explanation": r["explanation"],
+        "stem": stem,
+        "options": [str(o) for o in options],
+        "answer": "" if kind in ("choice", "true_false") else answer,
+        "explanation": explanation,
     }
+
+
+def _mistake(r: sqlite3.Row) -> dict[str, Any]:
+    """A saved mistake's explanation with its variants, flat: the Translator and the
+    checks work on plain fields."""
+    data: dict[str, Any] = {"summary": r["summary"], "lesson": r["lesson"]}
+    for n, v in enumerate(json.loads(r["variants_json"]), 1):
+        fields = _question_fields(v["kind"], v["stem"], v["options"], v["answer"], v["explanation"])
+        data |= {f"v{n}_{k}": value for k, value in fields.items()}
+    return data
 
 
 def source_hash(data: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+_TELLING = ("title", "body", "stem", "text", "summary", "lesson")  # fields that show the language
+
+
 def _language(data: dict[str, Any]) -> str:
-    return language_of(" ".join(str(v) for k, v in data.items() if k in ("title", "body", "stem", "text")))
+    return language_of(" ".join(str(v) for k, v in data.items() if k in _TELLING))
 
 
 # ------------------------------------------------------------------ checking
@@ -222,6 +232,25 @@ def accepted_answer(conn: sqlite3.Connection, question: sqlite3.Row) -> list[str
     return [found[1]["answer"]] if found and found[1]["answer"].strip() else []
 
 
+def mistake_tr(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any] | None:
+    """``tr`` of a ``mistake_detail`` row; its variants are complete, so they replace the
+    originals as they are."""
+    if row["status"] != "done":
+        return None
+    qid = int(row["question_id"])
+    found = stored(conn, "mistake_detail", {qid: _mistake(row)}).get(qid)
+    if found is None:
+        return None
+    lang, data = found
+    variants = []
+    for n, v in enumerate(json.loads(row["variants_json"]), 1):
+        new = {k: data[f"v{n}_{k}"] for k in ("stem", "options", "answer", "explanation")}
+        if v["kind"] == "choice" and v["answer"] in v["options"]:
+            new["answer"] = new["options"][v["options"].index(v["answer"])]
+        variants.append({**v, **new, "answer": new["answer"] or v["answer"]})
+    return {"lang": lang, "summary": data["summary"], "lesson": data["lesson"], "variants": variants}
+
+
 def document_tr(conn: sqlite3.Connection, entity: str, entity_id: int, text: str) -> dict[str, Any] | None:
     found = stored(conn, entity, {entity_id: {"text": text}}).get(entity_id)
     return {"lang": found[0], "text": found[1]["text"]} if found else None
@@ -250,46 +279,64 @@ def _visible_courses(conn: sqlite3.Connection) -> list[int]:
     ]
 
 
+# One item to translate: id, its fields, when it was written.
+Source = tuple[int, dict[str, Any], str]
+
+
+@dataclass(frozen=True)
+class Gate:
+    """Which Chinese content goes into English: what was written since Chinese first
+    became the default, and earlier content only on request (it costs a lot of quota).
+    English content always goes into Chinese."""
+
+    older: bool
+    chinese_since: str
+
+    def wants(self, target: str, written: str) -> bool:
+        return target == "zh" or self.older or bool(self.chinese_since and written >= self.chinese_since)
+
+
 def _missing(
-    conn: sqlite3.Connection, entity: str, sources: list[tuple[int, dict[str, Any]]], older: bool, limit: int
+    conn: sqlite3.Connection, entity: str, sources: list[Source], gate: Gate, limit: int
 ) -> tuple[str, list[tuple[int, dict[str, Any]]]]:
-    """The first ``limit`` items without an up-to-date translation, all in one direction."""
+    """The first ``limit`` items without an up-to-date translation, all in one direction;
+    what is not in the default language yet goes first."""
     known = {
         int(r["entity_id"]): (r["lang"], r["source_hash"])
         for r in conn.execute("SELECT entity_id, lang, source_hash FROM translation WHERE entity = ?", (entity,))
     }
-    target, out = "", []
-    for i, src in sources:
+    first = default_language()
+    found: dict[str, list[tuple[int, dict[str, Any]]]] = {"en": [], "zh": []}
+    for i, src, written in sources:
         to = other(_language(src))
-        if to == "en" and not older:
-            continue  # existing Chinese content: only when the student wants it (quota)
-        if known.get(i) == (to, source_hash(src)):
+        if not gate.wants(to, written) or known.get(i) == (to, source_hash(src)):
             continue
-        if not target:
-            target = to
-        if to == target:
-            out.append((i, src))
-        if len(out) >= limit:
+        found[to].append((i, src))
+        if len(found[first]) >= limit:
             break
-    return target, out
+    target = first if found[first] else other(first)
+    return target, found[target][:limit]
 
 
-def next_batch(conn: sqlite3.Connection, older: bool = False, skip: frozenset[str] = frozenset()) -> Batch | None:
+def next_batch(
+    conn: sqlite3.Connection, older: bool = False, skip: frozenset[str] = frozenset(), chinese_since: str = ""
+) -> Batch | None:
     """What to translate next. Points before questions: they are read first, and their
     titles label the questions. ``skip``: batch keys that failed in this process."""
+    gate = Gate(older, chinese_since)
     for cid in _visible_courses(conn):
         points = [
-            (int(r["id"]), _point(r))
+            (int(r["id"]), _point(r), r["updated_at"])
             for r in conn.execute(
                 "SELECT * FROM knowledge_point WHERE course_id = ? ORDER BY importance DESC, id", (cid,)
             )
         ]
         questions = [
-            (int(r["id"]), _question(r))
+            (int(r["id"]), _question(r), r["created_at"])
             for r in conn.execute("SELECT * FROM question WHERE course_id = ? AND retired = 0 ORDER BY id", (cid,))
         ]
         labs = [
-            (int(r["id"]), {"text": r["body"]})
+            (int(r["id"]), {"text": r["body"]}, r["created_at"])
             for r in conn.execute("SELECT * FROM lab_brief WHERE course_id = ? ORDER BY id", (cid,))
         ]
         packs = []
@@ -297,24 +344,34 @@ def next_batch(conn: sqlite3.Connection, older: bool = False, skip: frozenset[st
             "SELECT * FROM weekly_pack WHERE course_id = ? AND status = 'done' ORDER BY week_start DESC LIMIT 4", (cid,)
         ):
             if r["path"] and Path(r["path"]).is_file():
-                packs.append((int(r["id"]), {"text": Path(r["path"]).read_text(encoding="utf-8")}))
+                text = Path(r["path"]).read_text(encoding="utf-8")
+                packs.append((int(r["id"]), {"text": text}, r["finished_at"] or r["created_at"]))
+        saved = [
+            (int(r["question_id"]), _mistake(r), r["updated_at"])
+            for r in conn.execute(
+                "SELECT d.* FROM mistake_detail d JOIN question q ON q.id = d.question_id "
+                "WHERE q.course_id = ? AND d.status = 'done' ORDER BY d.updated_at DESC",
+                (cid,),
+            )
+        ]
         for entity, sources, limit in (
             ("knowledge_point", points, POINTS_PER_CALL),
             ("question", questions, QUESTIONS_PER_CALL),
+            ("mistake_detail", saved, MISTAKES_PER_CALL),
             ("lab_brief", labs, 1),
             ("weekly_pack", packs, 1),
         ):
             if f"{entity}:{cid}" in skip:
                 continue
             if entity in ("lab_brief", "weekly_pack"):
-                sources = [(i, s) for i, s in sources if len(s["text"]) <= DOC_CHARS]
-            target, items = _missing(conn, entity, sources, older, limit)
+                sources = [x for x in sources if len(x[1]["text"]) <= DOC_CHARS]
+            target, items = _missing(conn, entity, sources, gate, limit)
             if items:
                 return Batch(entity, cid, target, items)
-    return _next_study_doc(conn, older, skip)
+    return _next_study_doc(conn, gate, skip)
 
 
-def _next_study_doc(conn: sqlite3.Connection, older: bool, skip: frozenset[str]) -> Batch | None:
+def _next_study_doc(conn: sqlite3.Connection, gate: Gate, skip: frozenset[str]) -> Batch | None:
     """Study material of assignments (``learn/*.md``), newest first."""
     for a in conn.execute("SELECT id, course_id, dir FROM assignment ORDER BY updated_at DESC, id DESC").fetchall():
         learn = Path(a["dir"]) / "learn"
@@ -323,7 +380,8 @@ def _next_study_doc(conn: sqlite3.Connection, older: bool, skip: frozenset[str])
             text = p.read_text("utf-8", errors="replace")
             if f"{entity}:{a['id']}" in skip or not text.strip() or len(text) > DOC_CHARS:
                 continue
-            target, items = _missing(conn, entity, [(int(a["id"]), {"text": text})], older, 1)
+            written = datetime.fromtimestamp(p.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            target, items = _missing(conn, entity, [(int(a["id"]), {"text": text}, written)], gate, 1)
             if items:
                 return Batch(entity, int(a["course_id"]), target, items)
     return None

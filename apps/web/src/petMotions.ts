@@ -46,6 +46,7 @@ export type Frame = Partial<Aim> & {
 export type Kind = "dance" | "act" | "mood" | "work" | "touch";
 export type Motion = {
   kind: Kind;
+  growth?: boolean;
   secs: number; // how long once; looping ones repeat until something else happens
   loop?: boolean;
   bpm?: number; // dances: the beat played with them
@@ -326,7 +327,7 @@ export const MOTIONS = {
     kind: "act", secs: 2.8, idle: 1,
     at: (s) => {
       const k = span(s, 2.8);
-      return { ...both(k, 0.8, 0.45 + 0.05 * sin(s * 6)), handL: "heart", handR: "heart", head: 0.1 * sin(s * 3) * k, lean: 0.06 * sin(s * 3) * k, y: -3 * abs(sin(s * 5)) * k, face: "wink", mouth: "smile", fx: ["hearts", "blush"] };
+      return { ...left(k, 0.58, 0.52 + 0.06 * sin(s * 6), 0.68), ...right(k, 0.58, 0.52 + 0.06 * sin(s * 6), -0.68), handL: "heart", handR: "heart", head: 0.1 * sin(s * 3) * k, lean: 0.06 * sin(s * 3) * k, y: -3 * abs(sin(s * 5)) * k, face: "wink", mouth: "smile", fx: ["hearts", "blush"] };
     },
   },
   peace: {
@@ -613,12 +614,46 @@ export const MOTIONS = {
       return { yaw: 0.9 * side, lean: 0.05 * side, y: -3 * abs(w), legL: 0.5 * max(0, w), legR: 0.5 * max(0, -w), ...both(0.8, 0.35, -0.5), armLup: -0.55 + 0.25 * w, armRup: -0.55 - 0.25 * w, handL: "fist", handR: "fist", head: 0.04 * w, mouth: "smile" };
     },
   },
+  study_bow: {
+    kind: "act", growth: true, secs: 2.3,
+    at: (s) => {
+      const k = span(s, 2.3, 0.45) * sin(Math.PI * s / 2.3);
+      return { ...both(k, 0.12, -0.25), chest: 0.4 * k, head: 0.32 * k, pitch: 0.55 * k, face: "happy", mouth: "smile", fx: k > 0.5 ? ["stars"] : [] };
+    },
+  },
+  heart_spin: {
+    kind: "act", growth: true, secs: 3,
+    at: (s, side) => {
+      const lift = span(s, 3, 0.3);
+      return { ...both(lift, 0.35, 0.75), handL: "heart", handR: "heart", spin: side * TAU * smooth(0.35, 1.65, s), y: -10 * span(s, 1.9, 0.8), face: "wink", mouth: "smile", fx: lift > 0.5 ? ["hearts"] : [] };
+    },
+  },
+  ribbon_dance: {
+    kind: "dance", growth: true, secs: 6, bpm: 108,
+    at: (s) => {
+      const k = span(s, 6, 0.35);
+      const phase = s * TAU * 1.8;
+      return { ...left(k, 0.7, 0.25 + 0.3 * sin(phase)), ...right(k, 0.7, 0.25 + 0.3 * cos(phase)), handL: "open", handR: "open", x: 14 * k * sin(phase / 4), lean: 0.15 * k * sin(phase / 4), y: -6 * k * bounce(phase / TAU), face: "happy", fx: k > 0.5 ? ["notes", "sparks"] : [] };
+    },
+  },
+  encore: {
+    kind: "dance", growth: true, secs: 6.4, bpm: 120,
+    at: (s, side) => {
+      const k = span(s, 6.4, 0.35);
+      const hop = jump(s, 0.9, 18, 4);
+      return { ...hop, ...both(k, 0.85, 0.3 + 0.4 * sin(s * 7)), handL: "peace", handR: "peace", spin: side * TAU * smooth(1.8, 4.6, s), face: "happy", mouth: "grin", fx: k > 0.5 ? ["confetti", "stars"] : [] };
+    },
+  },
 } satisfies Record<string, Motion>;
 
 export type MotionId = keyof typeof MOTIONS;
 
 export function motion(id: MotionId): Motion {
   return MOTIONS[id];
+}
+
+export function canPlay(id: MotionId, unlocked: readonly string[]): boolean {
+  return !motion(id).growth || unlocked.includes(id);
 }
 
 export function motionsOf(kind: Kind): MotionId[] {

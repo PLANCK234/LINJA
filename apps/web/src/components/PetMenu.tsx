@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
-import { motionsOf, ONLY, type Kind, type MotionId } from "../petMotions";
+import { canPlay, motionsOf, ONLY, type Kind, type MotionId } from "../petMotions";
 import type { Character } from "./PetGirl";
 
 /* The pet's right-click menu (DESIGN §6 鼠标互动): small pages inside her own window, so it needs
@@ -16,6 +16,9 @@ export function PetMenu(props: {
   volume: number;
   onClose: () => void;
   onOpen: () => void;
+  onGrowth: () => void;
+  unlocked: readonly string[];
+  growthError: boolean;
   onMotion: (id: MotionId) => void;
   onParty: () => void;
   onGame: () => void;
@@ -82,7 +85,7 @@ export function PetMenu(props: {
   );
   const list = (kind: Kind) =>
     motionsOf(kind)
-      .filter((id) => !ONLY[id] || ONLY[id] === character)
+      .filter((id) => (!ONLY[id] || ONLY[id] === character) && canPlay(id, props.unlocked))
       .map((id) => <span key={id}>{item(t(`pet.motion.${id}`), () => props.onMotion(id))}</span>);
 
   return (
@@ -90,6 +93,8 @@ export function PetMenu(props: {
       {page === "main" && (
         <>
           {item(t("pet.menu.open"), props.onOpen)}
+          {item(t("pet.growth.title"), props.onGrowth)}
+          {props.growthError && <p className="muted" role="status">{t("pet.growth.interactionError")}</p>}
           {into("dance", true)}
           {into("act")}
           {into("mood")}

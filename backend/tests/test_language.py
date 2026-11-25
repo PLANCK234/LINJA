@@ -14,7 +14,7 @@ import pytest
 from linja import i18n, services
 from linja.backends import BackendError, ChatResult, Usage
 from linja.core import todos
-from linja.learning import practice, translate
+from linja.learning import compiler, mistakes, practice, translate
 from linja.scheduler import executor as executor_mod
 from linja.settings import config as cfgmod
 
@@ -108,11 +108,71 @@ def _question(
     return int(cur.lastrowid or 0)
 
 
-def test_a_course_stays_in_the_language_it_has(conn: sqlite3.Connection) -> None:
+def test_the_default_language_is_not_the_one_shown(ctx: services.Context) -> None:
+    services.update_settings(ctx, {"ui.default_language": "en"})
+    assert (i18n.default_language(), i18n.language()) == ("en", "en")
+    assert ctx.load_config().ui.chinese_since == ""
+    services.update_settings(ctx, {"ui.default_language": "zh"})
+    assert (i18n.default_language(), i18n.language()) == ("zh", "zh")  # the interface follows
+    services.update_settings(ctx, {"ui.language": "en"})
+    assert (i18n.default_language(), i18n.language()) == ("zh", "en")
+    assert services.get_settings(ctx)["ui"] == {"language": "en", "default_language": "zh"}
+    services.update_settings(ctx, {"ui.default_language": "en", "ui.language": "zh"})
+    assert (i18n.default_language(), i18n.language()) == ("en", "zh")
+    with pytest.raises(ValueError):
+        services.update_settings(ctx, {"ui.default_language": "fr"})
+    with pytest.raises(ValueError):
+        services.update_settings(ctx, {"ui.chinese_since": "2026-01-01T00:00:00Z"})
+
+
+def test_the_first_choice_of_chinese_is_remembered(ctx: services.Context) -> None:
+    services.update_settings(ctx, {"ui.default_language": "zh"})
+    cfg = ctx.load_config()
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", cfg.ui.chinese_since)
+    cfg.ui.chinese_since = "2026-01-01T00:00:00Z"
+    ctx.save_config(cfg)
+    for lang in ("en", "zh"):
+        services.update_settings(ctx, {"ui.default_language": lang})
+    assert ctx.load_config().ui.chinese_since == "2026-01-01T00:00:00Z"
+
+
+@pytest.mark.parametrize(("lang", "name"), [("en", "English"), ("zh", "简体中文")])
+def test_the_coach_writes_the_default_language(
+    ctx: services.Context, monkeypatch: pytest.MonkeyPatch, lang: str, name: str
+) -> None:
+    """Whatever the course already has, and whatever is shown right now."""
+    conn = ctx.connect()
     cid = _course(conn)
-    assert translate.course_language(conn, cid) == "en"
     _point(conn, cid, "梯度下降", "沿着负梯度方向一步一步更新参数。")
-    assert translate.course_language(conn, cid) == "zh"
+    _point(conn, cid, "Learning rate", "The step size used by gradient descent.")
+    i18n.set_default_language(lang)
+    i18n.set_language(translate.other(lang))
+    seen: list[str] = []
+    monkeypatch.setattr(compiler, "write_lab_briefs", lambda c, i, chat, language, **_: seen.append(language))
+    monkeypatch.setattr(compiler, "ensure_subject", lambda *a, **k: None)
+    monkeypatch.setattr(compiler, "needs_organizing", lambda *a: False)
+    monkeypatch.setattr(services.Context, "backend", lambda self, cfg, role=None, gate=True: FakeTranslator())
+    services.prepare_course(ctx, conn, cid)
+    conn.close()
+    assert seen == [name]
+
+
+@pytest.mark.parametrize(("lang", "name"), [("en", "English"), ("zh", "简体中文")])
+def test_mistakes_are_explained_in_the_default_language(
+    ctx: services.Context, monkeypatch: pytest.MonkeyPatch, lang: str, name: str
+) -> None:
+    conn = ctx.connect()
+    qid = _saved_mistake(conn)
+    conn.execute("UPDATE mistake_detail SET status = 'pending'")
+    i18n.set_default_language(lang)
+    i18n.set_language(translate.other(lang))
+    seen: list[str] = []
+    monkeypatch.setattr(mistakes, "generate", lambda c, q, chat, language, scratch: seen.append(language))
+    monkeypatch.setattr(services.Context, "backend", lambda self, cfg, role=None, gate=True: FakeTranslator())
+    monkeypatch.setattr(ctx, "run_inline", True)
+    services.start_mistake(ctx, qid)
+    conn.close()
+    assert seen == [name]
 
 
 # -------------------------------------------------------------- what is accepted
@@ -214,6 +274,71 @@ def test_older_chinese_content_only_on_request(conn: sqlite3.Connection) -> None
     assert translate.next_batch(conn) is None
     batch = translate.next_batch(conn, older=True)
     assert batch is not None and batch.target == "en"
+
+
+def test_chinese_content_is_translated_from_the_day_chinese_is_the_default(conn: sqlite3.Connection) -> None:
+    cid = _course(conn)
+    old = _point(conn, cid, "梯度下降", "沿着负梯度方向一步一步更新参数。")
+    new = _point(conn, cid, "学习率", "每一步更新参数时步子的大小。")
+    conn.execute("UPDATE knowledge_point SET updated_at = '2026-11-24T10:00:00Z' WHERE id = ?", (new,))
+    since = "2026-11-24T00:00:00Z"
+    for default in ("zh", "en"):  # switching the default back later does not lose it
+        i18n.set_default_language(default)
+        batch = translate.next_batch(conn, chinese_since=since)
+        assert batch is not None and batch.target == "en"
+        assert [i for i, _ in batch.items] == [new]
+    batch = translate.next_batch(conn, older=True, chinese_since=since)
+    assert batch is not None and {i for i, _ in batch.items} == {old, new}
+
+
+def test_what_is_not_in_the_default_language_goes_first(conn: sqlite3.Connection) -> None:
+    cid = _course(conn)
+    _point(conn, cid, "梯度下降", "沿着负梯度方向一步一步更新参数。")
+    _point(conn, cid, "Learning rate", "The step size used by gradient descent.")
+    for default in ("zh", "en"):
+        i18n.set_default_language(default)
+        batch = translate.next_batch(conn, older=True)
+        assert batch is not None and batch.target == default and len(batch.items) == 1
+
+
+def _saved_mistake(conn: sqlite3.Connection) -> int:
+    cid = _course(conn)
+    kp = _point(conn, cid, "Learning rate", "The step size used by gradient descent.")
+    qid = _question(conn, cid, kp, "fill", "The step size is called ____.", [], "learning rate")
+    base = {"explanation": "By the definition of the step.", "language": "", "solution": "", "verified": True}
+    variants = [
+        base | {"kind": "choice", "stem": "Which is the step?", "options": ["rate", "batch"], "answer": "rate"},
+        base | {"kind": "true_false", "stem": "The step is fixed.", "options": [], "answer": "false"},
+    ]
+    conn.execute(
+        "INSERT INTO mistake_detail (question_id, manual, status, summary, lesson, variants_json, updated_at) "
+        "VALUES (?, 1, 'done', 'The name of the step.', 'Look at $x$ first.', ?, '2026-01-01T00:00:00Z')",
+        (qid, json.dumps(variants)),
+    )
+    return qid
+
+
+def test_saved_mistakes_are_translated_with_their_variants(conn: sqlite3.Connection) -> None:
+    qid = _saved_mistake(conn)
+    kinds = []
+    while (batch := translate.next_batch(conn)) is not None:
+        kinds.append(batch.entity)
+        assert translate.run(conn, batch, lambda: FakeTranslator()) == 1
+    assert kinds == ["knowledge_point", "question", "mistake_detail"]
+    detail = mistakes.detail(conn, qid)
+    assert detail is not None and detail["summary"] == "The name of the step."  # the original stays
+    tr = detail["tr"]
+    assert tr["lang"] == "zh" and tr["summary"].startswith("这是") and "$x$" in tr["lesson"]
+    choice, tf = tr["variants"]
+    assert choice["options"] == ["译文rate", "译文batch"] and choice["answer"] == "译文rate"
+    assert tf["answer"] == "false" and tf["verified"] is True
+    # A new explanation makes the old translation unusable until it is done again.
+    conn.execute("UPDATE mistake_detail SET lesson = 'Another lesson.' WHERE question_id = ?", (qid,))
+    detail = mistakes.detail(conn, qid)
+    assert detail is not None and detail["tr"] is None
+    conn.execute("UPDATE mistake_detail SET status = 'pending' WHERE question_id = ?", (qid,))
+    detail = mistakes.detail(conn, qid)
+    assert detail is not None and detail["tr"] is None
 
 
 def test_hidden_courses_are_not_translated(conn: sqlite3.Connection) -> None:
