@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from linja import canvas_session
 from linja.core import todos
 from linja.scheduler.sync import SyncAuthError, sync_all
 from linja.sources.canvas_api import CanvasError, ErrorKind
@@ -50,6 +51,9 @@ class FakeClient:
 
     def is_own_origin(self, url: str) -> bool:
         return url.startswith(ORIGIN)
+
+    def signed_in(self) -> bool:
+        return not self.auth_fail
 
     def list_courses(self) -> list[dict[str, Any]]:
         if self.auth_fail:
@@ -176,30 +180,27 @@ def test_optional_endpoint_failure_does_not_stop_sync(conn, tmp_path) -> None:
     assert any(p.startswith("files:") for p in rep.problems)
 
 
-def test_auth_failure_raises_connection_todo_then_clears(conn, tmp_path) -> None:
+def test_a_lost_session_is_noted_once_and_told_only_after_a_while(conn, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(canvas_session, "CHECK_AGAIN_S", 0)
     client = FakeClient()
     client.auth_fail = True
-    with pytest.raises(SyncAuthError):
-        run_sync(conn, tmp_path, client)
-    with pytest.raises(SyncAuthError):
-        run_sync(conn, tmp_path, client)
-    open_conn = [r for r in todos.open_todos(conn) if r["kind"] == "connection"]
-    assert len(open_conn) == 1 and open_conn[0]["level"] == "blocking"
-    # An item added under older wording is not repeated next to the new one.
-    conn.execute("UPDATE todo SET body = 'Canvas login expired (old wording)' WHERE kind = 'connection'")
-    with pytest.raises(SyncAuthError):
-        run_sync(conn, tmp_path, client)
-    assert len([r for r in todos.open_todos(conn) if r["kind"] == "connection"]) == 1
+    for _ in range(2):
+        with pytest.raises(SyncAuthError):
+            run_sync(conn, tmp_path, client)
+    assert conn.execute("SELECT COUNT(*) FROM event WHERE type = 'canvas_session_lost'").fetchone()[0] == 1
+    assert [r for r in todos.open_todos(conn) if r["kind"] == "connection"] == []
     client.auth_fail = False
     run_sync(conn, tmp_path, client)
-    assert [r for r in todos.open_todos(conn) if r["kind"] == "connection"] == []
+    assert canvas_session.lost_since(conn) is None
 
 
-def test_auth_failure_inside_optional_endpoint_still_aborts(conn, tmp_path) -> None:
+def test_refused_but_still_signed_in_is_not_a_lost_login(conn, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(canvas_session, "CHECK_AGAIN_S", 0)
     client = FakeClient()
     client.fail_files_with = CanvasError(ErrorKind.AUTH, "HTTP 401")
-    with pytest.raises(SyncAuthError):
+    with pytest.raises(CanvasError):
         run_sync(conn, tmp_path, client)
+    assert canvas_session.lost_since(conn) is None
 
 
 def test_history_courses_are_listed_and_can_come_back(conn, tmp_path) -> None:

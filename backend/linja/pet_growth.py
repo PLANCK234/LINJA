@@ -561,7 +561,7 @@ _EVENTS = {
     "assignment_discovered": "new_assignment", "run_started": "run_started", "weekly_pack_ready": "weekly_pack",
     "learning_finished": "learned", "library_changed": "new_material", "canvas_logged_in": "connected",
     "deadline_reminder": "deadline", "mistake_explained": "explained", "practice_finished": "practice_finished",
-    "sync_auth_failed": "trouble", "update_changed": "update", "term_changed": "new_term",
+    "canvas_session_restored": "connected", "update_changed": "update", "term_changed": "new_term",
 }  # fmt: skip
 
 

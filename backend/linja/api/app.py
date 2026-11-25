@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from linja import __version__, pet_growth, pet_spirits, phone, services, updates
 from linja.core.db import record_event
-from linja.i18n import set_default_language, set_language
+from linja.i18n import set_default_language, set_language, t
 from linja.scheduler.executor import Executor
 from linja.scheduler.scheduler import Scheduler
 from linja.scheduler.sync import SyncAuthError
@@ -224,7 +224,7 @@ def create_app(
         if isinstance(err, services.NotConfigured):
             return HTTPException(412, f"not configured: {err}")
         if isinstance(err, SyncAuthError):
-            return HTTPException(502, "canvas rejected the credentials; log in again")
+            return HTTPException(502, t("todo.connection_expired"))
         if isinstance(err, (ValueError, local.LocalSourceError)):
             return HTTPException(422, str(err))
         if isinstance(err, CanvasError):

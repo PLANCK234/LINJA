@@ -18,7 +18,6 @@ use std::{
 
 use tauri::{
     AppHandle, Manager, PhysicalPosition, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    webview::PageLoadEvent,
     window::{Effect, EffectsBuilder},
 };
 
@@ -33,6 +32,7 @@ pub const DASHBOARD: &str = "dashboard";
 pub const PET: &str = "pet";
 pub const PET_QUIZ: &str = "pet-quiz";
 pub const CANVAS: &str = "canvas";
+const CANVAS_RENEW: &str = "canvas-renew";
 
 fn page_url(ep: &Endpoint, route: &str, extra: &str) -> Result<Url, String> {
     // The token travels in the fragment, which is never sent to the server.
@@ -407,19 +407,37 @@ const LOGIN_PROBE: &str = r##"(() => {
   } catch (e) { return { status: 0, json: false }; }
 })()"##;
 
+/// The school's Canvas, from the settings.
+fn canvas_base(ep: &Endpoint) -> Option<Url> {
+    let settings: serde_json::Value = match local_http::get(ep, "/api/settings") {
+        Ok((200, body)) => serde_json::from_str(&body).unwrap_or_default(),
+        _ => serde_json::Value::Null,
+    };
+    settings["canvas"]["base_url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<Url>().ok())
+}
+
+fn canvas_window(app: &AppHandle, label: &str, base: &Url) -> Option<WebviewWindow> {
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(base.clone()))
+        // Browser data lives with LINJA's data (LINJA_HOME), not in the system profile. Both
+        // windows share it: what the school's login page remembers is there for the next time.
+        .data_directory(webview_data_dir())
+        .title(t("window.canvas"))
+        .inner_size(1000.0, 760.0)
+        .visible(label == CANVAS)
+        .focused(label == CANVAS)
+        .skip_taskbar(label != CANVAS)
+        .build()
+        .ok()
+}
+
 pub fn connect_canvas(app: &AppHandle) {
     let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
         return;
     };
-    let settings: serde_json::Value = match local_http::get(&ep, "/api/settings") {
-        Ok((200, body)) => serde_json::from_str(&body).unwrap_or_default(),
-        _ => serde_json::Value::Null,
-    };
-    let Some(base) = settings["canvas"]["base_url"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .and_then(|s| s.parse::<Url>().ok())
-    else {
+    let Some(base) = canvas_base(&ep) else {
         notify::send(app, &t("notify.canvas_needs_url"));
         show_dashboard(app, "/settings");
         return;
@@ -428,30 +446,80 @@ pub fn connect_canvas(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(app, CANVAS, WebviewUrl::External(base.clone()))
-        // Browser data lives with LINJA's data (LINJA_HOME), not in the system profile.
-        .data_directory(webview_data_dir())
-        .title(t("window.canvas"))
-        .inner_size(1000.0, 760.0)
-        .on_page_load(|_, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                // Nothing is read here: the watcher thread probes on its own schedule.
-            }
-        })
-        .build();
-    let Ok(window) = built else { return };
+    let Some(window) = canvas_window(app, CANVAS, &base) else {
+        return;
+    };
     let app = app.clone();
-    thread::spawn(move || watch_login(app, window, base, ep));
+    thread::spawn(move || {
+        let limit = Duration::from_secs(15 * 60);
+        let Some(session) = wait_for_login(&app, &window, CANVAS, &base, limit) else {
+            return; // closed, or left alone
+        };
+        match session.and_then(|header| hand_over(&ep, &header)) {
+            Ok(n) => {
+                notify::send(
+                    &app,
+                    &t_with("notify.canvas_connected", &[("n", &n.to_string())]),
+                );
+                let _ = window.destroy();
+            }
+            Err(detail) => notify::send(
+                &app,
+                &t_with("notify.canvas_failed", &[("detail", &detail)]),
+            ),
+        }
+    });
 }
 
-fn watch_login(app: AppHandle, window: WebviewWindow, base: Url, ep: Endpoint) {
+/// The session has ended (ARCHITECTURE §6 会话续期): get back in with what the school's login
+/// page remembers, without showing anything. Nothing is said either way: the backend knows
+/// when it has worked, and tells the student when it has not. Blocks for up to a minute.
+pub fn renew_canvas(app: &AppHandle) {
+    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+        return;
+    };
+    if app.get_webview_window(CANVAS).is_some() || app.get_webview_window(CANVAS_RENEW).is_some() {
+        return; // someone is at it
+    }
+    let Some(window) = canvas_base(&ep).and_then(|base| {
+        let w = canvas_window(app, CANVAS_RENEW, &base)?;
+        let limit = Duration::from_secs(60);
+        if let Some(Ok(header)) = wait_for_login(app, &w, CANVAS_RENEW, &base, limit) {
+            let _ = hand_over(&ep, &header);
+        }
+        Some(w)
+    }) else {
+        return;
+    };
+    let _ = window.destroy();
+}
+
+/// Whether the backend says the session is lost.
+pub fn canvas_lost(app: &AppHandle) -> bool {
+    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+        return false;
+    };
+    match local_http::get(&ep, "/api/sync/status") {
+        Ok((200, body)) => serde_json::from_str::<serde_json::Value>(&body)
+            .is_ok_and(|v| v["lost"].as_bool().unwrap_or(false)),
+        _ => false,
+    }
+}
+
+/// The session's cookies once Canvas answers as a logged-in user; None when the window was
+/// closed or the time is up.
+fn wait_for_login(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    label: &str,
+    base: &Url,
+    limit: Duration,
+) -> Option<Result<String, String>> {
     let logged_in = Arc::new(AtomicBool::new(false));
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(15 * 60) {
+    while started.elapsed() < limit {
         thread::sleep(Duration::from_secs(3));
-        if app.get_webview_window(CANVAS).is_none() {
-            return; // the user closed the window
-        }
+        app.get_webview_window(label)?; // the user closed the window
         let on_canvas = window
             .url()
             .map(|u| u.host() == base.host() && !u.path().starts_with("/login"))
@@ -469,50 +537,38 @@ fn watch_login(app: AppHandle, window: WebviewWindow, base: Url, ep: Endpoint) {
         if !logged_in.load(Ordering::SeqCst) {
             continue;
         }
-        // Hand the session straight to the backend, which keeps it in the OS keychain
-        // only (rule 9). It is never written to disk or logged by the shell.
-        let header = match window.cookies_for_url(base.clone()) {
-            Ok(cookies) => cookies
-                .iter()
-                .map(|c| format!("{}={}", c.name(), c.value()))
-                .collect::<Vec<_>>()
-                .join("; "),
-            Err(err) => {
-                notify::send(
-                    &app,
-                    &t_with("notify.canvas_failed", &[("detail", &err.to_string())]),
-                );
-                return;
-            }
-        };
-        let body = serde_json::json!({ "secret": header }).to_string();
-        match local_http::post(
-            &ep,
-            "/api/sources/canvas/login",
-            &body,
-            Duration::from_secs(60),
-        ) {
-            Ok((200, resp)) => {
-                let n = serde_json::from_str::<serde_json::Value>(&resp)
-                    .ok()
-                    .and_then(|v| v["courses"].as_u64())
-                    .unwrap_or(0);
-                notify::send(
-                    &app,
-                    &t_with("notify.canvas_connected", &[("n", &n.to_string())]),
-                );
-                let _ = window.destroy();
-            }
-            Ok((_, resp)) => {
-                let detail: String = resp.chars().take(120).collect();
-                notify::send(
-                    &app,
-                    &t_with("notify.canvas_failed", &[("detail", &detail)]),
-                );
-            }
-            Err(err) => notify::send(&app, &t_with("notify.canvas_failed", &[("detail", &err)])),
-        }
-        return;
+        return Some(
+            window
+                .cookies_for_url(base.clone())
+                .map(|cookies| {
+                    cookies
+                        .iter()
+                        .map(|c| format!("{}={}", c.name(), c.value()))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .map_err(|err| err.to_string()),
+        );
+    }
+    None
+}
+
+/// Hand the session straight to the backend, which keeps it in the OS keychain only (rule 9).
+/// It is never written to disk or logged by the shell. Returns the number of courses.
+fn hand_over(ep: &Endpoint, header: &str) -> Result<u64, String> {
+    let body = serde_json::json!({ "secret": header }).to_string();
+    match local_http::post(
+        ep,
+        "/api/sources/canvas/login",
+        &body,
+        Duration::from_secs(60),
+    ) {
+        Ok((200, resp)) => Ok(serde_json::from_str::<serde_json::Value>(&resp)
+            .ok()
+            .and_then(|v| v["courses"].as_u64())
+            .unwrap_or(0)),
+        Ok((_, resp)) => Err(resp.chars().take(120).collect()),
+        Err(err) => Err(err),
     }
 }
 

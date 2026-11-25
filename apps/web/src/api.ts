@@ -138,7 +138,7 @@ export type Settings = {
   updates: { auto: boolean };
   term: { term: string; folder: string; shortcut: string; error: string; desktop_shortcut: boolean };
   sync_interval_hours: number;
-  canvas: { base_url: string; auth: "token" | "cookie"; logged_in: boolean };
+  canvas: { base_url: string; auth: "token" | "cookie"; logged_in: boolean; lost: boolean };
   backend: {
     kind: string;
     model: string | null;
@@ -730,6 +730,8 @@ const EVENT_TYPES = [
   "practice_checked",
   "pet_growth_changed",
   "pet_moment",
+  "canvas_session_lost",
+  "canvas_session_restored",
   "mistake_saved",
   "mistake_explained",
   "mistake_explanation_failed",

@@ -77,7 +77,7 @@ export const CUES: Record<MotionId, string[]> = {
   heart_spin: ["on:reunion", "feel:touched"],
   // moods
   nod: ["on:explained", "on:learned", "on:right", "feel:focused", "feel:caring"],
-  shake: ["on:trouble", "feel:grumpy"],
+  shake: ["feel:grumpy", "play:lose"],
   question: ["state:submission", "on:run_blocked"],
   think: ["on:quiz", "feel:focused", "on:run_partial"],
   coy: ["touch:poke", "feel:touched"],
@@ -234,7 +234,7 @@ function draw<T>(list: readonly T[], weigh: (x: T) => number, random: () => numb
 // Several things at once: the most important one is answered.
 const IMPORTANCE = [
   "level_up", "spirit_master", "spirit_friend", "reunion", "hello", "new_wear", "dressed", "fed", "battle_won", "battle_lost", "streak",
-  "quest_done", "run_done", "run_failed", "run_blocked", "run_partial", "weekly_pack", "trouble", "practice_finished", "deadline", "new_assignment",
+  "quest_done", "run_done", "run_failed", "run_blocked", "run_partial", "weekly_pack", "practice_finished", "deadline", "new_assignment",
   "new_day", "encounter", "connected", "new_term", "learned", "explained", "new_material", "run_started", "update",
 ]; // prettier-ignore
 

@@ -6,7 +6,7 @@
 use std::{
     sync::atomic::Ordering,
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use tauri::{AppHandle, Manager};
@@ -15,6 +15,7 @@ use tauri_plugin_notification::NotificationExt;
 use crate::{
     Shell, local_http,
     support::{load_language, t},
+    windows,
 };
 
 pub fn send(app: &AppHandle, body: &str) {
@@ -50,6 +51,11 @@ pub fn watch_events(app: AppHandle) {
                 &ep,
                 "/api/events?after=-1",
                 |kind, _data| {
+                    if kind == "canvas_session_lost" {
+                        let app = app.clone();
+                        thread::spawn(move || windows::renew_canvas(&app));
+                        return;
+                    }
                     let reworded = kind == "language_changed";
                     if reworded {
                         load_language();
@@ -93,8 +99,16 @@ pub fn watch_wake(app: AppHandle) {
     thread::spawn(move || {
         let tick = Duration::from_secs(30);
         let mut last = SystemTime::now();
+        // A session lost before this started, or that could not be renewed the last time.
+        let mut renew_at = Instant::now() + tick;
         loop {
             thread::sleep(tick);
+            if Instant::now() >= renew_at {
+                renew_at = Instant::now() + Duration::from_secs(6 * 3600);
+                if windows::canvas_lost(&app) {
+                    windows::renew_canvas(&app);
+                }
+            }
             let now = SystemTime::now();
             let gap = now.duration_since(last).unwrap_or_default();
             last = now;
@@ -102,6 +116,7 @@ pub fn watch_wake(app: AppHandle) {
                 && let Some(ep) = app.state::<Shell>().supervisor.endpoint()
             {
                 let _ = local_http::post(&ep, "/api/system/wake", "{}", Duration::from_secs(60));
+                renew_at = Instant::now() + tick;
             }
         }
     });

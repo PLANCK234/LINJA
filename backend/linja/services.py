@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from linja import phone, updates, usage
+from linja import canvas_session, phone, updates, usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
@@ -92,7 +92,17 @@ class Context:
             return None
         host = origin_of(cfg.canvas.base_url).removeprefix("https://")
         secret = secrets.get(secrets.canvas_secret_name(host, cfg.canvas.auth))
-        return CanvasClient(cfg.canvas.base_url, cfg.canvas.auth, secret) if secret else None
+        if not secret:
+            return None
+        name = secrets.canvas_secret_name(host, cfg.canvas.auth)
+
+        def renewed(old: str, new: str) -> None:
+            try:
+                secrets.replace(name, old, new)
+            except secrets.SecretError:
+                log.warning("the renewed Canvas session could not be kept")  # the old one works for now
+
+        return CanvasClient(cfg.canvas.base_url, cfg.canvas.auth, secret, on_renewed=renewed)
 
     def submission_target(self) -> Any:
         return self.target_factory() if self.target_factory is not None else None
@@ -371,6 +381,7 @@ def sync_status(ctx: Context, conn: sqlite3.Connection) -> dict[str, Any]:
         "progress": dict(_PROGRESS.__dict__),
         "last": dict(_LAST_SYNC),
         "logged_in": logged_in,
+        "lost": logged_in and canvas_session.lost_since(conn) is not None,
         "first": conn.execute("SELECT 1 FROM event WHERE type = 'sync_completed'").fetchone() is None,
         "shortcut": bool(term.view(ctx.data_dir)["shortcut"]),
         "workspace": cfg.workspace,
@@ -631,6 +642,11 @@ def _role_view(cfg: cfgmod.Config, role: str) -> dict[str, Any]:
 def get_settings(ctx: Context) -> dict[str, Any]:
     cfg = ctx.load_config()
     canvas = ctx.canvas(cfg) if cfg.canvas.base_url else None
+    conn = ctx.connect()
+    try:
+        lost = canvas_session.lost_since(conn) is not None
+    finally:
+        conn.close()
     return {
         "trigger": cfg.trigger,
         "workspace": cfg.workspace,
@@ -638,7 +654,12 @@ def get_settings(ctx: Context) -> dict[str, Any]:
         "onboarded": cfg.onboarded,
         "updates": {"auto": cfg.updates.auto},
         "term": {**term.view(ctx.data_dir), "desktop_shortcut": cfg.desktop_shortcut},
-        "canvas": {"base_url": cfg.canvas.base_url, "auth": cfg.canvas.auth, "logged_in": canvas is not None},
+        "canvas": {
+            "base_url": cfg.canvas.base_url,
+            "auth": cfg.canvas.auth,
+            "logged_in": canvas is not None,
+            "lost": canvas is not None and lost,
+        },
         "backend": {
             "kind": cfg.backend.kind,
             "model": cfg.backend.model,
@@ -925,6 +946,7 @@ def canvas_login(ctx: Context, secret: str) -> dict[str, Any]:
     # Lets an open Dashboard notice a login done in the shell's window. No secret in it.
     conn = ctx.connect()
     try:
+        canvas_session.restored(conn)
         db.record_event(conn, "canvas_logged_in", courses=len(courses))
     finally:
         conn.close()
@@ -936,6 +958,11 @@ def canvas_logout(ctx: Context) -> dict[str, Any]:
     if cfg.canvas.base_url:
         host = origin_of(cfg.canvas.base_url).removeprefix("https://")
         secrets.delete(secrets.canvas_secret_name(host, cfg.canvas.auth))
+        conn = ctx.connect()
+        try:
+            canvas_session.restored(conn)  # logged out on purpose is not lost
+        finally:
+            conn.close()
     return {"logged_in": False}
 
 

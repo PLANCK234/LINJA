@@ -96,14 +96,14 @@ def test_error_kinds(status: int, kind: ca.ErrorKind) -> None:
     assert exc.value.kind is kind
 
 
-def test_html_or_login_redirect_means_auth() -> None:
-    for resp in (
-        ca.Response(200, {"content-type": "text/html"}, b"<html>", COURSES),
-        ca.Response(302, {"location": "/login/saml"}, b"", COURSES),
+def test_login_redirect_means_auth_and_a_page_on_canvas_does_not() -> None:
+    for resp, kind in (
+        (ca.Response(200, {"content-type": "text/html"}, b"<html>", COURSES), ca.ErrorKind.PROTOCOL),
+        (ca.Response(302, {"location": "/login/saml"}, b"", COURSES), ca.ErrorKind.AUTH),
     ):
         with pytest.raises(ca.CanvasError) as exc:
             ca.CanvasClient(BASE, "cookie", "a=1", FakeHTTP({COURSES: resp})).list_courses()
-        assert exc.value.kind is ca.ErrorKind.AUTH
+        assert exc.value.kind is kind
 
 
 def test_front_page_404_is_none_and_repr_hides_secret() -> None:

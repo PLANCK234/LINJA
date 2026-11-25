@@ -19,7 +19,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from linja import services
+from linja import canvas_session, services
 from linja.core import activity, todos
 from linja.core.db import record_event
 from linja.i18n import t
@@ -95,6 +95,7 @@ class Scheduler:
                 record_event(conn, "wake_detected", slept_s=int((now - self._last_tick).total_seconds()))
                 done.append("wake")
             self._last_tick = now
+            done += self._session(conn, now)
             done += self._sync(conn, now)
             done += self._reminders(conn, now)
             done += self._fallback(conn, now)
@@ -131,12 +132,31 @@ class Scheduler:
                 done.append(f"tidy:{course['id']}:{n}")
         return done
 
+    def _session(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
+        """One login that lasts (ARCHITECTURE §6 会话续期)."""
+        cfg = self.ctx.load_config()
+        if not cfg.canvas.base_url or cfg.canvas.auth != "cookie":
+            return []
+        done = []
+        try:
+            client = self.ctx.canvas(cfg)
+            if client is not None:
+                state = canvas_session.keep(conn, client, now)
+                done += [f"session:{state}"] if state else []
+        except Exception as err:  # noqa: BLE001 - no network is no reason to think anything of the login
+            log.info("Canvas session not renewed this time: %s", type(err).__name__)
+        if canvas_session.tell(conn, now):
+            done.append("session:told")
+        return done
+
     def _sync(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
         cfg = self.ctx.load_config()
         if not cfg.canvas.base_url or cfg.sync_interval_hours <= 0:
             return []
         if not services.downloads_agreed(conn, cfg):
             return []  # REQUIREMENTS §8.3: the student has not been told yet what comes down
+        if canvas_session.lost_since(conn) is not None:
+            return []  # it would only be refused again; a restored session syncs at once
         last = marked(conn, "sync")
         if last and now - _parse(last) < timedelta(hours=cfg.sync_interval_hours):
             return []
@@ -149,7 +169,7 @@ class Scheduler:
         except services.SyncBusy:
             return ["sync:busy"]  # someone pressed "sync now"; that sync covers this one
         except SyncAuthError:
-            return ["sync:auth"]  # sync already raised the connection TODO
+            return ["sync:auth"]  # noted by the sync; canvas_session does the rest
         except Exception as err:  # noqa: BLE001 - network trouble must not kill the scheduler
             record_event(conn, "sync_failed", error=f"{type(err).__name__}: {err}"[:300])
             return ["sync:error"]

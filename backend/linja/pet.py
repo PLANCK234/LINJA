@@ -78,7 +78,7 @@ def pet_state(conn: sqlite3.Connection, focus: bool = False, now: datetime | Non
     # 2. Something only the student can do.
     blocking = conn.execute(
         "SELECT t.assignment_id, a.title FROM todo t LEFT JOIN assignment a ON a.id = t.assignment_id "
-        "WHERE t.status = 'open' AND t.level = 'blocking' "
+        "WHERE t.status = 'open' AND t.level = 'blocking' AND t.kind != 'connection' "
         f"AND (t.assignment_id IS NULL OR {activity.active_sql('a')}) ORDER BY a.due_at IS NULL, a.due_at, t.id",
         (activity.now_iso(now),),
     ).fetchall()

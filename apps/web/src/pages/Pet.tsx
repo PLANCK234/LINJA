@@ -44,7 +44,7 @@ const SHOW_AGAIN_MS = 4 * 60_000;
 /** Moments with a word to go with them; the others are only answered with a motion. */
 const SAID = new Set([
   "hello", "reunion", "new_day", "level_up", "spirit_friend", "spirit_master", "quest_done", "streak", "fed", "new_wear", "battle_lost", "practice_finished",
-  "weekly_pack", "sitting", "back", "run_failed", "trouble",
+  "weekly_pack", "sitting", "back", "run_failed",
 ]); // prettier-ignore
 const SOUNDS: Record<string, PetSound> = { level_up: "cheer", spirit_friend: "win", spirit_master: "cheer", quest_done: "right", streak: "clap", hello: "hello", reunion: "hello", fed: "pop" };
 const CLICKED: Record<PetZone, { motion: MotionId; sound: PetSound }> = {

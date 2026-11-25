@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from linja import canvas_session
 from linja.core import activity, todos
 from linja.core.db import record_event, utcnow
 from linja.core.states import State, transition
@@ -384,20 +385,12 @@ def sync_all(
         if not course_filter:
             _sync_past_courses(conn, client, workspace, {str(c["id"]) for c in courses}, lib, report)
     except CanvasError as err:
-        if err.kind is ErrorKind.AUTH:
-            # One open "log in again" item at a time, whatever its wording was when it was added.
-            if not conn.execute(
-                "SELECT 1 FROM todo WHERE kind = ? AND status = 'open'", (todos.Kind.CONNECTION,)
-            ).fetchone():
-                todos.add(conn, todos.NewTodo(todos.Kind.CONNECTION, "blocking", t("todo.connection_expired")))
-            record_event(conn, "sync_auth_failed", detail=str(err))
+        if err.kind is ErrorKind.AUTH and canvas_session.really_lost(client):
+            canvas_session.lost(conn, str(err))
             raise SyncAuthError(str(err)) from err
         raise
-    # A successful sync proves the connection works again.
-    conn.execute(
-        "UPDATE todo SET status = 'done', resolved_at = ? WHERE kind = ? AND status = 'open'",
-        (utcnow(), todos.Kind.CONNECTION),
-    )
+    # A successful sync proves the connection works.
+    canvas_session.restored(conn)
     record_event(
         conn,
         "sync_completed",

@@ -132,8 +132,8 @@ function CanvasSection({ s, reload }: { s: Settings; reload: () => void }) {
     <section className="section" aria-labelledby="canvas">
       <h2 id="canvas">{t("settings.canvas")}</h2>
       <div className="card">
-        <p className={s.canvas.logged_in ? "status status-done" : "muted"}>
-          {s.canvas.logged_in ? t("settings.loggedIn") : t("settings.loggedOut")}
+        <p className={s.canvas.logged_in && !s.canvas.lost ? "status status-done" : "muted"}>
+          {t(!s.canvas.logged_in ? "settings.loggedOut" : s.canvas.lost ? "settings.loginLost" : "settings.loggedIn")}
         </p>
         <label className="field">
           {t("settings.canvasUrl")}

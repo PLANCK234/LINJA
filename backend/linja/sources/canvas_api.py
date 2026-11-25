@@ -58,6 +58,7 @@ class Response:
     headers: dict[str, str]  # lower-cased names
     body: bytes
     url: str
+    set_cookies: tuple[str, ...] = ()  # kept apart: these headers cannot be joined with commas
 
 
 Transport = Callable[[str, dict[str, str]], Response]
@@ -75,7 +76,8 @@ def urllib_transport(url: str, headers: dict[str, str]) -> Response:
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
         with _opener.open(req, timeout=TIMEOUT_S) as resp:
-            return Response(resp.status, _lower(resp.headers.items()), resp.read(), url)
+            cookies = tuple(v for k, v in resp.headers.items() if k.lower() == "set-cookie")
+            return Response(resp.status, _lower(resp.headers.items()), resp.read(), url, cookies)
     except urllib.error.HTTPError as err:
         return Response(err.code, _lower(err.headers.items()), err.read(), url)
     except (urllib.error.URLError, TimeoutError) as err:
@@ -118,6 +120,28 @@ def normalize_cookie(raw: str) -> str:
     return raw[len("cookie:") :].strip() if raw.lower().startswith("cookie:") else raw
 
 
+def renewed_cookie(current: str, set_cookies: tuple[str, ...]) -> str:
+    """The Cookie header with what a response has renewed. Cookies it deletes are kept as they
+    are: Canvas only deletes ones that do not matter here, and a login must not get lost."""
+    jar: dict[str, str] = {}
+    for part in current.split(";"):
+        name, eq, value = part.strip().partition("=")
+        if eq and name:
+            jar[name] = value
+    for header in set_cookies:
+        first, *attributes = header.split(";")
+        name, eq, value = first.strip().partition("=")
+        gone = any(a.strip().lower().replace(" ", "") == "max-age=0" for a in attributes)
+        if eq and name and value and not gone:
+            jar[name] = value
+    return "; ".join(f"{k}={v}" for k, v in jar.items())
+
+
+def _without_csrf(cookie: str) -> str:
+    """The CSRF token is another one in every response and worth nothing by itself."""
+    return "; ".join(p for p in cookie.split("; ") if not p.startswith("_csrf_token="))
+
+
 def origin_of(base_url: str) -> str:
     p = urlsplit(base_url.strip())
     if p.scheme != "https" or not p.netloc:
@@ -126,11 +150,22 @@ def origin_of(base_url: str) -> str:
 
 
 class CanvasClient:
-    def __init__(self, base_url: str, auth: AuthKind, secret: str, transport: Transport = urllib_transport) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        auth: AuthKind,
+        secret: str,
+        transport: Transport = urllib_transport,
+        on_renewed: Callable[[str, str], None] | None = None,
+    ) -> None:
+        """``on_renewed(old, new)``: Canvas has issued the session anew; the old one ends a day
+        after it was issued (ARCHITECTURE §6 会话续期)."""
         self.origin = origin_of(base_url)
         self.auth = auth
         self._secret = secret.strip() if auth == "token" else normalize_cookie(secret)
         self._transport = transport
+        self._on_renewed = on_renewed
+        self._kept = self._secret  # what is stored, as far as we know
         self.request_count = 0
 
     def __repr__(self) -> str:  # keeps the secret out of tracebacks
@@ -164,8 +199,19 @@ class CanvasClient:
                 url = nxt
                 continue
             self._raise_for_status(resp)
+            self._renew(resp)
             return resp
         raise CanvasError(ErrorKind.PROTOCOL, f"too many redirects from {safe_url(url)}")
+
+    def _renew(self, resp: Response) -> None:
+        if self.auth != "cookie" or not resp.set_cookies or resp.status != 200 or not self.is_own_origin(resp.url):
+            return
+        if "json" not in resp.headers.get("content-type", ""):
+            return  # a page for people may belong to nobody: an anonymous session
+        self._secret = renewed_cookie(self._secret, resp.set_cookies)
+        if self._on_renewed is not None and _without_csrf(self._kept) != _without_csrf(self._secret):
+            self._on_renewed(self._kept, self._secret)
+            self._kept = self._secret
 
     @staticmethod
     def _raise_for_status(resp: Response) -> None:
@@ -181,8 +227,10 @@ class CanvasClient:
 
     def _decode(self, resp: Response) -> Any:
         if "json" not in resp.headers.get("content-type", ""):
-            # An HTML page on an API path means the session is not valid for the API.
-            raise CanvasError(ErrorKind.AUTH, f"expected JSON from {safe_url(resp.url)}, got HTML")
+            # A page somewhere else is the school's login. One on Canvas itself is a fault or
+            # maintenance: without a login the API answers 401 (spikes/m0-canvas.md).
+            kind = ErrorKind.PROTOCOL if self.is_own_origin(resp.url) else ErrorKind.AUTH
+            raise CanvasError(kind, f"expected JSON from {safe_url(resp.url)}, got HTML")
         try:
             return json.loads(resp.body.removeprefix(JSON_HIJACK_PREFIX))
         except json.JSONDecodeError as err:
@@ -210,6 +258,15 @@ class CanvasClient:
         return items
 
     # ---- read-only Canvas operations
+
+    def signed_in(self) -> bool:
+        """Whether Canvas knows us, asked where nothing else can be wrong. Other trouble raises."""
+        try:
+            return isinstance(self.get_json(f"{API}/users/self"), dict)
+        except CanvasError as err:
+            if err.kind is ErrorKind.AUTH:
+                return False
+            raise
 
     def list_courses(self) -> list[dict[str, Any]]:
         return self.get_paginated(f"{API}/courses", {"enrollment_state": "active", "include[]": ["term"]})

@@ -31,7 +31,7 @@
   "todo.ai_policy": "The course has rules on using AI, quoted below. Whether to use it and whether to declare it is your decision.",
   "todo.attachment_missing": "An attachment could not be downloaded: {name}. Please look on Canvas.",
   "todo.blocked": "This assignment needs you: {reason}",
-  "todo.connection_expired": "The Canvas session has expired, so syncing is paused. In Settings, under Canvas, choose \"Sign in in a browser window\", or \"Connect Canvas…\" in the tray menu; on the command line, run linja login.",
+  "todo.connection_expired": "The connection to Canvas has ended and could not be renewed by itself. Sign in once more (Settings, Canvas, \"Sign in in a browser window\"); it then lasts again. Everything already downloaded stays usable.",
   "todo.external_platform": "The task is on a platform outside Canvas. Complete it there: {links}",
   "todo.human_only": "Only you can do this: {item}. Reason: {reason}",
   "todo.needs_user": "Needs you: {item}. Reason: {reason}",
