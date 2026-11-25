@@ -100,6 +100,19 @@ export type Settings = {
   translator: { older: boolean };
 };
 
+export type SyncStatus = {
+  running: boolean;
+  first: boolean; // no sync has ever finished
+  logged_in: boolean;
+  shortcut: boolean;
+  workspace: string;
+  choices: { path: string; free: number | null }[];
+  max_file_mb: number;
+  interval_hours: number;
+  progress: { total: number; index: number; course: string; files: number; bytes: number; last_file: string };
+  last: { ok?: boolean; auth?: boolean; error?: string; problems?: number };
+};
+
 export type BackendInfo = {
   name: string;
   installed: boolean;
@@ -586,6 +599,8 @@ export const api = {
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
   canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),
   canvasLogout: () => call<{ logged_in: boolean }>("DELETE", "/api/sources/canvas/login"),
+  syncStatus: () => call<SyncStatus>("GET", "/api/sync/status"),
+  startSync: (workspace: string) => call<SyncStatus>("POST", "/api/sync/start", { workspace }),
   sync: () => call<{ new: number; changed: number; unchanged: number }>("POST", "/api/sources/canvas/sync", {}),
   mine: (id: number) => call<MineStatus>("GET", `/api/assignments/${id}/mine`),
   mineSeed: (id: number, artifactId: number) => call<MineStatus>("POST", `/api/assignments/${id}/mine/seed/${artifactId}`),

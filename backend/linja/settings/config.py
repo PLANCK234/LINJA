@@ -238,6 +238,8 @@ class Config:
     trigger: TriggerMode = "ask"
     packs_dir: str = ""  # empty: the repository's packs/
     sync_interval_hours: float = 6.0  # ARCHITECTURE §11; 0 disables automatic sync
+    # REQUIREMENTS §8.3: nothing is downloaded before the student has been told what and where.
+    downloads_agreed: bool = False
     onboarded: bool = False  # REQUIREMENTS §8.3 first-run wizard completed
     desktop_shortcut: bool = True  # REQUIREMENTS §4.7.1: the semester folder's shortcut
     translate_ahead: bool = True  # REQUIREMENTS §4.9.1: Chinese briefs prepared in the background
@@ -272,6 +274,7 @@ def load() -> Config:
         trigger=raw.get("trigger", "ask"),
         packs_dir=raw.get("packs_dir", ""),
         sync_interval_hours=raw.get("sync_interval_hours", 6.0),
+        downloads_agreed=raw.get("downloads_agreed", False),
         onboarded=raw.get("onboarded", False),
         desktop_shortcut=raw.get("desktop_shortcut", True),
         translate_ahead=raw.get("translate_ahead", True),

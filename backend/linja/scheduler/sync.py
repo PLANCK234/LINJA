@@ -46,6 +46,24 @@ class SyncReport:
     library_changed: dict[int, list[int]] = field(default_factory=dict)  # course id -> course_file ids
 
 
+@dataclass
+class Progress:
+    """Where a sync is, for the first-run page. Kept in memory: an event per file would fill
+    the event log with things nobody reads later."""
+
+    total: int = 0
+    index: int = 0
+    course: str = ""
+    files: int = 0
+    bytes: int = 0
+    last_file: str = ""
+
+    def file(self, title: str, size: int) -> None:
+        self.files += 1
+        self.bytes += size
+        self.last_file = title
+
+
 def content_hash(a: dict[str, Any], attachment_ids: list[str]) -> str:
     basis = {
         "name": a.get("name"),
@@ -331,15 +349,18 @@ def sync_all(
     trigger: TriggerMode,
     course_filter: set[str] | None = None,
     library: LibraryOptions | None = None,
+    progress: Progress | None = None,
 ) -> SyncReport:
     report = SyncReport()
     lib = library or LibraryOptions()
+    progress = progress or Progress()
     try:
         courses = client.list_courses()
-        for c in courses:
-            if course_filter and str(c["id"]) not in course_filter:
-                continue
+        wanted = [c for c in courses if not course_filter or str(c["id"]) in course_filter]
+        progress.total = len(wanted)
+        for n, c in enumerate(wanted, 1):
             course = _upsert_course(conn, c, workspace)
+            progress.index, progress.course = n, course["code"]
             report.courses += 1
             sync_course_context(conn, client, course, report)
             course = conn.execute("SELECT * FROM course WHERE id = ?", (course["id"],)).fetchone()
@@ -353,7 +374,9 @@ def sync_all(
             for a in assignments:
                 sync_assignment(conn, client, course, a, trigger, report)
             if lib.enabled:
-                lrep = sync_library(conn, client, course, c, assignments, lib.max_file_mb, lib.classify)
+                lrep = sync_library(
+                    conn, client, course, c, assignments, lib.max_file_mb, lib.classify, on_file=progress.file
+                )
                 report.materials += lrep.downloaded + lrep.new_versions
                 report.problems += [f"{course['code']}: {p}" for p in lrep.problems]
                 if lrep.changed:

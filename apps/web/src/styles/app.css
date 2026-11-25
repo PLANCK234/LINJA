@@ -1459,6 +1459,13 @@ a.course-card:hover {
   gap: var(--space-5);
 }
 
+.first-sync-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+}
+
 .progress {
   height: var(--progress-height);
   border-radius: var(--radius-pill);

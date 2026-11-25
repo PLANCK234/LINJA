@@ -247,3 +247,54 @@ def test_history_listing_failure_does_not_fail_the_sync(conn, tmp_path) -> None:
     client.list_past_courses = broken  # type: ignore[method-assign]
     rep = sync_all(conn, client, tmp_path / "ws", "ask", library=LibraryOptions(enabled=False))  # type: ignore[arg-type]
     assert rep.courses == 1 and any("history courses" in p for p in rep.problems)
+
+
+# ------------------------------------------------------- the first download (REQUIREMENTS §8.3)
+
+
+def test_first_download_is_asked_for_and_then_reported(ctx: Any, client: Any, tmp_path: Path) -> None:
+    from linja import services
+    from linja.settings import config as cfgmod
+    from tests.conftest import H
+
+    services._LAST_SYNC.clear()
+    status = client.get("/api/sync/status", headers=H).json()
+    assert status["first"] and not status["logged_in"]
+    assert client.post("/api/sync/start", json={}, headers=H).status_code == 412  # Canvas is not connected
+    cfg = cfgmod.load()
+    cfg.canvas.base_url = ORIGIN
+    cfgmod.save(cfg)
+    status = client.get("/api/sync/status", headers=H).json()
+    assert status["logged_in"] and status["choices"] and not cfgmod.load().downloads_agreed
+
+    place = tmp_path / "other drive" / "LINJA"
+    assert client.post("/api/sync/start", json={"workspace": "relative"}, headers=H).status_code == 422
+    (tmp_path / "file").write_text("x")
+    assert client.post("/api/sync/start", json={"workspace": str(tmp_path / "file")}, headers=H).status_code == 422
+    r = client.post("/api/sync/start", json={"workspace": str(place)}, headers=H)
+    assert r.status_code == 202
+    done = r.json()
+    assert not done["first"] and done["last"]["ok"] and done["choices"] == []
+    assert done["progress"]["files"] > 0 and done["progress"]["bytes"] > 0 and done["progress"]["total"] == 1
+    assert cfgmod.load().workspace == str(place) and cfgmod.load().downloads_agreed
+    assert not (place / ".linja-write-test").exists() and list(place.rglob("Lecture 1.pdf"))
+    # Later the courses must not end up in two places.
+    r = client.post("/api/sync/start", json={"workspace": str(tmp_path / "third")}, headers=H)
+    assert r.status_code == 409 and not (tmp_path / "third").exists()
+
+
+def test_a_failed_first_download_says_why_and_can_be_repeated(ctx: Any, client: Any) -> None:
+    from linja import services
+    from linja.settings import config as cfgmod
+    from tests.conftest import H
+
+    cfg = cfgmod.load()
+    cfg.canvas.base_url = ORIGIN
+    cfgmod.save(cfg)
+    canvas = ctx.canvas_factory(cfg)
+    canvas.auth_fail = True
+    r = client.post("/api/sync/start", json={}, headers=H).json()
+    assert r["first"] and r["last"]["ok"] is False and r["last"]["auth"] is True
+    canvas.auth_fail = False
+    assert client.post("/api/sync/start", json={}, headers=H).json()["last"]["ok"] is True
+    services._LAST_SYNC.clear()

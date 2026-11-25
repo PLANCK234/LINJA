@@ -135,6 +135,8 @@ class Scheduler:
         cfg = self.ctx.load_config()
         if not cfg.canvas.base_url or cfg.sync_interval_hours <= 0:
             return []
+        if not services.downloads_agreed(conn, cfg):
+            return []  # REQUIREMENTS §8.3: the student has not been told yet what comes down
         last = marked(conn, "sync")
         if last and now - _parse(last) < timedelta(hours=cfg.sync_interval_hours):
             return []

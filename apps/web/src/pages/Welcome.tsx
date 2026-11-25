@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, inShell } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
+import { FirstSync } from "../components/FirstSync";
 import { useData } from "../useData";
 import { ApiRow } from "./Settings";
 
@@ -11,6 +12,7 @@ const STEPS = ["ai", "canvas", "trigger", "done"] as const;
  * (REQUIREMENTS §8.3). */
 export function WelcomePage({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
+  const [canvas, setCanvas] = useState(false); // connected, or the login window is open
   const name = STEPS[step]!;
   return (
     <div className="welcome">
@@ -23,21 +25,27 @@ export function WelcomePage({ onDone }: { onDone: () => void }) {
       <h1>{t(`welcome.${name}.title`)}</h1>
       <div className="welcome-body">
         {name === "ai" && <AiStep next={() => setStep(1)} />}
-        {name === "canvas" && <CanvasStep next={() => setStep(2)} />}
+        {name === "canvas" && <CanvasStep next={(asked) => (setCanvas(asked), setStep(2))} />}
         {name === "trigger" && <TriggerStep next={() => setStep(3)} />}
-        {name === "done" && (
-          <div className="stack">
-            <p className="muted">{t("welcome.done.body")}</p>
-            <button
-              className="button button-primary button-large"
-              type="button"
-              onClick={() => void api.updateSettings({ onboarded: true }).then(onDone)}
-            >
-              {t("welcome.done.go")}
-            </button>
-          </div>
-        )}
+        {name === "done" && <DoneStep canvas={canvas} finish={() => void api.updateSettings({ onboarded: true }).then(onDone)} />}
       </div>
+    </div>
+  );
+}
+
+/** Last step. With Canvas connected, the first download is explained and started here
+ * (REQUIREMENTS §8.3); Today then shows how far it is. */
+function DoneStep({ canvas, finish }: { canvas: boolean; finish: () => void }) {
+  return (
+    <div className="stack">
+      <p className="muted">{t("welcome.done.body")}</p>
+      {canvas ? (
+        <FirstSync onLater={finish} onStarted={finish} />
+      ) : (
+        <button className="button button-primary button-large" type="button" onClick={finish}>
+          {t("welcome.done.go")}
+        </button>
+      )}
     </div>
   );
 }
@@ -79,7 +87,7 @@ function AiStep({ next }: { next: () => void }) {
   );
 }
 
-function CanvasStep({ next }: { next: () => void }) {
+function CanvasStep({ next }: { next: (asked: boolean) => void }) {
   const [url, setUrl] = useState("");
   const [auth, setAuth] = useState<"cookie" | "token">("cookie");
   const [secret, setSecret] = useState("");
@@ -90,7 +98,7 @@ function CanvasStep({ next }: { next: () => void }) {
       const r = await api.canvasLogin(secret);
       setSecret("");
       setMessage(t("settings.loginOk", { n: r.courses }));
-      next();
+      next(true);
     } catch (e) {
       setSecret("");
       setMessage(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
@@ -111,7 +119,7 @@ function CanvasStep({ next }: { next: () => void }) {
           </label>
         ))}
       </fieldset>
-      <CanvasWindowLogin url={url} onStarted={next} />
+      <CanvasWindowLogin url={url} onStarted={() => next(true)} />
       <details className="paste" open={!inShell()}>
         <summary>{t("login.paste.summary")}</summary>
       <label className="field">
@@ -125,7 +133,7 @@ function CanvasStep({ next }: { next: () => void }) {
         <button className="button button-primary" type="button" disabled={!url || !secret} onClick={() => void connect()}>
           {t("settings.login")}
         </button>
-        <button className="button" type="button" onClick={next}>
+        <button className="button" type="button" onClick={() => next(false)}>
           {t("welcome.skip")}
         </button>
       </div>

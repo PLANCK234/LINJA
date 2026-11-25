@@ -121,6 +121,10 @@ class KeyBody(BaseModel):
     key: str = Field(min_length=1, max_length=4000)
 
 
+class SyncStartBody(BaseModel):
+    workspace: str = ""  # where the course files go; only before the first sync
+
+
 class OpenBody(BaseModel):
     kind: str
     id: int
@@ -336,6 +340,14 @@ def create_app(
         except Exception as err:
             raise translate(err) from err
         return rep.__dict__
+
+    @app.get("/api/sync/status", dependencies=[Auth])
+    def sync_status(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.sync_status(ctx, c)
+
+    @app.post("/api/sync/start", status_code=202, dependencies=[Auth])
+    def sync_start(body: SyncStartBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.start_sync(ctx, c, body.workspace))  # type: ignore[no-any-return]
 
     @app.post("/api/sources/canvas/login", dependencies=[Auth])
     def canvas_login(body: LoginBody) -> dict[str, Any]:

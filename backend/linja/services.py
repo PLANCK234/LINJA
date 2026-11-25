@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -27,7 +28,7 @@ from linja.learning import translate
 from linja.packs import loader
 from linja.roles import main as main_role
 from linja.roles.orchestrator import Orchestrator, RunOutcome, recover_interrupted
-from linja.scheduler.sync import LibraryOptions, SyncReport, sync_all
+from linja.scheduler.sync import LibraryOptions, Progress, SyncAuthError, SyncReport, sync_all
 from linja.settings import config as cfgmod
 from linja.settings import secrets
 from linja.sources import local
@@ -301,6 +302,114 @@ def sync_running() -> bool:
     return _SYNC_LOCK.locked()
 
 
+# The sync of this process: where it is, and how the last one ended. Not in the database:
+# only the page that started it asks.
+_PROGRESS = Progress()
+_LAST_SYNC: dict[str, Any] = {}
+
+
+def downloads_agreed(conn: sqlite3.Connection, cfg: cfgmod.Config) -> bool:
+    """Whether LINJA may fetch course material by itself (REQUIREMENTS §8.3). Someone who
+    already has courses started a sync with an earlier version."""
+    return cfg.downloads_agreed or conn.execute("SELECT 1 FROM course WHERE source = 'canvas'").fetchone() is not None
+
+
+def _is_fixed_drive(anchor: str) -> bool:
+    import ctypes
+
+    drive_fixed = 3  # GetDriveTypeW: DRIVE_FIXED
+    return bool(ctypes.WinDLL("kernel32").GetDriveTypeW(ctypes.c_wchar_p(anchor)) == drive_fixed)
+
+
+def storage_choices() -> list[dict[str, Any]]:
+    """Where the course files may go: the home folder, and on Windows every other drive.
+    The free space is what the student decides by."""
+    places = [Path.home() / "LINJA"]
+    if os.name == "nt":
+        home = Path.home().drive.upper()
+        places += [Path(f"{d}:\\LINJA") for d in "CDEFGHIJKLMNOPQRSTUVWXYZ" if f"{d}:" != home]
+    out = []
+    for p in places:
+        if os.name == "nt" and p.drive.upper() != Path.home().drive.upper() and not _is_fixed_drive(p.anchor):
+            continue  # a USB stick is gone when the next sync needs it
+        try:
+            free = shutil.disk_usage(p.anchor if os.name == "nt" else Path.home()).free
+        except OSError:
+            continue  # no such drive, or nothing in it
+        out.append({"path": str(p), "free": free})
+    return out
+
+
+def set_workspace(ctx: Context, conn: sqlite3.Connection, path: str) -> None:
+    """Choose the folder for course files, before anything is in it. Later it would split
+    the courses over two places."""
+    cfg = ctx.load_config()
+    target = Path(path).expanduser()
+    if target == cfg.workspace_path:
+        return
+    if not target.is_absolute():
+        raise ValueError("the folder must be a full path")
+    if conn.execute("SELECT 1 FROM course").fetchone():
+        raise Conflict("there are already courses in the current folder")
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        probe = target / ".linja-write-test"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+    except OSError as err:
+        raise ValueError(f"cannot write there: {err.strerror or err}") from err
+    cfg.workspace = str(target)
+    ctx.save_config(cfg)
+
+
+def sync_status(ctx: Context, conn: sqlite3.Connection) -> dict[str, Any]:
+    cfg = ctx.load_config()
+    logged_in = bool(cfg.canvas.base_url) and ctx.canvas(cfg) is not None
+    has_courses = conn.execute("SELECT 1 FROM course").fetchone() is not None
+    return {
+        "running": sync_running(),
+        "progress": dict(_PROGRESS.__dict__),
+        "last": dict(_LAST_SYNC),
+        "logged_in": logged_in,
+        "first": conn.execute("SELECT 1 FROM event WHERE type = 'sync_completed'").fetchone() is None,
+        "shortcut": bool(term.view(ctx.data_dir)["shortcut"]),
+        "workspace": cfg.workspace,
+        "choices": [] if has_courses else storage_choices(),
+        "max_file_mb": cfg.library.max_file_mb,
+        "interval_hours": cfg.sync_interval_hours,
+    }
+
+
+def start_sync(ctx: Context, conn: sqlite3.Connection, workspace: str = "") -> dict[str, Any]:
+    """A sync the page does not wait for: the first one can take minutes."""
+    if sync_running():
+        raise SyncBusy("a sync is already running")
+    if workspace:
+        set_workspace(ctx, conn, workspace)
+    cfg = ctx.load_config()
+    if not cfg.canvas.base_url or ctx.canvas(cfg) is None:
+        raise NotConfigured("canvas login")
+
+    def run() -> None:
+        own = ctx.connect()
+        try:
+            sync(ctx, own)
+        except SyncBusy:
+            pass  # another one got there first and covers this
+        except SyncAuthError:
+            pass  # the sync itself raised the to-do; the page reads it from sync_status
+        except Exception as err:  # noqa: BLE001 - the page reads it from sync_status, the event is the trace
+            db.record_event(own, "sync_failed", error=f"{type(err).__name__}: {err}"[:300])
+        finally:
+            own.close()
+
+    if ctx.run_inline:
+        run()
+    else:
+        threading.Thread(target=run, name="linja-sync", daemon=True).start()
+    return sync_status(ctx, conn)
+
+
 def _sync_locked(ctx: Context, conn: sqlite3.Connection, courses: set[str] | None) -> SyncReport:
     cfg = ctx.load_config()
     if not cfg.canvas.base_url:
@@ -308,8 +417,17 @@ def _sync_locked(ctx: Context, conn: sqlite3.Connection, courses: set[str] | Non
     client = ctx.canvas(cfg)
     if client is None:
         raise NotConfigured("canvas login")
+    if not cfg.downloads_agreed:
+        cfg.downloads_agreed = True  # asked for, by whoever called this
+        ctx.save_config(cfg)
+    _PROGRESS.__dict__.update(Progress().__dict__)
+    _LAST_SYNC.clear()
     try:
-        report = sync_all(conn, client, cfg.workspace_path, cfg.trigger, courses, library_options(ctx, cfg))
+        report = sync_all(conn, client, cfg.workspace_path, cfg.trigger, courses, library_options(ctx, cfg), _PROGRESS)
+        _LAST_SYNC.update(ok=True, courses=report.courses, problems=len(report.problems))
+    except Exception as err:
+        _LAST_SYNC.update(ok=False, auth=isinstance(err, SyncAuthError), error=f"{type(err).__name__}: {err}"[:300])
+        raise
     finally:
         refresh_term(ctx, conn)  # what arrived before a failure shows up too
     if cfg.learning.auto:
@@ -433,7 +551,6 @@ def add_local(ctx: Context, conn: sqlite3.Connection, **kwargs: Any) -> int:
 # Only these can be changed through the API; secrets never pass through settings.
 EDITABLE = {
     "trigger": ("trigger", {"ask", "manual"}),
-    "workspace": ("workspace", None),
     "backend.model": ("backend.model", None),
     "backend.max_run_tokens": ("backend.max_run_tokens", int),
     "backend.max_run_minutes": ("backend.max_run_minutes", int),

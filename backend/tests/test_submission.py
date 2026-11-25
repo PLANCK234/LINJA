@@ -338,6 +338,10 @@ def test_sync_runs_on_interval_only_when_configured(sched_env, monkeypatch) -> N
     cfg.canvas.base_url = "https://canvas.example.edu"
     cfgmod.save(cfg)
     s.tick()
+    assert calls == []  # the student has not been told yet what comes down (REQUIREMENTS §8.3)
+    cfg.downloads_agreed = True
+    cfgmod.save(cfg)
+    s.tick()
     s.tick()
     assert calls == [1]
     clock.now = NOW + timedelta(hours=7)

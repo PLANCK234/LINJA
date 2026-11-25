@@ -523,6 +523,7 @@ def sync_library(
     classify: Classifier | None = None,
     now: datetime | None = None,
     auto_download: bool = True,
+    on_file: Callable[[str, int], None] = lambda title, size: None,
 ) -> LibraryReport:
     report = LibraryReport()
     now = now or datetime.now(UTC)
@@ -568,6 +569,8 @@ def sync_library(
         if not _needs_fetch(row, item):
             continue
         if _stage(client, item, staging, report):
+            if item.staged is not None:
+                on_file(item.title, item.staged.stat().st_size)
             if row is not None and row["content_hash"] == item.content_hash:
                 # Same bytes, new timestamp: nothing to keep twice.
                 conn.execute(

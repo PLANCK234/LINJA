@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { FirstSync } from "../components/FirstSync";
 import { StateBadge } from "../components/Status";
 import { GlobalStage } from "../components/AgentStage";
 import { TodoItem } from "../components/TodoItem";
@@ -31,6 +32,7 @@ export function TodayPage() {
       <h1>{t("today.title")}</h1>
       <p className="summary">{summary}</p>
       <UsageBanner />
+      <FirstSync />
       <GlobalStage />
 
       <section className="section" aria-labelledby="needs-you">
