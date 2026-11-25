@@ -133,16 +133,26 @@
    "size": 200,
    "wrist": [
     100,
-    172
+    176
    ],
    "shapes": [
     "open",
+    "relax",
+    "cup",
+    "side",
     "fist",
     "peace",
     "point",
     "thumb",
     "heart"
    ]
+  },
+  "sleeve": {
+   "w": 330,
+   "h": 176,
+   "s0": -0.2,
+   "s1": 1.06,
+   "half": 88
   }
  },
  "tide": {
@@ -237,16 +247,26 @@
    "size": 200,
    "wrist": [
     100,
-    172
+    176
    ],
    "shapes": [
     "open",
+    "relax",
+    "cup",
+    "side",
     "fist",
     "peace",
     "point",
     "thumb",
     "heart"
    ]
+  },
+  "sleeve": {
+   "w": 330,
+   "h": 176,
+   "s0": -0.2,
+   "s1": 1.06,
+   "half": 88
   }
  }
 }

@@ -64,14 +64,27 @@ test("motions that end by themselves end standing on the ground", () => {
   }
 });
 
-test("the hands of the flower-hand dance circle in opposite phase", () => {
-  const first = frameAt("huashou", 0, 1);
-  const middle = first.armLout + first.armRout; // neither hand drags the other along
-  for (let s = 0.1; s < 9; s += 0.13) {
+test("the flower-hand dance: both wrists circle together, the hands close inside and open outside", () => {
+  const shapes = new Set<string>();
+  const outs: number[] = [];
+  for (let s = 0.1; s < 9; s += 0.05) {
     const f = frameAt("huashou", 0, s);
-    assert.ok(Math.abs(f.armLout + f.armRout - middle) < 1e-6);
-    assert.equal(f.handL, "open");
+    assert.equal(f.handL, f.handR);
+    assert.equal(f.armLturn, -f.armRturn);
+    assert.ok(Math.abs(f.armLturn) < 1, "no wrist bends further than a wrist");
+    shapes.add(f.handL!);
+    outs.push((f.armLout + f.armRout) / 2);
+    if (f.handL === "cup") assert.ok((f.armLout + f.armRout) / 2 < 0.46);
+    if (f.handL === "open") assert.ok((f.armLout + f.armRout) / 2 > 0.45);
   }
-  const turned = frameAt("huashou", 0, 2).armRturn - frameAt("huashou", 0, 1).armRturn;
-  assert.ok(Math.abs(turned) > Math.PI, "the wrists keep rolling");
+  assert.deepEqual([...shapes].sort(), ["cup", "open", "relax"]);
+  assert.ok(Math.max(...outs) - Math.min(...outs) > 0.2);
+});
+
+test("no motion turns a wrist round and round", () => {
+  for (const id of ids)
+    for (let s = 0; s < MOTIONS[id].secs; s += 0.1) {
+      const f = frameAt(id, s, s);
+      assert.ok(Math.abs(f.armLturn) <= 1.6 && Math.abs(f.armRturn) <= 1.6, `${id} at ${s.toFixed(1)}`);
+    }
 });

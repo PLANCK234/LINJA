@@ -86,6 +86,51 @@ def softened(img: np.ndarray, box: tuple[int, int, int, int], covered: np.ndarra
     return out
 
 
+def patch_holes(folder: Path, char: str, rig: dict) -> None:
+    """Where nothing is painted behind a folded arm: filled (LaMa) and given to the body."""
+    from models import inpaint
+
+    h, w = rig["height"], rig["width"]
+    rgb, alpha = np.full((h, w, 3), 255, np.float32), np.zeros((h, w), np.float32)
+    arms = np.zeros((h, w), np.float32)
+    for n in rig["order"]:
+        x0, y0, x1, y1 = rig["boxes"][n]
+        pic = cv2.resize(load(folder / f"{char}-{n}.webp").astype(np.float32), (x1 - x0, y1 - y0))
+        a = pic[..., 3] / 255
+        if n.startswith("arm"):
+            arms[y0:y1, x0:x1] = np.maximum(arms[y0:y1, x0:x1], a)
+            continue
+        s = rgb[y0:y1, x0:x1]
+        s[:] = s * (1 - a[..., None]) + pic[..., :3] * a[..., None]
+        alpha[y0:y1, x0:x1] = np.maximum(alpha[y0:y1, x0:x1], a)
+    hole = ((arms > 0.4) & (alpha < 0.85)).astype(np.uint8)
+    # Only holes: surrounded by her. Beyond her outline there is nothing to fill.
+    n, lab, stats, _c = cv2.connectedComponentsWithStats(hole)
+    whole = np.zeros_like(hole)
+    for i in range(1, n):
+        if not 60 < stats[i, 4] < 4000:
+            continue
+        ring = cv2.dilate((lab == i).astype(np.uint8), np.ones((13, 13), np.uint8)) - (lab == i)
+        if (alpha[ring > 0] > 0.6).mean() > 0.5:
+            whole |= (lab == i).astype(np.uint8)
+    if not whole.any():
+        return
+    grown = cv2.dilate(whole, np.ones((9, 9), np.uint8)) > 0
+    bgr = inpaint(np.ascontiguousarray(rgb[..., ::-1]).astype(np.uint8), grown)
+    x0, y0, x1, y1 = rig["boxes"]["body"]
+    body = load(folder / f"{char}-body.webp")
+    size = (body.shape[1], body.shape[0])
+    # Not past the arm's own outline: with folded arms nothing of it may show.
+    under = cv2.erode((arms > 0.95).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32)
+    m = cv2.resize((cv2.GaussianBlur(grown.astype(np.float32), (0, 0), 2) * under)[y0:y1, x0:x1], size, interpolation=cv2.INTER_AREA)
+    fill = cv2.resize(bgr[y0:y1, x0:x1, ::-1].astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    a0 = body[..., 3:].astype(np.float32) / 255
+    a1 = m[..., None]
+    out = a0 + a1 * (1 - a0)
+    mixed = (body[..., :3] * a0 + fill * a1 * (1 - a0)) / np.maximum(out, 1e-3)
+    save(folder / f"{char}-body.webp", np.clip(np.dstack([mixed, out * 255]), 0, 255).astype(np.uint8))
+
+
 def soften_all(folder: Path, char: str, rig: dict) -> None:
     """Not under the sleeves: those go up and leave the body bare."""
     size = (rig["height"], rig["width"])
@@ -219,6 +264,7 @@ def main() -> None:
     rig = json.loads((folder / "rig.json").read_text("utf-8"))
     for char, look in LOOK.items():
         boxes = rig[char]["boxes"]
+        patch_holes(folder, char, rig[char])
         soften_all(folder, char, rig[char])
         for name in ("hairL", "hairR"):
             hair = load(folder / f"{char}-{name}.webp")

@@ -40,8 +40,7 @@ function allPictures(c: Character): string[] {
 
 /** Layers not drawn just now: hands that are in their sleeves, a mouth replaced by another. */
 function skipped(puppet: Puppet, layer: LayerName): boolean {
-  if (layer === "handL") return puppet.hand("L").visible < 0.02;
-  if (layer === "handR") return puppet.hand("R").visible < 0.02;
+  if (puppet.shown(layer) < 0.01) return true;
   if (layer === "mouth") return (puppet.frame.mouth ?? "rest") !== "rest";
   return false;
 }
@@ -50,9 +49,9 @@ type Mesh = { front: Form; back: Form | null; moved: Float32Array; uv: Float32Ar
 
 function makeMesh(puppet: Puppet, layer: LayerName, cell: number): Mesh {
   const [x0, y0, x1, y1] = layerBox(puppet.character, layer);
-  const small = layer.startsWith("hand") || layer === "mouth" || layer === "knot";
-  const nx = small ? 4 : Math.max(2, Math.ceil((x1 - x0) / cell));
-  const ny = small ? 4 : Math.max(2, Math.ceil((y1 - y0) / cell));
+  const small = layer.startsWith("hand") || layer.startsWith("cuff") || layer.startsWith("sleeve") || layer === "mouth" || layer === "knot";
+  const nx = layer.startsWith("sleeve") ? 28 : small ? 4 : Math.max(2, Math.ceil((x1 - x0) / cell));
+  const ny = layer.startsWith("sleeve") ? 6 : small ? 4 : Math.max(2, Math.ceil((y1 - y0) / cell));
   const rest = new Float32Array((nx + 1) * (ny + 1) * 2);
   const uv = new Float32Array(rest.length);
   for (let j = 0, k = 0; j <= ny; j++)
@@ -109,16 +108,16 @@ attribute vec2 pos; attribute vec2 light; attribute vec2 uv; uniform vec4 view; 
 void main() { v = uv; l = light; gl_Position = vec4((pos + shift - view.xy) * view.zw, 0.0, 1.0); }`;
 // ``shadow`` above 0: only the shadow of the picture, blurred by taking it from a smaller copy.
 const FRAGMENT = `
-precision mediump float; varying vec2 v; varying vec2 l; uniform sampler2D pic; uniform float shadow;
+precision mediump float; varying vec2 v; varying vec2 l; uniform sampler2D pic; uniform float shadow; uniform float fade;
 void main() {
   if (shadow > 0.0) {
     // The pictures are cut out close: towards their edges a shadow fades, or it would end in a line.
     vec2 e = min(v, 1.0 - v);
-    gl_FragColor = vec4(0.0, 0.0, 0.0, texture2D(pic, v, 3.2).a * shadow * smoothstep(0.0, 0.14, min(e.x, e.y)));
+    gl_FragColor = vec4(0.0, 0.0, 0.0, texture2D(pic, v, 3.2).a * shadow * fade * smoothstep(0.0, 0.14, min(e.x, e.y)));
     return;
   }
   vec4 c = texture2D(pic, v, -0.6);
-  gl_FragColor = vec4(min(c.rgb * l.x + c.a * l.y, vec3(c.a)), c.a);
+  gl_FragColor = vec4(min(c.rgb * l.x + c.a * l.y, vec3(c.a)), c.a) * fade;
 }`;
 
 type GL = WebGLRenderingContext | WebGL2RenderingContext;
@@ -132,6 +131,7 @@ class GLPainter implements Painter {
   private view: WebGLUniformLocation | null = null;
   private shift: WebGLUniformLocation | null = null;
   private cast: WebGLUniformLocation | null = null;
+  private fade: WebGLUniformLocation | null = null;
   private meshes = new Map<string, GLMesh>();
   private textures = new Map<string, WebGLTexture>();
   private lost = false;
@@ -179,6 +179,7 @@ class GLPainter implements Painter {
     gl.enableVertexAttribArray(0);
     this.shift = gl.getUniformLocation(program, "shift");
     this.cast = gl.getUniformLocation(program, "shadow");
+    this.fade = gl.getUniformLocation(program, "fade");
     gl.enableVertexAttribArray(1);
     gl.enableVertexAttribArray(2);
     gl.enable(gl.BLEND);
@@ -216,7 +217,7 @@ class GLPainter implements Painter {
       gl.bufferData(target, data as unknown as BufferSource, gl.STATIC_DRAW);
       return b;
     };
-    const m = makeMesh(puppet, layer, layer === "head" ? 26 : layer === "beret" || layer === "hat" || layer === "body" ? 38 : 46);
+    const m = makeMesh(puppet, layer, layer === "head" ? 32 : layer === "beret" || layer === "hat" || layer === "body" ? 48 : 60);
     const made = { ...m, uvBuffer: buffer(gl.ARRAY_BUFFER, m.uv), posBuffer: gl.createBuffer()!, idxBuffer: buffer(gl.ELEMENT_ARRAY_BUFFER, m.idx) };
     this.meshes.set(key, made);
     return made;
@@ -245,6 +246,7 @@ class GLPainter implements Painter {
       if (!tex) continue;
       const m = this.mesh(puppet, layer);
       puppet.deform(layer, item.back ? m.back! : m.front, m.moved, t);
+      gl.uniform1f(this.fade, puppet.shown(layer));
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.bindBuffer(gl.ARRAY_BUFFER, m.posBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, m.moved as unknown as BufferSource, gl.DYNAMIC_DRAW);
@@ -302,6 +304,7 @@ class FlatPainter implements Painter {
       }
       puppet.deform(layer, item.back ? m.back! : m.front, m.moved, t);
       const { naturalWidth: iw, naturalHeight: ih } = img;
+      const alpha = puppet.shown(layer);
       for (let k = 0; k < m.idx.length; k += 3) {
         const [p, q, s] = [m.idx[k]! * 2, m.idx[k + 1]! * 2, m.idx[k + 2]! * 2];
         const X = (i: number) => (m.moved[i * 2]! * r.unit + r.x - VIEW.x) * kx;
@@ -322,6 +325,7 @@ class FlatPainter implements Painter {
           return [x + ((x - mx) / n) * 0.8, y + ((y - my) / n) * 0.8];
         };
         out.save();
+        out.globalAlpha = alpha;
         out.beginPath();
         out.moveTo(...g(x0, y0));
         out.lineTo(...g(x1, y1));
