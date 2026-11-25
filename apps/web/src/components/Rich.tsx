@@ -94,6 +94,9 @@ export function repairTex(tex: string): string {
     .replace(/\f(?=[a-zA-Z])/g, "\\f")
     .replace(/\x08(?=[a-zA-Z])/g, "\\b")
     .replace(/\r(?=[a-zA-Z])/g, "\\r")
+    // "\a" read as a bell: the "a" is gone from "\alpha", but not where the bell stands for "\" alone.
+    .replace(/\x07(?=(?:lpha|pprox|ngle|st|symp|rg|leph|malg)(?![a-zA-Z]))/g, "\\a")
+    .replace(/\x07/g, "\\")
     // A backslash lost to a NUL character: "\to" alone, otherwise the command it began.
     .replace(/\0o(?![a-zA-Z])/g, "\\to")
     .replace(/\0/g, "\\");
