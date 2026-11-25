@@ -32,6 +32,7 @@ from linja.settings import config as cfgmod
 from linja.settings import secrets
 from linja.sources import local
 from linja.sources.canvas_api import CanvasClient, origin_of
+from linja.workspace import filemanager, term
 
 log = logging.getLogger(__name__)
 
@@ -307,13 +308,22 @@ def _sync_locked(ctx: Context, conn: sqlite3.Connection, courses: set[str] | Non
     client = ctx.canvas(cfg)
     if client is None:
         raise NotConfigured("canvas login")
-    report = sync_all(conn, client, cfg.workspace_path, cfg.trigger, courses, library_options(ctx, cfg))
+    try:
+        report = sync_all(conn, client, cfg.workspace_path, cfg.trigger, courses, library_options(ctx, cfg))
+    finally:
+        refresh_term(ctx, conn)  # what arrived before a failure shows up too
     if cfg.learning.auto:
         from linja.learning import batches
 
         for course_id, file_ids in report.library_changed.items():
             batches.request(conn, course_id, "materials_changed", file_ids)
     return report
+
+
+def refresh_term(ctx: Context, conn: sqlite3.Connection, now: datetime | None = None) -> bool:
+    """The semester folder and its desktop shortcut (REQUIREMENTS §4.7.1)."""
+    cfg = ctx.load_config()
+    return term.refresh(conn, ctx.data_dir, cfg.workspace_path, cfg.desktop_shortcut, cfg.library.max_file_mb, now)
 
 
 def library_options(ctx: Context, cfg: cfgmod.Config) -> LibraryOptions:
@@ -439,6 +449,7 @@ EDITABLE = {
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
     "onboarded": ("onboarded", bool),
+    "desktop_shortcut": ("desktop_shortcut", bool),
     "backend.api.deepseek.base_url": ("backend.api.deepseek.base_url", None),
     "backend.api.deepseek.model": ("backend.api.deepseek.model", None),
     "backend.api.deepseek.max_tokens": ("backend.api.deepseek.max_tokens", int),
@@ -506,6 +517,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
         "workspace": cfg.workspace,
         "sync_interval_hours": cfg.sync_interval_hours,
         "onboarded": cfg.onboarded,
+        "term": {**term.view(ctx.data_dir), "desktop_shortcut": cfg.desktop_shortcut},
         "canvas": {"base_url": cfg.canvas.base_url, "auth": cfg.canvas.auth, "logged_in": canvas is not None},
         "backend": {
             "kind": cfg.backend.kind,
@@ -590,6 +602,12 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
         conn = ctx.connect()
         try:
             db.record_event(conn, "usage_settings_changed")
+        finally:
+            conn.close()
+    if "desktop_shortcut" in changes:
+        conn = ctx.connect()
+        try:
+            refresh_term(ctx, conn)
         finally:
             conn.close()
     if "ui.language" in changes:
@@ -1720,70 +1738,89 @@ ASSIGNMENT_AREAS = {"attachments": ("source", "attachments"), "source": ("source
                     "mine": ("mine", "draft"), "learn": ("learn",), "folder": ()}  # fmt: skip
 
 
-def folder_target(ctx: Context, conn: sqlite3.Connection, kind: str, item_id: int, area: str) -> Path:
-    """Resolve what to show in the file manager. Only ids and fixed area names come in;
-    the path is built here and must lie inside the workspace (ARCHITECTURE §10)."""
+def _newest_version(base: Path) -> Path:
+    """``ai`` itself is only a container: the AI's work is in its newest ``vN``."""
+    found = [(int(p.name[1:]), p) for p in base.glob("v*") if p.name[1:].isdigit() and p.is_dir()]
+    return max(found)[1] if found else base
+
+
+def folder_target(
+    ctx: Context, conn: sqlite3.Connection, kind: str, item_id: int, area: str, rel: str = ""
+) -> tuple[Path, Path]:
+    """What to show in the file manager, and the folder it must lie in. Only ids, fixed
+    area names and (for a file of an assignment) a path inside that area come in; the rest
+    is built here from LINJA's own records (ARCHITECTURE §10)."""
+    from linja.i18n import disk
     from linja.library.catalog import CATEGORIES, folder_name
     from linja.library.sync import library_root
 
-    root = ctx.load_config().workspace_path.resolve()
     if kind == "assignment":
         row = conn.execute("SELECT dir FROM assignment WHERE id = ?", (item_id,)).fetchone()
         if row is None:
             raise NotFound(f"assignment {item_id}")
+        if rel:
+            return view_path(conn, kind, item_id, area, rel), Path(row["dir"])
         if area not in ASSIGNMENT_AREAS:
             raise ValueError(f"unknown area {area!r}")
         target = Path(row["dir"]).joinpath(*ASSIGNMENT_AREAS[area])
-        target.mkdir(parents=True, exist_ok=True)
-    elif kind == "course":
+        return (_newest_version(target) if area == "ai" else target), Path(row["dir"])
+    if kind == "course":
         row = conn.execute("SELECT dir FROM course WHERE id = ?", (item_id,)).fetchone()
         if row is None:
             raise NotFound(f"course {item_id}")
         lib = library_root(Path(row["dir"]))
-        if area == "library":
-            target = lib
-        elif area in CATEGORIES:
-            target = lib / folder_name(area)
-        elif area == "knowledge":
-            from linja.i18n import t as tr
-
-            target = Path(row["dir"]) / tr("learning.root")
-        else:
-            raise ValueError(f"unknown area {area!r}")
-        target.mkdir(parents=True, exist_ok=True)
-    elif kind == "library":
-        row = conn.execute("SELECT path FROM course_file WHERE id = ?", (item_id,)).fetchone()
+        if area in ("library", "folder"):
+            return lib, Path(row["dir"])
+        if area in CATEGORIES:
+            return lib / folder_name(area), Path(row["dir"])
+        if area == "knowledge":
+            return Path(row["dir"]) / disk("learning.root"), Path(row["dir"])
+        raise ValueError(f"unknown area {area!r}")
+    if kind == "term":
+        place = term.folder(ctx.data_dir)
+        if place is None:
+            raise NotFound("there is no semester folder yet")
+        return place, place
+    if kind == "library":
+        row = conn.execute(
+            "SELECT f.path, f.category, c.dir FROM course_file f JOIN course c ON c.id = f.course_id WHERE f.id = ?",
+            (item_id,),
+        ).fetchone()
         if row is None or not row["path"]:
             raise NotFound(f"library file {item_id}")
-        target = Path(row["path"])
-    else:
-        raise ValueError(f"unknown kind {kind!r}")
+        path = Path(row["path"])
+        if not path.is_file():
+            raise NotFound("the file is no longer where LINJA put it")
+        if area == "top":
+            # A lab's card stands for its whole folder, not for one file somewhere inside it.
+            shelf = library_root(Path(row["dir"])) / folder_name(row["category"])
+            if path.is_relative_to(shelf) and len(path.relative_to(shelf).parts) > 1:
+                path = shelf / path.relative_to(shelf).parts[0]
+        elif area != "folder":
+            raise ValueError(f"unknown area {area!r}")
+        return path, Path(row["dir"])
+    raise ValueError(f"unknown kind {kind!r}")
+
+
+def open_folder(
+    ctx: Context, conn: sqlite3.Connection, kind: str, item_id: int, area: str, rel: str = ""
+) -> dict[str, Any]:
+    target, base = folder_target(ctx, conn, kind, item_id, area, rel)
+    # Checked before anything is created or opened: links are followed, and the result must
+    # still be in this very course or assignment, so that no button shows another one's files.
     resolved = target.resolve()
-    if not resolved.is_relative_to(root) or not resolved.exists():
+    if not resolved.is_relative_to(base.resolve()):
         raise NotFound("folder is not available")
-    return resolved
-
-
-def reveal_in_file_manager(path: Path) -> None:
-    """Open the folder (or the folder with the file selected) in the system file manager."""
-    import subprocess
-    import sys
-
-    if sys.platform == "win32":
-        if path.is_file():
-            subprocess.Popen(["explorer", f"/select,{path}"])
-        else:
-            os.startfile(path)  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", "-R", str(path)] if path.is_file() else ["open", str(path)])
-    else:
-        subprocess.Popen(["xdg-open", str(path.parent if path.is_file() else path)])
-
-
-def open_folder(ctx: Context, conn: sqlite3.Connection, kind: str, item_id: int, area: str) -> dict[str, Any]:
-    target = folder_target(ctx, conn, kind, item_id, area)
-    (ctx.reveal or reveal_in_file_manager)(target)
-    return {"opened": str(target)}
+    if not resolved.exists():
+        try:
+            resolved.mkdir(parents=True, exist_ok=True)  # one of LINJA's own folders, still empty
+        except OSError as err:
+            raise NotFound(f"folder is not available: {err.strerror}") from err
+    try:
+        (ctx.reveal or filemanager.reveal)(resolved)
+    except filemanager.FileManagerError as err:
+        raise NotFound(str(err)) from err
+    return {"opened": str(resolved)}
 
 
 def agents(conn: sqlite3.Connection) -> dict[str, Any]:

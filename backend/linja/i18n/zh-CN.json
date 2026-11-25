@@ -194,5 +194,12 @@
   "agents.task.translator": "正在翻译《{title}》",
   "agents.task.translating": "正在翻译 {course} 的内容",
   "cli.limit.paused": "AI 已在设置里暂停。到“用量”页恢复。",
-  "cli.limit.daily": "已经达到你设的每日 token 上限。到“用量”页修改，或等到明天。"
+  "cli.limit.daily": "已经达到你设的每日 token 上限。到“用量”页修改，或等到明天。",
+  "term.root": "学期",
+  "term.assignments": "作业",
+  "term.attachments": "题目与附件",
+  "term.answers": "AI 作答",
+  "term.mine": "我的版本",
+  "term.learn": "学习材料",
+  "term.weekly": "每周学习包"
 }

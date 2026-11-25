@@ -81,6 +81,7 @@ export type Settings = {
   trigger: "ask" | "manual";
   workspace: string;
   onboarded: boolean;
+  term: { term: string; folder: string; shortcut: string; error: string; desktop_shortcut: boolean };
   sync_interval_hours: number;
   canvas: { base_url: string; auth: "token" | "cookie"; logged_in: boolean };
   backend: {
@@ -492,8 +493,8 @@ export const api = {
   activity: (id: number) => call<RunActivity>("GET", `/api/assignments/${id}/activity`),
   sendChat: (id: number, text: string) => call<{ reply_id: number }>("POST", `/api/assignments/${id}/chat`, { text }),
   revise: (id: number) => call<{ queued: number }>("POST", `/api/assignments/${id}/revise`),
-  openFolder: (kind: "assignment" | "course" | "library", id: number, area = "folder") =>
-    call<{ opened: string }>("POST", "/api/open", { kind, id, area }),
+  openFolder: (kind: "assignment" | "course" | "library" | "term", id: number, area = "folder", path = "") =>
+    call<{ opened: string }>("POST", "/api/open", { kind, id, area, path }),
   slidePdf: async (fileId: number): Promise<string> => {
     // The PDF needs the auth header, so it is fetched and shown from a blob URL.
     const res = await fetch(`/api/library/${fileId}/pdf`, { headers: { Authorization: `Bearer ${token()}` } });
@@ -653,6 +654,8 @@ const EVENT_TYPES = [
   "lab_brief_failed",
   "library_listing_problems",
   "courses_reordered",
+  "term_changed",
+  "term_folder_failed",
   "course_list_changed",
   "questions_retired",
   "mine_changed",

@@ -125,6 +125,7 @@ class OpenBody(BaseModel):
     kind: str
     id: int
     area: str = "folder"
+    path: str = ""  # a file inside that area (assignments)
 
 
 LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost"}
@@ -551,7 +552,7 @@ def create_app(
         host = request.client.host if request.client else ""
         if host not in LOCAL_CLIENTS | ctx.local_clients:
             raise HTTPException(403, "folders can only be opened on this computer")
-        return _call(lambda: services.open_folder(ctx, c, body.kind, body.id, body.area))  # type: ignore[no-any-return]
+        return _call(lambda: services.open_folder(ctx, c, body.kind, body.id, body.area, body.path))  # type: ignore[no-any-return]
 
     @app.get("/api/assignments/{aid}/activity", dependencies=[Auth])
     def run_activity(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:

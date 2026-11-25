@@ -400,11 +400,7 @@ def migrate_categories(conn: sqlite3.Connection, course_id: int, lib: Path) -> i
         # Placed provisionally; Main re-judges it in this same sync (classified_by = pending).
         conn.execute("UPDATE course_file SET category = ?, path = ?, classified_by = 'pending', updated_at = ? "
                      "WHERE id = ?", (cat, path, utcnow(), r["id"]))  # fmt: skip
-    for d in sorted(old_dirs, key=lambda p: len(p.parts), reverse=True):
-        try:
-            d.rmdir()  # only if empty: never removes anything a student put there
-        except OSError:
-            pass
+    _drop_empty(old_dirs)
     return moved
 
 
@@ -431,11 +427,7 @@ def reclassify_by_name(conn: sqlite3.Connection, course_id: int, lib: Path) -> i
             (cat, path, utcnow(), r["id"]),
         )
         changed += 1
-    for d in sorted(old_dirs, key=lambda p: len(p.parts), reverse=True):
-        try:
-            d.rmdir()  # only if empty: never removes anything a student put there
-        except OSError:
-            pass
+    _drop_empty(old_dirs)
     return changed
 
 
@@ -466,11 +458,43 @@ def set_category(conn: sqlite3.Connection, file_id: int, category: str, lib: Pat
     return {"id": file_id, "category": category, "path": path}
 
 
+def settle_places(conn: sqlite3.Connection, course_id: int, lib: Path) -> int:
+    """Files whose category was right all along but which still lie where an earlier LINJA
+    put them (announcements outside the syllabus folder, labs without their Canvas folder):
+    a category's button must show all of its files. Moved only if unchanged."""
+    moved = 0
+    old_dirs: set[Path] = set()
+    rows = conn.execute("SELECT * FROM course_file WHERE course_id = ? AND path IS NOT NULL", (course_id,))
+    for r in rows.fetchall():
+        src = Path(r["path"])
+        sub = subfolder(r["category"], r["kind"], r["location"] or "")
+        if src.parent == lib / folder_name(r["category"]) / sub or not src.is_file():
+            continue
+        if _hash_bytes(src.read_bytes()) != r["content_hash"]:
+            continue
+        old_dirs.add(src.parent)
+        dest = _place(lib, r["category"], src, sub)
+        conn.execute("UPDATE course_file SET path = ?, updated_at = ? WHERE id = ?", (str(dest), utcnow(), r["id"]))
+        moved += 1
+    _drop_empty(old_dirs)
+    return moved
+
+
+def _drop_empty(dirs: set[Path]) -> None:
+    for d in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
+        try:
+            d.rmdir()  # only if empty: never removes anything a student put there
+        except OSError:
+            pass
+
+
 def tidy_library(conn: sqlite3.Connection, course: sqlite3.Row) -> int:
-    """Old categories into the current three, then the name rules; no Canvas needed."""
+    """Old categories into the current three, the name rules, then each file into its
+    category's folder; no Canvas needed."""
     cdir = Path(course["dir"])
     lib = library_root(cdir)
-    n = migrate_categories(conn, int(course["id"]), lib) + reclassify_by_name(conn, int(course["id"]), lib)
+    cid = int(course["id"])
+    n = migrate_categories(conn, cid, lib) + reclassify_by_name(conn, cid, lib) + settle_places(conn, cid, lib)
     if n:
         write_index(conn, cdir, int(course["id"]))
         record_event(conn, "library_changed", "course", course["id"], files=n)

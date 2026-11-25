@@ -359,7 +359,7 @@
   "brief.type.media_recording": "录音录像",
   "folder.open": "在文件夹中打开",
   "folder.opened": "已打开",
-  "folder.failed": "打不开，请确认在这台电脑上",
+  "folder.failed": "打不开：它已不在原来的位置，或者你不在这台电脑上",
   "library.openAll": "打开资料文件夹",
   "library.reveal": "在文件夹中显示",
   "library.announcement": "公告",
@@ -753,5 +753,11 @@
   "pet.rps.win": "你出{mine}，我出{hers}，你赢了。",
   "pet.rps.lose": "你出{mine}，我出{hers}，我赢了。",
   "pet.rps.draw": "{mine}对{hers}，平手。",
-  "pet.rps.again": "再来"
+  "pet.rps.again": "再来",
+  "term.title": "学期文件夹",
+  "term.open": "打开学期文件夹",
+  "term.none": "第一次同步之后就会出现。",
+  "term.shortcut": "在桌面放一个快捷方式",
+  "term.shortcutHint": "点进去就是这学期的各门课：课程资料、作业和做好的答案。下学期开始时自动换成新的，旧文件夹留在原处。LINJA 自己的工作文件不放在这里。",
+  "term.error": "文件夹没有更新成功：{detail}"
 }

@@ -65,6 +65,7 @@ def _isolate_user_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for var in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"):
         monkeypatch.setenv(var, str(fake))
     monkeypatch.setenv("LINJA_HOME", str(fake / "linja-home"))
+    monkeypatch.setenv("LINJA_DESKTOP_DIR", "-")  # nor put a shortcut on the real desktop
 
 
 @pytest.fixture(autouse=True)

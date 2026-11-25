@@ -7,17 +7,20 @@ export function OpenFolder({
   kind,
   id,
   area = "folder",
+  path,
   label,
 }: {
-  kind: "assignment" | "course" | "library";
+  kind: "assignment" | "course" | "library" | "term";
   id: number;
   area?: string;
+  /** A file inside the area: its folder opens with the file selected. */
+  path?: string;
   label?: string;
 }) {
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
   const open = () =>
     void api
-      .openFolder(kind, id, area)
+      .openFolder(kind, id, area, path)
       .then(() => setState("done"))
       .catch(() => setState("failed"))
       .finally(() => window.setTimeout(() => setState("idle"), 1800));

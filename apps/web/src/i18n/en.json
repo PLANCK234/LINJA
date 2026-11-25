@@ -359,7 +359,7 @@
   "brief.type.media_recording": "Recording",
   "folder.open": "Open in folder",
   "folder.opened": "Opened",
-  "folder.failed": "Could not open. Make sure you are on this computer",
+  "folder.failed": "Could not open: it is no longer there, or you are not on this computer",
   "library.openAll": "Open the library folder",
   "library.reveal": "Show in folder",
   "library.announcement": "Announcement",
@@ -753,5 +753,11 @@
   "pet.rps.win": "{mine} beats {hers}. You win.",
   "pet.rps.lose": "{hers} beats {mine}. I win.",
   "pet.rps.draw": "{mine} against {hers}: a draw.",
-  "pet.rps.again": "Again"
+  "pet.rps.again": "Again",
+  "term.title": "Semester folder",
+  "term.open": "Open the semester folder",
+  "term.none": "It appears after the first sync.",
+  "term.shortcut": "Shortcut on the desktop",
+  "term.shortcutHint": "Opens this semester's courses: materials, assignments and finished answers. When the next semester starts, LINJA swaps the shortcut; the old folder stays where it is. LINJA's own working files are not shown there.",
+  "term.error": "The folder could not be updated: {detail}"
 }

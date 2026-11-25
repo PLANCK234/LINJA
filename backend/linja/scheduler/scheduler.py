@@ -101,6 +101,7 @@ class Scheduler:
             done += self._watch_drafts(conn, now)
             done += self._weekly(conn, now)
             done += self._tidy_libraries(conn, now)
+            services.refresh_term(self.ctx, conn, now)
         finally:
             conn.close()
         return done

@@ -194,5 +194,12 @@
   "agents.task.translator": "Translating {title}",
   "agents.task.translating": "Translating {course} into the other language",
   "cli.limit.paused": "AI is paused in Settings. Switch it on again on the Usage page.",
-  "cli.limit.daily": "The daily token limit you set has been reached. Change it on the Usage page, or wait until tomorrow."
+  "cli.limit.daily": "The daily token limit you set has been reached. Change it on the Usage page, or wait until tomorrow.",
+  "term.root": "Semesters",
+  "term.assignments": "Assignments",
+  "term.attachments": "Task and attachments",
+  "term.answers": "AI answers",
+  "term.mine": "My version",
+  "term.learn": "Study notes",
+  "term.weekly": "Weekly packs"
 }

@@ -37,7 +37,7 @@ export function ViewerPage() {
 
 function Pane({ tab }: { tab: ViewTab }) {
   const reveal =
-    tab.src.kind === "library" ? <OpenFolder kind="library" id={tab.src.id} /> : <OpenFolder kind="assignment" id={tab.src.id} area={tab.src.area} />;
+    tab.src.kind === "library" ? <OpenFolder kind="library" id={tab.src.id} /> : <OpenFolder kind="assignment" id={tab.src.id} area={tab.src.area} path={tab.src.path} />;
   return (
     <div className="viewer-pane">
       <div className="viewer-bar">

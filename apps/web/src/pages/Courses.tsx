@@ -28,7 +28,10 @@ export function CoursesPage() {
   const openMenu = (course: Course, x: number, y: number) => setMenu({ course, x, y });
   return (
     <div>
-      <h1>{t("courses.title")}</h1>
+      <div className="card-row">
+        <h1>{t("courses.title")}</h1>
+        <OpenFolder kind="term" id={0} label={t("term.open")} />
+      </div>
       <p className="summary">{t("courses.summary")}</p>
       {note && (
         <p className="notice" role="status">
@@ -301,7 +304,7 @@ function LabFolders({
             <span className="muted small lab-names">{group.slice(0, 4).map((f) => f.title).join(" · ")}</span>
             <span className="card-row">
               {missing > 0 && <BulkDownload courseId={courseId} category={category} folder={name} count={missing} />}
-              {local && <OpenFolder kind="library" id={local.id} />}
+              {local && <OpenFolder kind="library" id={local.id} area="top" />}
             </span>
             {/* The Coach's description of a lab that has only code and a README (ARCHITECTURE 9.1). */}
             {(() => {

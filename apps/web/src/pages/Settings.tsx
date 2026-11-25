@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { PetGirl } from "../components/PetGirl";
 import { LangSwitch } from "../components/LangSwitch";
+import { OpenFolder } from "../components/OpenFolder";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
@@ -16,6 +17,7 @@ export function SettingsPage() {
     <div>
       <h1>{t("settings.title")}</h1>
       <p className="muted mono small">{t("settings.workspace", { path: data.workspace })}</p>
+      <TermSection s={data} reload={reload} />
       <LanguageSection s={data} reload={reload} />
       <ProfileSection s={data} reload={reload} />
       <ApiSection reload={reload} />
@@ -25,6 +27,41 @@ export function SettingsPage() {
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
     </div>
+  );
+}
+
+/** The semester folder and its desktop shortcut (REQUIREMENTS §4.7.1). */
+function TermSection({ s, reload }: { s: Settings; reload: () => void }) {
+  const { term } = s;
+  return (
+    <section className="section" aria-labelledby="term">
+      <h2 id="term">{t("term.title")}</h2>
+      <div className="card stack stack-tight">
+        {term.folder ? (
+          <div className="card-row">
+            <span className="stack stack-tight">
+              <span>{term.term}</span>
+              <span className="muted mono small">{term.folder}</span>
+            </span>
+            <OpenFolder kind="term" id={0} label={t("term.open")} />
+          </div>
+        ) : (
+          <p className="muted">{t("term.none")}</p>
+        )}
+        {term.error && <p className="attention">{t("term.error", { detail: term.error })}</p>}
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={term.desktop_shortcut}
+            onChange={() => void api.updateSettings({ desktop_shortcut: !term.desktop_shortcut }).then(reload)}
+          />
+          <span className="stack stack-tight">
+            <span>{t("term.shortcut")}</span>
+            <span className="muted small">{t("term.shortcutHint")}</span>
+          </span>
+        </label>
+      </div>
+    </section>
   );
 }
 

@@ -43,7 +43,7 @@ export function FileView({ src, name, page = 1 }: { src: ViewSource; name: strin
     // The source is identified by its key; a new object for the same file changes nothing.
   }, [key, kind]);
 
-  const reveal = src.kind === "library" ? <OpenFolder kind="library" id={src.id} /> : <OpenFolder kind="assignment" id={src.id} area={src.area} />;
+  const reveal = src.kind === "library" ? <OpenFolder kind="library" id={src.id} /> : <OpenFolder kind="assignment" id={src.id} area={src.area} path={src.path} />;
   if (failed)
     return (
       <div className="file-view-note stack stack-tight">
