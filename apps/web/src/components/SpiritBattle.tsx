@@ -69,7 +69,7 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as Element | null)?.closest("input, textarea")) return;
-      if (shownLast && !over && e.key === "Enter" && !(e.target as Element | null)?.closest("button")) next();
+      if (shownLast && e.key === "Enter" && !(e.target as Element | null)?.closest("button")) next();
       if (shownLast || over || !battle.question) return;
       if (battle.question.kind === "true_false") {
         if (e.key === "t" || e.key === "T") submit("true");
