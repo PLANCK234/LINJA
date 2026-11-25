@@ -80,17 +80,19 @@ function LanguageSection({ s, reload }: { s: Settings; reload: () => void }) {
           <span>{t("settings.showNow")}</span>
           <LangSwitch />
         </div>
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={s.translator.older}
-            onChange={() => void api.updateSettings({ "translator.older": !s.translator.older }).then(reload)}
-          />
-          <span className="stack stack-tight">
-            <span>{t("settings.translateOlder")}</span>
-            <span className="muted small">{t("settings.translateOlderHint")}</span>
-          </span>
-        </label>
+        {s.translator.has_older && (
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={s.translator.older}
+              onChange={() => void api.updateSettings({ "translator.older": !s.translator.older }).then(reload)}
+            />
+            <span className="stack stack-tight">
+              <span>{t("settings.translateOlder")}</span>
+              <span className="muted small">{t("settings.translateOlderHint")}</span>
+            </span>
+          </label>
+        )}
       </div>
     </section>
   );

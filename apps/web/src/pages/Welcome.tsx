@@ -94,10 +94,15 @@ function AiStep({ next }: { next: () => void }) {
         ))}
       </div>
       {usable.length === 0 && <p className="muted">{t("welcome.ai.none")}</p>}
-      <div>
+      <div className="card-row">
         <button className="button button-primary button-large" type="button" disabled={usable.length === 0} onClick={next}>
           {t("welcome.next")}
         </button>
+        {usable.length === 0 && (
+          <button className="button" type="button" onClick={next}>
+            {t("welcome.skip")}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -5036,3 +5036,53 @@ div.course-card.is-dragging {
     animation: none !important;
   }
 }
+
+.explore-around {
+  display: flex;
+  justify-content: space-around;
+}
+
+.explore-around > span {
+  width: 20%;
+}
+
+.dex-item {
+  position: relative;
+}
+
+.dex-no {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+/* ---- getting started (DESIGN 新用户) ---- */
+.getting-started .row {
+  align-items: center;
+}
+
+.start-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.start-mark.is-done {
+  border-color: var(--color-done);
+  color: var(--color-done);
+}
+
+.battle-throws {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.battle-throws .button {
+  flex: 1;
+  justify-content: center;
+}

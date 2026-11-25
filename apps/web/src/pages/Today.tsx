@@ -1,5 +1,6 @@
 import { api } from "../api";
 import { FirstSync } from "../components/FirstSync";
+import { GettingStarted } from "../components/GettingStarted";
 import { StateBadge } from "../components/Status";
 import { GlobalStage } from "../components/AgentStage";
 import { TodoItem } from "../components/TodoItem";
@@ -34,6 +35,7 @@ export function TodayPage() {
       <h1>{t("today.title")}</h1>
       <p className="summary">{summary}</p>
       <UsageBanner />
+      <GettingStarted />
       <FirstSync />
       <UpdateBanner />
       <GlobalStage />

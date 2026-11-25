@@ -760,7 +760,7 @@ export function PetPage() {
         />
         {data.growth.follow !== null && (
           <span className="pet-follower">
-            <Spirit id={data.growth.follow} rank={2} />
+            <Spirit id={data.growth.follow.id} look={data.growth.follow.look} />
           </span>
         )}
       </div>

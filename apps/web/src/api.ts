@@ -82,23 +82,26 @@ export type PetGrowth = {
   learns: Record<string, number>;
   motions: string[];
   memories: { kind: string; at: string; item: string }[];
-  follow: number | null;
+  follow: { id: number; look: number } | null;
 };
 export type PetInteraction = "meet" | "pat" | "highfive" | "rps" | "play" | "dance" | "poke";
 export type PetMoment = { id: number; moment: string } & Record<string, unknown>;
 
 /** Spirits and challenges (ARCHITECTURE §13.1). */
-export type SpiritView = { id: number; rank: number; state: "unknown" | "met" | "friend" | "mastered"; wins: number; title?: string; tr?: { title: string; body: string } | null };
-export type SpiritPlace = { id: number; title: string; total: number; met: number; friends: number; mastered: number };
+export type SpiritView = { id: number; look: number; rarity: 1 | 2 | 3; state: "unknown" | "met" | "friend" | "mastered"; wins: number };
+export type SpiritPlace = { id: number; title: string; points: number; around: number[] };
 export type Spirits = {
-  regions: { id: number; code: string; name: string; units: SpiritPlace[] }[];
-  courses: { id: number; code: string; name: string; spirits: SpiritView[] }[];
+  meadow: { open: boolean; around: number[] };
+  courses: { id: number; code: string; name: string; units: SpiritPlace[] }[];
+  spirits: SpiritView[];
 };
+export type Throw = "rock" | "scissors" | "paper";
 export type Battle = {
   id: number;
-  course_id: number;
+  course_id: number | null;
+  game: "study" | "meadow";
   status: "open" | "won" | "lost" | "left";
-  spirit: { id: number; title: string; tr?: { title: string } | null; rank: number; friend: boolean; mastered: boolean; wins: number };
+  spirit: SpiritView;
   hearts: number;
   hearts_full: number;
   foe: number;
@@ -106,7 +109,7 @@ export type Battle = {
   combo: number;
   left: number;
   question: Question | null;
-  last?: { correct: boolean; hit: number; given: string; question: Question };
+  last?: { correct: boolean | null; hit: number; given: string; theirs?: Throw; question: Question | null };
   won?: { friend?: boolean; mastered?: boolean; counted?: boolean };
 };
 
@@ -152,7 +155,7 @@ export type Settings = {
   pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: "berry" | "tide"; sound: boolean; volume: number };
   executor: { parallel_runs: number };
   ui: { language: Lang; default_language: Lang };
-  translator: { older: boolean };
+  translator: { older: boolean; has_older: boolean };
 };
 
 export type SyncStatus = {
@@ -668,7 +671,7 @@ export const api = {
   petMotions: (ids: string[]) => call<{ fresh: string[] }>("POST", "/api/pet/growth/motions", { ids }),
   petSpirits: () => call<Spirits>("GET", "/api/pet/spirits"),
   petFollow: (spirit: number | null) => call<PetGrowth>("POST", "/api/pet/spirits/follow", { spirit }),
-  petBattle: (courseId: number, unitId: number | null) => call<Battle>("POST", "/api/pet/battles", { course_id: courseId, unit_id: unitId }),
+  petBattle: (courseId: number | null, unitId: number | null) => call<Battle>("POST", "/api/pet/battles", { course_id: courseId, unit_id: unitId }),
   petBattleView: (id: number) => call<Battle>("GET", `/api/pet/battles/${id}`),
   petBattleAnswer: (id: number, answer: string, seconds: number) => call<Battle>("POST", `/api/pet/battles/${id}/answer`, { answer, seconds }),
   petBattleLeave: (id: number) => call<{ left: number }>("POST", `/api/pet/battles/${id}/leave`),

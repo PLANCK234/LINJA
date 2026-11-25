@@ -645,6 +645,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
     conn = ctx.connect()
     try:
         lost = canvas_session.lost_since(conn) is not None
+        has_older = translate.has_older(conn, cfg.ui.chinese_since)
     finally:
         conn.close()
     return {
@@ -689,7 +690,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
         },
         "executor": {"parallel_runs": cfg.executor.parallel_runs},
         "ui": {"language": cfg.ui.language, "default_language": cfg.ui.default_language},
-        "translator": {"older": cfg.translator.older},
+        "translator": {"older": cfg.translator.older, "has_older": has_older},
     }
 
 
@@ -1839,7 +1840,9 @@ def pet_battle_answer(
 
     result: dict[str, Any] = pet_do(lambda: pet_spirits.answer(conn, battle_id, given, seconds=seconds))
     # A wrong answer gets the Coach's analysis, like everywhere else.
-    start_check(ctx, int(conn.execute("SELECT practice_id FROM pet_battle WHERE id = ?", (battle_id,)).fetchone()[0]))
+    pid = conn.execute("SELECT practice_id FROM pet_battle WHERE id = ?", (battle_id,)).fetchone()[0]
+    if pid is not None:
+        start_check(ctx, int(pid))
     return result
 
 

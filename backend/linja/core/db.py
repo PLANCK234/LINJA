@@ -590,9 +590,47 @@ CREATE TABLE pet_battle (
 )
 """
 
+# v18: spirits no longer belong to a knowledge point: 64 kinds, the same for every student,
+# found anywhere (REQUIREMENTS 知灵). Friends made under v17 stay friends.
+SCHEMA_V18 = """
+CREATE TABLE pet_spirit_new (
+    species INTEGER PRIMARY KEY,
+    look INTEGER NOT NULL,
+    met_at TEXT NOT NULL,
+    last_at TEXT NOT NULL,
+    wins INTEGER NOT NULL DEFAULT 0,
+    befriended_at TEXT,
+    mastered_at TEXT
+);
+INSERT OR IGNORE INTO pet_spirit_new (species, look, met_at, last_at, wins, befriended_at, mastered_at)
+    SELECT point_id % 64 + 1, point_id, met_at, last_at, wins, befriended_at, mastered_at
+    FROM pet_spirit ORDER BY mastered_at IS NULL, befriended_at IS NULL, met_at;
+DROP TABLE pet_spirit;
+ALTER TABLE pet_spirit_new RENAME TO pet_spirit;
+UPDATE pet_ledger SET item = CAST(CAST(item AS INTEGER) % 64 + 1 AS TEXT) WHERE kind IN ('friend', 'master');
+DELETE FROM pet_state WHERE key = 'follow';
+DROP TABLE pet_battle;
+CREATE TABLE pet_battle (
+    id INTEGER PRIMARY KEY,
+    species INTEGER NOT NULL,
+    course_id INTEGER,
+    practice_id INTEGER,
+    questions_json TEXT NOT NULL DEFAULT '[]',
+    step INTEGER NOT NULL,
+    hearts INTEGER NOT NULL,
+    foe INTEGER NOT NULL,
+    foe_full INTEGER NOT NULL,
+    combo INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
+    SCHEMA_V18,
 ]  # fmt: skip
 
 

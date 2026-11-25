@@ -1,5 +1,5 @@
-/* How a knowledge point's spirit looks (DESIGN §6 知灵): worked out from its number alone, so it is
- * the same everywhere and nothing is stored or downloaded. Paths in a 120 x 120 space. */
+/* How a spirit looks (DESIGN §6 知灵): the kind (1..64) gives its body and what is on its head, the
+ * individual's own number everything else. Nothing is downloaded. Paths in a 120 x 120 space. */
 
 export type SpiritLook = {
   hue: number; // 1..10, a token
@@ -17,9 +17,14 @@ export type SpiritLook = {
 
 export const HUES = 10;
 
-export function lookOf(id: number, rank: number): SpiritLook {
-  // Mixed well, so that neighbours in a course do not look alike.
-  let x = (id * 2654435761 + 1013904223) >>> 0;
+/** The two words of a kind's name (i18n spirit.top.*, spirit.body.*). */
+export function kindOf(species: number): { body: number; top: number } {
+  return { body: Math.floor((species - 1) / 8) % 8, top: (species - 1) % 8 };
+}
+
+export function lookOf(species: number, look: number): SpiritLook {
+  const kind = kindOf(species);
+  let x = (Math.imul(look, 2654435761) + Math.imul(species, 1013904223) + 12345) >>> 0;
   const next = (n: number): number => {
     x = (x ^ (x << 13)) >>> 0;
     x = (x ^ (x >>> 17)) >>> 0;
@@ -30,13 +35,13 @@ export function lookOf(id: number, rank: number): SpiritLook {
   return {
     hue,
     belly: ((hue + 1 + next(HUES - 3)) % HUES) + 1,
-    body: next(BODIES.length),
-    top: next(8),
+    body: kind.body,
+    top: kind.top,
     limbs: next(4),
     eyes: next(5),
     mouth: next(4),
     mark: next(6),
-    ring: rank >= 3 && next(3) === 0,
+    ring: next(12) === 0,
     wide: 0.9 + next(23) / 100,
     delay: next(30) / 10,
   };

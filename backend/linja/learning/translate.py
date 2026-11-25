@@ -296,6 +296,16 @@ class Gate:
         return target == "zh" or self.older or bool(self.chinese_since and written >= self.chinese_since)
 
 
+def has_older(conn: sqlite3.Connection, chinese_since: str) -> bool:
+    """Chinese content from before Chinese became the default language: the setting about it
+    means nothing to a student who has none."""
+    rows = conn.execute(
+        "SELECT title AS text FROM knowledge_point WHERE ? = '' OR updated_at < ? ORDER BY id LIMIT 200",
+        (chinese_since, chinese_since),
+    )
+    return any(language_of(r["text"]) == "zh" for r in rows)
+
+
 def _missing(
     conn: sqlite3.Connection, entity: str, sources: list[Source], gate: Gate, limit: int
 ) -> tuple[str, list[tuple[int, dict[str, Any]]]]:

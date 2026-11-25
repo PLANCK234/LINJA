@@ -327,7 +327,10 @@ def emotion(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- quests
 
-QUESTS: dict[str, int] = {"answer": 8, "correct": 6, "review": 3, "streak": 5, "battle": 1, "care": 2, "fresh": 5}
+QUESTS: dict[str, int] = {
+    "answer": 8, "correct": 6, "review": 3, "streak": 5, "battle": 1, "care": 2, "fresh": 5, "show": 3, "meadow": 1,
+}  # fmt: skip
+PLAY_QUESTS = ("care", "show", "meadow")  # no study in them
 
 
 def quests(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
@@ -337,12 +340,18 @@ def quests(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     day = _day(now)
     start = _day_start(now)
     kept = _stored(conn, "quests", {})
-    if kept.get("day") != day:  # chosen once a day: a task does not change while it is being done
-        pool = ["correct", "streak", "fresh"]
-        if conn.execute("SELECT 1 FROM question WHERE retired = 0 LIMIT 1").fetchone():
-            pool.insert(0, "battle")
-        first = "review" if len(practice._due_reviews(conn, now, None)) >= QUESTS["review"] else "answer"
-        kept = {"day": day, "ids": [first, pool[int(day.replace("-", "")) % len(pool)], "care"]}
+    can_study = conn.execute("SELECT 1 FROM question WHERE retired = 0 LIMIT 1").fetchone() is not None
+    # Chosen once a day: a task does not change while it is being done. Only the first questions
+    # ever bring the study tasks at once.
+    if kept.get("day") != day or kept.get("study") != can_study:
+        number = int(day.replace("-", ""))
+        if can_study:
+            pool = ["battle", "correct", "streak", "fresh"]
+            first = "review" if len(practice._due_reviews(conn, now, None)) >= QUESTS["review"] else "answer"
+            ids = [first, pool[number % len(pool)], "care"]
+        else:  # just installed, or no course has questions yet
+            ids = ["care", "show", "meadow"]
+        kept = {"day": day, "study": can_study, "ids": ids}
         _store(conn, "quests", kept)
     chosen = [q for q in kept.get("ids", []) if q in QUESTS]
 
@@ -362,10 +371,18 @@ def quests(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
         ),
         "review": count("SELECT COUNT(*) FROM pet_ledger WHERE kind = 'review' AND at >= ?", start),
         "streak": best,
-        "battle": count("SELECT COUNT(*) FROM pet_battle WHERE status = 'won' AND finished_at >= ?", start),
+        "battle": count(
+            "SELECT COUNT(*) FROM pet_battle WHERE course_id IS NOT NULL AND status = 'won' AND finished_at >= ?", start
+        ),
         "care": count(
             "SELECT COUNT(*) FROM pet_ledger WHERE at >= ? AND "
             "(kind = 'snack' OR (kind = 'interaction' AND item IN ('pat', 'highfive', 'rps')))",
+            start,
+        ),
+        "show": count("SELECT COUNT(*) FROM pet_motion WHERE first_at >= ?", start),
+        "meadow": count(
+            "SELECT COUNT(*) FROM pet_battle WHERE course_id IS NULL AND status IN ('won', 'lost') "
+            "AND finished_at >= ?",
             start,
         ),
         "fresh": count("SELECT COUNT(*) FROM pet_ledger WHERE kind = 'study' AND at >= ?", start),
@@ -391,8 +408,8 @@ def settle_quests(conn: sqlite3.Connection, now: datetime) -> None:
     for q in quests(conn, now):
         if not q["done"] or q["paid"]:
             continue
-        # Looking after her is not study: it brings a snack, no experience and no star.
-        care = q["id"] == "care"
+        # Looking after her and playing are not study: a snack, no experience and no star.
+        care = q["id"] in PLAY_QUESTS
         key = f"quest:{day}:{q['id']}"
         if add(conn, key, "quest", now, item=q["id"], xp=0 if care else 25, bond=2, stars=0 if care else 1):
             if care:
@@ -550,6 +567,7 @@ def saw_motions(conn: sqlite3.Connection, ids: list[str], now: datetime | None =
         else:
             conn.execute("UPDATE pet_motion SET n = n + 1 WHERE id = ?", (m,))
     if fresh:
+        settle_quests(conn, now)
         _changed(conn)
     return fresh
 
@@ -626,7 +644,6 @@ def view(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any
             "ORDER BY at DESC, rowid DESC LIMIT 60"
         )
     ]
-    follow = _stored(conn, "follow", None)
     return {
         "level": level,
         "xp": inside,
@@ -650,8 +667,14 @@ def view(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any
         "learns": {m: n for n, m in LEARNED.items()},
         "motions": [r[0] for r in conn.execute("SELECT id FROM pet_motion ORDER BY first_at, id")],
         "memories": memories,
-        "follow": follow if isinstance(follow, int) else None,
+        "follow": _follower(conn),
     }
+
+
+def _follower(conn: sqlite3.Connection) -> dict[str, int] | None:
+    species = _stored(conn, "follow", None)
+    row = conn.execute("SELECT species, look FROM pet_spirit WHERE species = ?", (species,)).fetchone()
+    return {"id": int(row["species"]), "look": int(row["look"])} if row is not None else None
 
 
 def _days_in_a_row(days: set[str], now: datetime) -> int:

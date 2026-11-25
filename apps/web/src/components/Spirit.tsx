@@ -1,13 +1,19 @@
 import { useId } from "react";
-import { BODIES, lookOf } from "../spiritArt";
+import { t } from "../i18n";
+import { BODIES, kindOf, lookOf } from "../spiritArt";
 
 /* A spirit (DESIGN §6 知灵). Not met yet, it is only its shape. */
 
 export type SpiritState = "unknown" | "met" | "friend" | "mastered";
 
-export function Spirit({ id, rank, state = "friend", mood = "" }: { id: number; rank: number; state?: SpiritState; mood?: "" | "hit" | "attack" | "happy" | "faint" }) {
+export function spiritName(species: number): string {
+  const k = kindOf(species);
+  return t("spirit.name", { top: t(`spirit.top.${k.top}`), body: t(`spirit.body.${k.body}`) });
+}
+
+export function Spirit({ id, look, state = "friend", mood = "" }: { id: number; look: number; state?: SpiritState; mood?: "" | "hit" | "attack" | "happy" | "faint" }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const L = lookOf(id, rank);
+  const L = lookOf(id, look);
   const B = BODIES[L.body]!;
   const e = B.half * 0.48;
   const fy = B.face;

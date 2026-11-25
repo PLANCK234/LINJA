@@ -1,20 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Battle, type PetGrowth } from "../api";
-import { lang, t } from "../i18n";
+import { api, type Battle, type PetGrowth, type Throw } from "../api";
+import { t } from "../i18n";
 import { useActor, useBlink } from "../petActor";
 import { FillStem } from "../pages/Practice";
 import { questionShown } from "../question";
 import { PetGirl, type Character } from "./PetGirl";
 import { asMath, Rich, RichInline } from "./Rich";
-import { Spirit } from "./Spirit";
+import { Spirit, spiritName } from "./Spirit";
 
 /* A challenge (DESIGN §6 挑战画面): her on the left, the spirit on the right, one question at a time.
  * The backend keeps score; this shows it. Keys: 1-4, t / f, Enter. */
-
-export function spiritTitle(s: { title?: string; tr?: { title: string; lang?: string } | null }): string {
-  const tr = s.tr as { title: string; lang?: string } | null | undefined;
-  return (tr && (tr.lang === undefined || tr.lang === lang()) ? tr.title : s.title) ?? "";
-}
 
 export function SpiritBattle({ start, growth, character, onMore, onBack }: { start: Battle; growth: PetGrowth; character: Character; onMore: () => void; onBack: () => void }) {
   const [battle, setBattle] = useState(start);
@@ -27,7 +22,9 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
   const { act, answer: react } = useActor(growth, character, false);
   const blink = useBlink();
   const name = t(`petSettings.character.${character}`);
-  const title = spiritTitle(battle.spirit);
+  const title = spiritName(battle.spirit.id);
+  const met = useRef(start.spirit.state).current; // as they met
+  const meadow = battle.game === "meadow";
   const q = shownLast ? (battle.last?.question ?? null) : battle.question;
   const over = battle.status !== "open";
 
@@ -36,7 +33,7 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
   }, [react]);
 
   const submit = (given: string) => {
-    if (busy || shownLast || over || !battle.question) return;
+    if (busy || (shownLast && !meadow) || over || (!meadow && !battle.question)) return;
     setBusy(true);
     setNote(null);
     api
@@ -44,8 +41,8 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
       .then((b) => {
         setBattle(b);
         setShownLast(true);
-        react(b.last?.correct ? "on:battle_hit" : "on:battle_hurt");
-        setMood(b.last?.correct ? "hit" : "attack");
+        if (b.last?.correct !== null) react(b.last?.correct ? "on:battle_hit" : "on:battle_hurt");
+        setMood(b.last?.correct ? "hit" : b.last?.correct === null ? "" : "attack");
         if (b.status !== "open")
           window.setTimeout(() => {
             react(b.status === "won" ? (b.won?.mastered ? "on:spirit_master" : b.won?.friend ? "on:spirit_friend" : "on:battle_won") : "on:battle_lost");
@@ -104,26 +101,35 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
             ))}
           </div>
           <div className="battle-spirit">
-            <Spirit id={battle.spirit.id} rank={battle.spirit.rank} state={battle.spirit.mastered ? "mastered" : "friend"} mood={mood} />
+            <Spirit id={battle.spirit.id} look={battle.spirit.look} state={battle.spirit.state === "mastered" ? "mastered" : "friend"} mood={mood} />
           </div>
-          <span className="small clip-2">
-            <RichInline text={title} />
-          </span>
+          <span className="small">{title}</span>
         </div>
       </div>
 
       <p className="battle-say" role="status">
         {over && !shownLast
           ? ending(battle, title)
-          : last
+          : last && meadow
+            ? t(`companion.meadow.${last.correct === null ? "draw" : last.correct ? "win" : "lose"}`, { mine: t(`pet.rps.${HAND[last.given as Throw]}`), theirs: t(`pet.rps.${HAND[last.theirs ?? "rock"]}`), title })
+            : last
             ? last.correct
               ? t(last.hit > 1 ? "companion.battle.hit2" : "companion.battle.hit")
               : <RichInline text={t("companion.battle.hurt", { answer: q?.kind === "fill" ? asMath(shown?.shownAnswer ?? "") : label(q?.answer ?? "") })} />
             : battle.combo >= 2
               ? t("companion.battle.combo", { n: battle.combo })
-              : <RichInline text={t(battle.spirit.friend ? "companion.battle.again" : "companion.battle.met", { title })} />}
+              : t(met === "friend" || met === "mastered" ? "companion.battle.again" : "companion.battle.met", { title })}
       </p>
 
+      {meadow && !over && (
+        <div className="battle-throws" role="group" aria-label={t("pet.rps.choose")}>
+          {(["rock", "scissors", "paper"] as const).map((x) => (
+            <button key={x} className="button button-large" type="button" disabled={busy} onClick={() => submit(x)}>
+              {t(`pet.rps.${HAND[x]}`)}
+            </button>
+          ))}
+        </div>
+      )}
       {q && shown && (!over || shownLast) && (
         <div className="battle-question">
           {q.kind === "fill" && !last ? (
@@ -161,15 +167,17 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
             </button>
           ) : (
             <>
-              <button className="button button-primary" type="button" autoFocus onClick={onMore}>
-                {t("companion.battle.more")}
-              </button>
+              {!meadow && (
+                <button className="button button-primary" type="button" autoFocus onClick={onMore}>
+                  {t("companion.battle.more")}
+                </button>
+              )}
               <button className="button" type="button" onClick={onBack}>
                 {t("companion.battle.back")}
               </button>
             </>
           )
-        ) : last ? (
+        ) : last && !meadow ? (
           <button className="button button-primary" type="button" autoFocus onClick={next}>
             {t("companion.battle.next")}
           </button>
@@ -195,12 +203,15 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
   );
 }
 
+/** The hands' names are the pet's own (petGestures.ts). */
+const HAND: Record<Throw, string> = { rock: "rock", scissors: "scissors", paper: "paperhand" };
+
 function ending(b: Battle, title: string): string {
-  if (b.status === "lost") return t("companion.battle.lost");
+  if (b.status === "lost") return t(b.game === "meadow" ? "companion.meadow.lost" : "companion.battle.lost");
   if (b.status === "left") return t("companion.battle.left");
   if (b.won?.mastered) return t("companion.battle.won.mastered", { title });
   if (b.won?.friend) return t("companion.battle.won.friend", { title });
-  if (b.won?.counted && !b.spirit.mastered) return t("companion.battle.won.counted", { n: b.spirit.wins });
+  if (b.won?.counted && b.spirit.state !== "mastered") return t("companion.battle.won.counted", { n: b.spirit.wins });
   return t("companion.battle.won.plain");
 }
 

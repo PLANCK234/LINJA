@@ -429,3 +429,17 @@ def test_the_executor_paces_failures(ctx: services.Context, monkeypatch: pytest.
     fake.fail = False
     assert ex._translate_content(conn) is not None
     conn.close()
+
+
+def test_earlier_chinese_content_is_only_asked_about_when_there_is_some(conn: sqlite3.Connection) -> None:
+    assert not translate.has_older(conn, "")
+    conn.execute(
+        "INSERT INTO course (source, external_id, name, code, term, dir) VALUES ('canvas', '1', 'n', 'c', 't', 'd')"
+    )
+    for title, at in (("Sorting", "2026-01-01"), ("排序算法的稳定性与复杂度", "2026-06-01")):
+        conn.execute(
+            "INSERT INTO knowledge_point (course_id, title, body, created_at, updated_at) VALUES (1, ?, 'b', ?, ?)",
+            (title, at, at),
+        )
+    assert translate.has_older(conn, "") and translate.has_older(conn, "2026-07-01")
+    assert not translate.has_older(conn, "2026-03-01")

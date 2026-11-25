@@ -134,7 +134,7 @@ class FollowBody(BaseModel):
 
 
 class BattleBody(BaseModel):
-    course_id: int
+    course_id: int | None = None  # None: the meadow
     unit_id: int | None = None
 
 
@@ -740,7 +740,7 @@ def create_app(
 
     @app.get("/api/pet/spirits", dependencies=[Auth])
     def spirits(c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        return {"regions": pet_spirits.regions(c), "courses": pet_spirits.collection(c)}
+        return pet_spirits.overview(c)
 
     @app.post("/api/pet/spirits/follow", dependencies=[Auth])
     def spirit_follow(body: FollowBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
@@ -749,7 +749,7 @@ def create_app(
 
     @app.post("/api/pet/battles", dependencies=[Auth])
     def battle_start(body: BattleBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        return _call(lambda: services.pet_do(lambda: pet_spirits.encounter(c, body.course_id, body.unit_id)))  # type: ignore[no-any-return]
+        return _call(lambda: services.pet_do(lambda: pet_spirits.start(c, body.course_id, body.unit_id)))  # type: ignore[no-any-return]
 
     @app.get("/api/pet/battles/{battle_id}", dependencies=[Auth])
     def battle_view(battle_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:

@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, type Battle, type PetGrowth, type SpiritView } from "../api";
+import { api, type Battle, type PetGrowth } from "../api";
 import { PetGirl, type Character } from "../components/PetGirl";
-import { RichInline } from "../components/Rich";
-import { Spirit } from "../components/Spirit";
-import { SpiritBattle, spiritTitle } from "../components/SpiritBattle";
+import { Spirit, spiritName } from "../components/Spirit";
+import { SpiritBattle } from "../components/SpiritBattle";
 import { Wear } from "../components/Wear";
 import { localTime, t } from "../i18n";
 import { useActor, useBlink } from "../petActor";
@@ -105,7 +104,7 @@ function Bar({ value, of, label, tone = "" }: { value: number; of: number; label
 function Home({ growth, character, attempt }: { growth: PetGrowth; character: Character; attempt: Attempt }) {
   const { act, answer, perform } = useActor(growth, character);
   const blink = useBlink();
-  const follower = useFollower(growth.follow);
+  const follower = growth.follow;
   const top = Math.max(60, ...ATTRS.map((a) => growth.attrs[a]));
   const after = (what: () => Promise<unknown>, cue: string) => {
     void attempt(what).then((ok) => {
@@ -122,7 +121,7 @@ function Home({ growth, character, attempt }: { growth: PetGrowth; character: Ch
           <PetGirl character={character} motion={act?.id ?? null} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={growth.wearing} />
           {follower && (
             <span className="companion-follower">
-              <Spirit id={follower.id} rank={follower.rank} state={follower.state} />
+              <Spirit id={follower.id} look={follower.look} />
             </span>
           )}
         </div>
@@ -291,20 +290,14 @@ function Snack({ id }: { id: string }) {
   );
 }
 
-function useFollower(id: number | null): SpiritView | null {
-  const { data } = useData(api.petSpirits, []);
-  if (id === null || !data) return null;
-  return data.courses.flatMap((c) => c.spirits).find((s) => s.id === id) ?? null;
-}
-
 // ------------------------------------------------------------------------------- explore
 
 function Explore({ growth, character, attempt }: { growth: PetGrowth; character: Character; attempt: Attempt }) {
   const { data, reload } = useData(api.petSpirits, []);
-  const [battle, setBattle] = useState<{ battle: Battle; course: number; unit: number | null } | null>(null);
+  const [battle, setBattle] = useState<{ battle: Battle; course: number | null; unit: number | null } | null>(null);
   const [busy, setBusy] = useState(false);
   if (!data) return null;
-  const go = (course: number, unit: number | null) => {
+  const go = (course: number | null, unit: number | null) => {
     setBusy(true);
     void attempt(async () => {
       const b = await api.petBattle(course, unit);
@@ -325,27 +318,46 @@ function Explore({ growth, character, attempt }: { growth: PetGrowth; character:
         }}
       />
     );
-  if (!data.regions.length) return <p className="muted">{t("companion.explore.empty")}</p>;
+  const known = new Map(data.spirits.map((s) => [s.id, s]));
+  const around = (ids: number[]) => (
+    <span className="explore-around">
+      {ids.slice(0, 4).map((id) => {
+        const s = known.get(id)!;
+        return (
+          <span key={id}>
+            <Spirit id={id} look={s.look} state={s.state} />
+          </span>
+        );
+      })}
+    </span>
+  );
   return (
     <>
       <p className="muted">{t("companion.explore.hint")}</p>
-      {data.regions.map((r) => (
-        <section className="section" key={r.id}>
-          <h2>{r.code || r.name}</h2>
+      <section className="section">
+        <h2>{t("companion.meadow.title")}</h2>
+        <div className="explore-grid">
+          <button className="card explore-place" type="button" disabled={busy || !data.meadow.open} onClick={() => go(null, null)}>
+            {around(data.meadow.around)}
+            <span>{t(data.meadow.open ? "companion.meadow.hint" : "companion.meadow.closed")}</span>
+          </button>
+        </div>
+      </section>
+      {data.courses.map((c) => (
+        <section className="section" key={c.id}>
+          <h2>{c.code || c.name}</h2>
           <div className="explore-grid">
-            {r.units.map((u) => (
-              <button key={u.id} className="card explore-place" type="button" disabled={busy} onClick={() => go(r.id, u.id)}>
+            {c.units.map((u) => (
+              <button key={u.id} className="card explore-place" type="button" disabled={busy} onClick={() => go(c.id, u.id)}>
+                {around(u.around)}
                 <strong className="clip-2">{u.title || t("companion.explore.loose")}</strong>
-                <Bar value={u.friends} of={u.total} label={t("companion.explore.place", { friends: u.friends, total: u.total })} />
-                <span className="muted small">
-                  {t("companion.explore.place", { friends: u.friends, total: u.total })}
-                  {u.mastered ? ` · ${t("companion.explore.mastered", { n: u.mastered })}` : ""}
-                </span>
+                <span className="muted small">{t("companion.explore.points", { n: u.points })}</span>
               </button>
             ))}
           </div>
         </section>
       ))}
+      {!data.courses.length && <p className="muted">{t("companion.explore.empty")}</p>}
     </>
   );
 }
@@ -368,33 +380,32 @@ function Dex({ growth, character, attempt }: { growth: PetGrowth; character: Cha
       </div>
       {what === "motions" ? (
         <Motions growth={growth} character={character} />
-      ) : !data?.courses.length ? (
-        <p className="muted section">{t("companion.explore.empty")}</p>
       ) : (
-        data.courses.map((c) => (
-          <section className="section" key={c.id}>
+        data && (
+          <section className="section">
             <h2>
-              {c.code || c.name}{" "}
+              {t("companion.dex.spirits")}{" "}
               <span className="muted small">
-                {t("companion.dex.count", { have: c.spirits.filter((s) => s.state === "friend" || s.state === "mastered").length, all: c.spirits.length })}
+                {t("companion.dex.count", { have: data.spirits.filter((s) => s.state === "friend" || s.state === "mastered").length, all: data.spirits.length })}
               </span>
             </h2>
             <ul className="dex-grid">
-              {c.spirits.map((s) => (
+              {data.spirits.map((s) => (
                 <li key={s.id} className={`card dex-item is-${s.state}`}>
-                  <Spirit id={s.id} rank={s.rank} state={s.state} />
-                  <span className="small clip-2">{s.state === "unknown" ? t("companion.dex.unknown") : <RichInline text={spiritTitle(s)} />}</span>
-                  {s.state !== "unknown" && <span className="muted small">{t(`companion.dex.state.${s.state}`)}</span>}
+                  <span className="dex-no mono small">{String(s.id).padStart(2, "0")}</span>
+                  <Spirit id={s.id} look={s.look} state={s.state} />
+                  <span className="small">{s.state === "unknown" ? t("companion.dex.unknown") : spiritName(s.id)}</span>
+                  <span className="muted small">{s.state === "unknown" ? t(`companion.dex.rarity.${s.rarity}`) : t(`companion.dex.state.${s.state}`)}</span>
                   {(s.state === "friend" || s.state === "mastered") && (
-                    <button className="button" type="button" aria-pressed={growth.follow === s.id} onClick={() => void attempt(() => api.petFollow(growth.follow === s.id ? null : s.id))}>
-                      {t(growth.follow === s.id ? "companion.dex.unfollow" : "companion.dex.follow")}
+                    <button className="button" type="button" aria-pressed={growth.follow?.id === s.id} onClick={() => void attempt(() => api.petFollow(growth.follow?.id === s.id ? null : s.id))}>
+                      {t(growth.follow?.id === s.id ? "companion.dex.unfollow" : "companion.dex.follow")}
                     </button>
                   )}
                 </li>
               ))}
             </ul>
           </section>
-        ))
+        )
       )}
     </>
   );
@@ -468,8 +479,6 @@ function questText(id: string, n: number): string {
 }
 
 function Diary({ growth }: { growth: PetGrowth }) {
-  const { data } = useData(api.petSpirits, []);
-  const titles = new Map(data?.courses.flatMap((c) => c.spirits).map((s) => [String(s.id), spiritTitle(s)]));
   return (
     <>
       <section className="section">
@@ -481,7 +490,7 @@ function Diary({ growth }: { growth: PetGrowth }) {
                 <span>{questText(q.id, q.need)}</span>
                 <Bar value={q.have} of={q.need} label={`${q.have} / ${q.need}`} />
               </div>
-              <span className="row-end muted small">{q.paid ? t("companion.quest.paid") : `${q.have} / ${q.need} · ${t(q.id === "care" ? "companion.quest.rewardCare" : "companion.quest.reward")}`}</span>
+              <span className="row-end muted small">{q.paid ? t("companion.quest.paid") : `${q.have} / ${q.need} · ${t(["care", "show", "meadow"].includes(q.id) ? "companion.quest.rewardCare" : "companion.quest.reward")}`}</span>
             </li>
           ))}
         </ul>
@@ -493,9 +502,7 @@ function Diary({ growth }: { growth: PetGrowth }) {
           <ul className="group">
             {growth.memories.map((m, i) => (
               <li className="row" key={`${m.kind}:${m.item}:${i}`}>
-                <span className="row-main">
-                  <RichInline text={t(`companion.memory.${m.kind}`, { item: m.item, title: titles.get(m.item) ?? t("companion.spirit") })} />
-                </span>
+                <span className="row-main">{t(`companion.memory.${m.kind}`, { item: m.item, title: m.kind === "friend" || m.kind === "master" ? spiritName(Number(m.item)) : "" })}</span>
                 <time className="row-meta" dateTime={m.at}>
                   {localTime(m.at)}
                 </time>
