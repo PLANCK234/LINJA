@@ -26,7 +26,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from linja import __version__, services
+from linja import __version__, services, updates
 from linja.core.db import record_event
 from linja.i18n import set_language
 from linja.scheduler.executor import Executor
@@ -340,6 +340,16 @@ def create_app(
         except Exception as err:
             raise translate(err) from err
         return rep.__dict__
+
+    @app.get("/api/update", dependencies=[Auth])
+    def update(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return updates.view(c)
+
+    @app.post("/api/system/update", dependencies=[Auth])
+    def system_update(body: dict[str, Any], c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        """The shell's word about new versions (ARCHITECTURE §14.1)."""
+        _call(lambda: services.report_update(c, body))
+        return {"ok": True}
 
     @app.get("/api/sync/status", dependencies=[Auth])
     def sync_status(c: sqlite3.Connection = Conn) -> dict[str, Any]:

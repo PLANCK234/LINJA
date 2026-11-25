@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -274,8 +275,14 @@ def test_a_killed_holder_releases_the_lock(tmp_path) -> None:
     finally:
         holder.kill()
         holder.wait()
-    with FileLock(lock):
-        pass
+    # In a Windows venv python.exe is a launcher; the interpreter it started ends a moment later.
+    for attempt in range(50):
+        try:
+            with FileLock(lock):
+                break
+        except LockBusy:
+            assert attempt < 49, "the lock outlived its holder"
+            time.sleep(0.1)
 
 
 def test_parallel_runs_take_different_solver_folders(tmp_path) -> None:

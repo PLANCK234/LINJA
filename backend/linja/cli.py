@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sqlite3
 import sys
 from datetime import datetime
@@ -315,7 +316,6 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 def cmd_serve(args: argparse.Namespace) -> int:
     """`linja serve`: the backend on its own, no desktop shell needed (ARCHITECTURE §1, §13)."""
     import json
-    import os
     import secrets as pysecrets
 
     import uvicorn
@@ -323,6 +323,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from linja.api.app import create_app
     from linja.services import default_context
 
+    if os.environ.get("LINJA_PACKAGED") and sys.platform != "win32":
+        _login_shell_path()
     env_token = os.environ.get("LINJA_API_TOKEN")
     if args.host not in LOOPBACK and not env_token:
         # §13: listening beyond this machine requires an explicitly configured token.
@@ -346,6 +348,26 @@ def cmd_serve(args: argparse.Namespace) -> int:
     finally:
         info.unlink(missing_ok=True)
     return 0
+
+
+def _login_shell_path() -> None:
+    """A program started from the Dock or a menu has not read the student's shell profile,
+    so `codex` and the like would not be found (ARCHITECTURE §14.1)."""
+    import subprocess
+
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    mark = "LINJA_PATH="  # profiles print greetings
+    try:
+        out = subprocess.run(
+            [shell, "-ilc", f'printf "\\n{mark}%s\\n" "$PATH"'],
+            capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL, check=False,
+        ).stdout  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    found = [line.removeprefix(mark) for line in out.splitlines() if line.startswith(mark)]
+    if found and found[-1].strip():
+        parts = [*found[-1].split(os.pathsep), *os.environ.get("PATH", "").split(os.pathsep)]
+        os.environ["PATH"] = os.pathsep.join(dict.fromkeys(p for p in parts if p))
 
 
 def cmd_dashboard(args: argparse.Namespace) -> int:

@@ -1,6 +1,6 @@
 //! Starts and guards the backend (ARCHITECTURE §14). The backend stays independent
 //! (rule 8): the shell attaches to one that is already running, and otherwise starts
-//! `uv run linja serve` and restarts it if it dies.
+//! its own (runtime.rs) and restarts it if it dies.
 
 use std::{
     fs::OpenOptions,
@@ -14,7 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::local_http::{self, Endpoint};
+use crate::{
+    local_http::{self, Endpoint},
+    runtime::{Launch, hide_console},
+};
 
 pub const PORT: u16 = 8765;
 const MAX_RESTARTS: u32 = 5;
@@ -58,7 +61,7 @@ impl Supervisor {
         }
     }
 
-    fn spawn(data_dir: &Path, backend_dir: &Path) -> Result<Child, String> {
+    fn spawn(data_dir: &Path, launch: &Launch) -> Result<Child, String> {
         let run_dir = data_dir.join("run");
         std::fs::create_dir_all(&run_dir).map_err(|e| e.to_string())?;
         let log = OpenOptions::new()
@@ -66,22 +69,25 @@ impl Supervisor {
             .append(true)
             .open(run_dir.join("backend.log"))
             .map_err(|e| e.to_string())?;
-        let mut cmd = Command::new("uv");
-        cmd.args(["run", "linja", "serve", "--port", &PORT.to_string()])
-            .current_dir(backend_dir)
+        let mut cmd = Command::new(&launch.program);
+        cmd.args(&launch.args)
+            .args(["serve", "--port", &PORT.to_string()])
+            .current_dir(&launch.dir)
             .stdin(Stdio::null())
             .stdout(Stdio::from(log.try_clone().map_err(|e| e.to_string())?))
             .stderr(Stdio::from(log));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000; // no console window flashing up
-            cmd.creation_flags(CREATE_NO_WINDOW);
+        if launch.runtime.is_some() {
+            cmd.env("LINJA_PACKAGED", "1")
+                .env("PYTHONNOUSERSITE", "1") // only what the runtime brings
+                .env_remove("PYTHONHOME")
+                .env_remove("PYTHONPATH");
         }
+        hide_console(&mut cmd);
         cmd.spawn().map_err(|e| {
             format!(
-                "could not start `uv run linja serve` in {}: {e}",
-                backend_dir.display()
+                "could not start {} in {}: {e}",
+                launch.program.display(),
+                launch.dir.display()
             )
         })
     }
@@ -98,16 +104,13 @@ impl Supervisor {
     }
 
     /// Attach or start. Blocks until the backend answers (or fails).
-    pub fn ensure(
-        self: &Arc<Self>,
-        data_dir: &Path,
-        backend_dir: &Path,
-    ) -> Result<Endpoint, String> {
+    pub fn ensure(self: &Arc<Self>, data_dir: &Path, launch: &Launch) -> Result<Endpoint, String> {
+        self.shutting_down.store(false, Ordering::SeqCst); // again, after an update that failed
         if let Some(ep) = Self::discover(data_dir) {
             *self.endpoint.write().unwrap() = Some(ep.clone());
             return Ok(ep); // started by someone else: not ours to restart or stop
         }
-        let child = Self::spawn(data_dir, backend_dir)?;
+        let child = Self::spawn(data_dir, launch)?;
         *self.child.lock().unwrap() = Some(child);
         let ep = self
             .wait_ready(data_dir, Duration::from_secs(90))
@@ -121,7 +124,7 @@ impl Supervisor {
     pub fn guard(
         self: &Arc<Self>,
         data_dir: PathBuf,
-        backend_dir: PathBuf,
+        launch: Launch,
         on_change: impl Fn(bool) + Send + 'static,
     ) {
         let me = Arc::clone(self);
@@ -148,7 +151,7 @@ impl Supervisor {
                     return;
                 }
                 thread::sleep(Duration::from_secs(2u64.pow(failures.min(5)))); // 2, 4, 8, 16, 32 s
-                match Self::spawn(&data_dir, &backend_dir) {
+                match Self::spawn(&data_dir, &launch) {
                     Ok(child) => {
                         *me.child.lock().unwrap() = Some(child);
                         if let Some(ep) = me.wait_ready(&data_dir, Duration::from_secs(90)) {

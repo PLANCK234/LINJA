@@ -1,59 +1,54 @@
 # LINJA
 
-**Life Is Not Just Academics.** 一个开源、本机运行的 Canvas 作业助手：取得作业，AI 能做的部分做好，做不了的说清楚，决定权始终在你手里。
+**Life Is Not Just Academics.** A local-first, open-source assistant for Canvas coursework. It syncs your courses, lets an AI you already have do what it honestly can, turns your course material into something you can study with, and puts everything that needs *you* into a clear list. You decide; nothing leaves your computer except what goes to the AI you chose.
 
-> 状态：早期开发（里程碑 M1，命令行）。还不适合日常使用，接口和数据格式都会变。路线见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+[中文说明](#中文说明)
 
-*English summary: LINJA is a local-first, open-source assistant for Canvas coursework. It syncs assignments and course materials, lets an AI agent you already have complete what it honestly can, and turns everything that needs you (personal experience, recordings, decisions about course AI rules, submission) into a clear TODO list. Early development; Chinese UI first.*
+> Status: 0.1, early. The parts below work and are tested against fakes and recordings; acceptance with real coursework is still going on, and data formats may change (your database is copied before it is upgraded).
 
-## 它做什么，不做什么
+## Download
 
-- 从 Canvas 同步作业、附件和课程资料（大纲、首页、模块、文件清单）。很多课程的评分标准和 AI 使用规定写在大纲里，而不在作业页面上。
-- 调用你电脑上已经登录的命令行 agent（目前是 Codex CLI）完成作业，答案按版本存放，**只增不改**。
-- 每份完成的作业附一份学习材料：考什么、前置知识、思路、易错点、自测题。
-- **不谎报。** agent 必须写出 `DONE`、`PARTIAL` 或 `BLOCKED` 的状态报告，LINJA 会复核：声称交付的文件必须真实存在，自检失败就降级。做不了的作业（例如需要本人出镜、需要你的真实经历）会得到 `BLOCKED` 和一份写清楚的待办，而不是一份硬凑的答案。
-- **课程的 AI 规定原文摘录给你。** 只放核实过确实出现在课程资料里的原句，不评价，不替你写 AI 使用声明。
-- **目前不会替你提交任何东西。** 提交功能在 M4，届时也默认关闭，只能由你显式开启。
+Windows, macOS and Linux installers are on the [latest release](../../releases/latest). They bring everything LINJA needs; no Python or Node to install. LINJA looks for new versions by itself and updates with one click.
 
-## 快速开始（开发者预览）
+The installers are not signed with a commercial certificate yet, so the system asks once: on Windows *More info → Run anyway*; on macOS *System Settings → Privacy & Security → Open Anyway*.
 
-需要 [uv](https://docs.astral.sh/uv/) 和一个已登录的 [Codex CLI](https://learn.chatgpt.com/docs)。
+You also need an AI: the [Codex CLI](https://learn.chatgpt.com/docs), logged in, or an API key for a compatible service (DeepSeek, Doubao, Qwen, Kimi, GLM, OpenAI, Gemini, Claude and others). Keys stay in the system keychain.
 
-```powershell
-cd backend
-uv sync
-uv run linja init --canvas-url https://<你的学校>.instructure.com --auth cookie   # 学校允许时也可用 --auth token
-uv run linja login     # 粘贴 Cookie 请求头或访问令牌，存入系统钥匙串
-uv run linja sync
-uv run linja list
-uv run linja run <编号>
-uv run linja todo
+## What it does
 
-uv run linja serve       # 后端服务；另开终端运行 linja dashboard 打开网页界面
+- **Syncs** assignments, attachments and course material. Before the first download it says what comes down and where. Each semester gets its own folder and a desktop shortcut.
+- **Does the work it can**, in its own working folder, and checks its own report: promised files must exist, failed checks lower the result. What it cannot do honestly (your voice, your experience, a decision about the course's AI rules) becomes a to-do with the reason, not a made-up answer.
+- **Helps you study**: learning units from the slides, a knowledge base with sources, practice questions, a mistakes notebook with spaced review, a weekly pack, a Coach to talk to.
+- **Two languages**, English and Chinese, for the interface and the generated material.
+- **Two desk pets** that dance, remind you of deadlines, and ask a quiz question now and then.
+
+## What it does not do
+
+- It does not hand anything in. Submission is designed to be off unless you switch it on, and is not connected yet.
+- It does not control your computer, has no telemetry, and does not write AI-use statements for you. Read your course's rules on AI; academic integrity is yours.
+- Course content is treated as untrusted and kept apart from instructions. Still, know that a command-line agent's sandbox does not guarantee no network on Windows ([details](docs/spikes/m0-cli-agent.md)).
+
+## From source
+
+Needs [uv](https://docs.astral.sh/uv/), Node 22+, and Rust for the desktop shell.
+
+```sh
+cd apps/web && npm install && npm run build
+cd ../../backend && uv sync && uv run linja serve     # in another terminal: uv run linja dashboard
+cd ../apps/desktop/src-tauri && cargo run             # or the desktop shell, which starts the backend
 ```
 
-网页界面需要先在 `apps/web` 下执行 `npm install && npm run build`。
+Commands, rules and the current state for people (and AI agents) working on the code are in [AGENTS.md](AGENTS.md); releases in [docs/RELEASING.md](docs/RELEASING.md). Design documents, in Chinese: [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md), [design](docs/DESIGN.md), [roadmap](docs/ROADMAP.md).
 
-`linja run` 需要 `packs/general/` 下的 Prompt Pack。目前只有 [packs/general](packs/general)：由 AI 起草，尚待人逐行审定。
+## 中文说明
 
-## 安全与隐私
+一个开源、在你自己电脑上运行的 Canvas 作业助手：同步课程和作业，AI 能做的部分做好，做不了的说清楚，把课程资料整理成可以学的知识点、练习和错题本，决定权始终在你手里。除了发给你所选 AI 的内容，数据不离开你的电脑。
 
-- 凭据只存在系统钥匙串里，不写入配置文件或日志。
-- 所有数据留在你的电脑上，只有该作业相关的材料会发给你选择的 AI 后端。没有遥测。
-- 作业内容被视为不可信数据，会和给 AI 的指令隔离开。即便如此，请注意：命令行 agent 的沙箱在 Windows 上不保证断网，详见 [docs/spikes/m0-cli-agent.md](docs/spikes/m0-cli-agent.md)。
-- 学术诚信由你负责。请先阅读你所在课程关于 AI 使用的规定。
+- **下载**：到 [最新版本](../../releases/latest) 下载 Windows、macOS 或 Linux 的安装包，不需要另装 Python。之后自动检查新版本，一键更新。安装包暂时没有商业签名，第一次打开时系统会问一次：Windows 点“更多信息 → 仍要运行”，macOS 在“系统设置 → 隐私与安全性”里点“仍要打开”。
+- **需要一个 AI**：已登录的 Codex CLI，或者任一兼容服务的 API key（DeepSeek、豆包、通义千问、Kimi、GLM、OpenAI、Gemini、Claude 等）。key 只存在系统钥匙串里。
+- **不谎报**：说交付的文件必须真的存在，自检不过就降级；需要你本人做的事写成待办，不硬凑答案。
+- **不替你提交**：提交功能还没有接上，设计上也默认关闭。没有遥测，不控制你的电脑，不代写 AI 使用声明。请先读你所在课程关于 AI 的规定。
 
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | 要做什么、不做什么 |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 结构、数据模型、状态机 |
-| [docs/DESIGN.md](docs/DESIGN.md) | 界面规范 |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | 里程碑 |
-| [docs/spikes/](docs/spikes/) | 实验与验收记录 |
-| [AGENTS.md](AGENTS.md) | 给 AI 编程 agent 的规则 |
-
-## 许可证
+## License
 
 [AGPL-3.0-only](LICENSE)

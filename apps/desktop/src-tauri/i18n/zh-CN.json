@@ -21,5 +21,7 @@
   "notify.canvas_failed": "Canvas 登录没有保存成功：{detail}",
   "notify.sync_done": "同步完成：新作业 {new} 份，有变化 {changed} 份。",
   "notify.sync_failed": "同步没有成功：{detail}",
-  "window.petQuiz": "LINJA · 小测验"
+  "window.petQuiz": "LINJA · 小测验",
+  "tray.update": "检查更新",
+  "notify.backend_failed_installed": "LINJA 后端启动失败。请重新安装 LINJA，你的文件不受影响。详情见数据目录下的 run/backend.log。"
 }

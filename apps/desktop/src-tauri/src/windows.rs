@@ -75,6 +75,19 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             thread::spawn(move || connect_canvas(&app));
             return false;
         }
+        // linja://update/check and linja://update/install (ARCHITECTURE §14.1).
+        if url.scheme() == "linja" && url.host_str() == Some("update") {
+            let app = app.clone();
+            let install = url.path() == "/install";
+            thread::spawn(move || {
+                if install {
+                    crate::update::install(app);
+                } else {
+                    crate::update::check(app, true);
+                }
+            });
+            return false;
+        }
         // linja://window/courses/<id>: the course workspace, the one window of a course
         // (REQUIREMENTS §4.10.0, 2026-11-23).
         // linja://window/pet-quiz/<question id>: the pet's question, full size (2026-11-23).

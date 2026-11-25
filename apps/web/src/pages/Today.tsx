@@ -3,6 +3,7 @@ import { FirstSync } from "../components/FirstSync";
 import { StateBadge } from "../components/Status";
 import { GlobalStage } from "../components/AgentStage";
 import { TodoItem } from "../components/TodoItem";
+import { UpdateBanner } from "../components/Update";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { useFlip } from "../useFlip";
@@ -33,6 +34,7 @@ export function TodayPage() {
       <p className="summary">{summary}</p>
       <UsageBanner />
       <FirstSync />
+      <UpdateBanner />
       <GlobalStage />
 
       <section className="section" aria-labelledby="needs-you">

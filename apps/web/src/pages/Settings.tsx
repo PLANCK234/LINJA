@@ -5,6 +5,7 @@ import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { PetGirl } from "../components/PetGirl";
 import { LangSwitch } from "../components/LangSwitch";
 import { OpenFolder } from "../components/OpenFolder";
+import { UpdateSection } from "../components/Update";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
 
@@ -26,6 +27,7 @@ export function SettingsPage() {
       <PetSection s={data} reload={reload} />
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
+      <UpdateSection auto={data.updates.auto} onAuto={() => void api.updateSettings({ "updates.auto": !data.updates.auto }).then(reload)} />
     </div>
   );
 }

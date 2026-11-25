@@ -1459,6 +1459,11 @@ a.course-card:hover {
   gap: var(--space-5);
 }
 
+.update-notes {
+  margin: 0;
+  white-space: pre-line;
+}
+
 .first-sync-list {
   margin: 0;
   padding-left: var(--space-5);

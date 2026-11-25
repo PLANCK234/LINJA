@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -569,6 +570,26 @@ def _ensure_wal(conn: sqlite3.Connection, attempts: int = 50) -> None:
     raise sqlite3.OperationalError("could not switch the database to WAL mode: still locked")
 
 
+def _backup(conn: sqlite3.Connection, version: int) -> None:
+    """A copy from before a new version changes the tables (REQUIREMENTS §9.1). An update
+    comes with a click, so the way back must not depend on the student having a backup."""
+    file = conn.execute("PRAGMA database_list").fetchone()["file"]
+    if not file:
+        return  # in memory
+    if conn.execute("SELECT 1 FROM event LIMIT 1").fetchone() is None:
+        return  # nothing in it yet: another thread is creating this very database
+    dest = Path(f"{file}.v{version}.bak")
+    if dest.exists():
+        return
+    tmp = Path(f"{dest}.{threading.get_ident()}.tmp")  # several threads may open the file at once
+    copy = sqlite3.connect(tmp)
+    try:
+        conn.backup(copy)
+    finally:
+        copy.close()
+    tmp.replace(dest)
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     current = conn.execute("PRAGMA user_version").fetchone()[0]
     if current > len(MIGRATIONS):
@@ -577,6 +598,8 @@ def migrate(conn: sqlite3.Connection) -> None:
         )
     if current == len(MIGRATIONS):
         return
+    if current > 0:
+        _backup(conn, current)
     # Rebuilding a table whose CHECK list grows (v9) means dropping it while other
     # tables point at it; SQLite's documented procedure is to do that with foreign
     # keys off and to check them before committing. The pragma is ignored inside a

@@ -219,6 +219,11 @@ class UsageSettings:
     cny_per_usd: float = 6.67  # for prices given in yuan; docs/spikes/codex-limits.md
 
 
+@dataclass
+class UpdateSettings:
+    auto: bool = True  # REQUIREMENTS §9.1: look for new versions; installing always needs a click
+
+
 PET_CHARACTERS = ("berry", "tide")
 
 
@@ -253,6 +258,7 @@ class Config:
     ui: UiSettings = field(default_factory=UiSettings)
     translator: TranslatorSettings = field(default_factory=TranslatorSettings)
     usage: UsageSettings = field(default_factory=UsageSettings)
+    updates: UpdateSettings = field(default_factory=UpdateSettings)
 
     @property
     def workspace_path(self) -> Path:
@@ -288,6 +294,7 @@ def load() -> Config:
         ui=UiSettings(**raw.get("ui", {})),
         translator=TranslatorSettings(**raw.get("translator", {})),
         usage=UsageSettings(**raw.get("usage", {})),
+        updates=UpdateSettings(**raw.get("updates", {})),
     )
 
 

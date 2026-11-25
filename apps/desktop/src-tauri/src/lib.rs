@@ -7,12 +7,15 @@ mod instance;
 mod local_http;
 mod notify;
 mod pet;
+mod runtime;
 mod support;
+mod update;
 mod windows;
 
 use std::{
+    fs::File,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -25,12 +28,60 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
-use support::{backend_dir, data_dir, t, t_with};
+use support::{data_dir, t, t_with};
 
 pub struct Shell {
     pub supervisor: Arc<backend::Supervisor>,
     pub focus: AtomicBool,
     pub pet_visible: AtomicBool,
+    /// Held while this is the only shell (instance.rs).
+    instance: Mutex<Option<File>>,
+}
+
+impl Shell {
+    /// Let the program that replaces this one be the only shell.
+    pub fn release_instance(&self) {
+        self.instance.lock().unwrap().take();
+    }
+
+    /// Start (or attach to) the backend and keep it running.
+    pub fn start_backend(&self, app: &AppHandle) -> bool {
+        let data = data_dir();
+        let started = runtime::prepare(app, &data).and_then(|launch| {
+            self.supervisor.ensure(&data, &launch)?;
+            Ok(launch)
+        });
+        let launch = match started {
+            Ok(launch) => launch,
+            Err(err) => {
+                let key = if cfg!(debug_assertions) {
+                    "notify.backend_failed"
+                } else {
+                    "notify.backend_failed_installed"
+                };
+                notify::send(app, &t(key));
+                eprintln!("[linja] backend: {err}");
+                return false;
+            }
+        };
+        if let Some(root) = &launch.runtime {
+            runtime::remove_others(&data, root);
+        }
+        let app = app.clone();
+        self.supervisor.guard(data, launch, move |restarted| {
+            if restarted {
+                // A new backend has a new token: reload the windows with it.
+                notify::send(&app, &t("notify.backend_restarted"));
+                windows::reload_pet(&app);
+                if app.get_webview_window(windows::DASHBOARD).is_some() {
+                    windows::show_dashboard(&app, "/");
+                }
+            } else {
+                notify::send(&app, &t("notify.backend_gave_up"));
+            }
+        });
+        true
+    }
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
@@ -43,6 +94,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         "focus" => toggle_focus(&app),
         "canvas" => windows::connect_canvas(&app),
         "sync" => sync_now(&app),
+        "update" => {
+            update::check(app.clone(), true);
+            windows::show_dashboard(&app, "/settings");
+        }
         "quit" => {
             app.state::<Shell>().supervisor.shutdown();
             app.exit(0);
@@ -127,6 +182,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "canvas", t("tray.canvas"), true, None::<&str>)?,
             &MenuItem::with_id(app, "sync", t("tray.sync"), true, None::<&str>)?,
+            &MenuItem::with_id(app, "update", t("tray.update"), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", t("tray.quit"), true, None::<&str>)?,
         ],
@@ -156,7 +212,7 @@ pub fn run() {
         }
     }
     // Opening LINJA again shows the running one instead of starting a second (ARCHITECTURE §14).
-    let _instance_lock = match instance::claim(&data_dir()) {
+    let instance_lock = match instance::claim(&data_dir()) {
         instance::Start::Only(lock) => lock,
         instance::Start::AlreadyRunning => {
             instance::ask_running_shell_to_show(&data_dir());
@@ -166,11 +222,14 @@ pub fn run() {
     support::load_language();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(pet::PetLink::default())
+        .manage(update::Updates::default())
         .manage(Shell {
             supervisor: Arc::new(backend::Supervisor::default()),
             focus: AtomicBool::new(false),
             pet_visible: AtomicBool::new(true),
+            instance: Mutex::new(instance_lock),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -201,33 +260,13 @@ pub fn run() {
 
             // Start (or attach to) the backend, then open the windows.
             thread::spawn(move || {
-                let shell = handle.state::<Shell>();
-                let supervisor = Arc::clone(&shell.supervisor);
-                match supervisor.ensure(&data_dir(), &backend_dir()) {
-                    Ok(_) => {
-                        windows::show_pet(&handle);
-                        pet::watch(handle.clone());
-                        windows::show_dashboard(&handle, "/");
-                        notify::watch_events(handle.clone());
-                        notify::watch_wake(handle.clone());
-                        let app = handle.clone();
-                        supervisor.guard(data_dir(), backend_dir(), move |restarted| {
-                            if restarted {
-                                // A new backend has a new token: reload the windows with it.
-                                notify::send(&app, &t("notify.backend_restarted"));
-                                windows::reload_pet(&app);
-                                if app.get_webview_window(windows::DASHBOARD).is_some() {
-                                    windows::show_dashboard(&app, "/");
-                                }
-                            } else {
-                                notify::send(&app, &t("notify.backend_gave_up"));
-                            }
-                        });
-                    }
-                    Err(err) => {
-                        notify::send(&handle, &t("notify.backend_failed"));
-                        eprintln!("[linja] backend: {err}");
-                    }
+                if handle.state::<Shell>().start_backend(&handle) {
+                    windows::show_pet(&handle);
+                    pet::watch(handle.clone());
+                    windows::show_dashboard(&handle, "/");
+                    notify::watch_events(handle.clone());
+                    notify::watch_wake(handle.clone());
+                    update::watch(handle.clone());
                 }
             });
             Ok(())

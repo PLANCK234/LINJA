@@ -20,3 +20,5 @@ spikes/**/*.saved.html
 Thumbs.db
 .idea/
 .vscode/
+# Built by tools/build_runtime.py
+apps/desktop/src-tauri/runtime/

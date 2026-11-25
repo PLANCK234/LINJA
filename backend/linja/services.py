@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from linja import usage
+from linja import updates, usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
@@ -567,6 +567,7 @@ EDITABLE = {
     "sync_interval_hours": ("sync_interval_hours", float),
     "onboarded": ("onboarded", bool),
     "desktop_shortcut": ("desktop_shortcut", bool),
+    "updates.auto": ("updates.auto", bool),
     "backend.api.deepseek.base_url": ("backend.api.deepseek.base_url", None),
     "backend.api.deepseek.model": ("backend.api.deepseek.model", None),
     "backend.api.deepseek.max_tokens": ("backend.api.deepseek.max_tokens", int),
@@ -634,6 +635,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
         "workspace": cfg.workspace,
         "sync_interval_hours": cfg.sync_interval_hours,
         "onboarded": cfg.onboarded,
+        "updates": {"auto": cfg.updates.auto},
         "term": {**term.view(ctx.data_dir), "desktop_shortcut": cfg.desktop_shortcut},
         "canvas": {"base_url": cfg.canvas.base_url, "auth": cfg.canvas.auth, "logged_in": canvas is not None},
         "backend": {
@@ -1938,6 +1940,11 @@ def open_folder(
     except filemanager.FileManagerError as err:
         raise NotFound(str(err)) from err
     return {"opened": str(resolved)}
+
+
+def report_update(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    if updates.report(data):
+        db.record_event(conn, "update_changed", state=str(data.get("state")))
 
 
 def agents(conn: sqlite3.Connection) -> dict[str, Any]:

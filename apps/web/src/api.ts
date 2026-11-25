@@ -81,6 +81,7 @@ export type Settings = {
   trigger: "ask" | "manual";
   workspace: string;
   onboarded: boolean;
+  updates: { auto: boolean };
   term: { term: string; folder: string; shortcut: string; error: string; desktop_shortcut: boolean };
   sync_interval_hours: number;
   canvas: { base_url: string; auth: "token" | "cookie"; logged_in: boolean };
@@ -111,6 +112,18 @@ export type SyncStatus = {
   interval_hours: number;
   progress: { total: number; index: number; course: string; files: number; bytes: number; last_file: string };
   last: { ok?: boolean; auth?: boolean; error?: string; problems?: number };
+};
+
+export type UpdateInfo = {
+  state: "unsupported" | "idle" | "checking" | "latest" | "available" | "downloading" | "installing" | "failed";
+  current: string;
+  version: string;
+  notes: string;
+  error: string;
+  percent: number;
+  can_install: boolean;
+  page: string;
+  running: number;
 };
 
 export type BackendInfo = {
@@ -599,6 +612,7 @@ export const api = {
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
   canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),
   canvasLogout: () => call<{ logged_in: boolean }>("DELETE", "/api/sources/canvas/login"),
+  update: () => call<UpdateInfo>("GET", "/api/update"),
   syncStatus: () => call<SyncStatus>("GET", "/api/sync/status"),
   startSync: (workspace: string) => call<SyncStatus>("POST", "/api/sync/start", { workspace }),
   sync: () => call<{ new: number; changed: number; unchanged: number }>("POST", "/api/sources/canvas/sync", {}),
@@ -670,6 +684,7 @@ const EVENT_TYPES = [
   "library_listing_problems",
   "courses_reordered",
   "term_changed",
+  "update_changed",
   "term_folder_failed",
   "course_list_changed",
   "questions_retired",

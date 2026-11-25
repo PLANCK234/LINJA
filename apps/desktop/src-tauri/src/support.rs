@@ -40,7 +40,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// The backend project to start with `uv run linja serve` during development.
-/// LINJA_BACKEND_DIR overrides it; packaged builds will ship their own runtime (M5).
+/// LINJA_BACKEND_DIR overrides it; installed builds have their own runtime (runtime.rs).
 pub fn backend_dir() -> PathBuf {
     std::env::var_os("LINJA_BACKEND_DIR")
         .map(PathBuf::from)

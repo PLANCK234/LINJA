@@ -1,0 +1,39 @@
+# The download page (site/) on GitHub Pages (ARCHITECTURE §14.1).
+# Repository settings, Pages, Source: GitHub Actions.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Page
+        run: |
+          mkdir out
+          cp site/* out/
+          cp apps/desktop/src-tauri/icons/128x128@2x.png out/icon.png
+          sed -i "s#__LINJA_REPO__#$GITHUB_REPOSITORY#" out/index.html
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: out
+      - id: deployment
+        uses: actions/deploy-pages@v5

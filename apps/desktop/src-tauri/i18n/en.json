@@ -21,5 +21,7 @@
   "notify.canvas_failed": "The Canvas sign-in could not be saved: {detail}",
   "notify.sync_done": "Sync finished: {new} new assignments, {changed} changed.",
   "notify.sync_failed": "Sync failed: {detail}",
-  "window.petQuiz": "LINJA · Quiz"
+  "window.petQuiz": "LINJA · Quiz",
+  "tray.update": "Check for updates",
+  "notify.backend_failed_installed": "LINJA could not start its backend. Please install LINJA again; your files are not affected. Details are in run/backend.log in the data folder."
 }
