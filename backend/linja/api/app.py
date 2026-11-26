@@ -764,6 +764,14 @@ def create_app(
         _call(lambda: services.request_revision(ctx, c, aid))
         return {"queued": aid}
 
+    @app.post("/api/backends/codex/login", dependencies=[Auth])
+    def codex_login() -> dict[str, Any]:
+        """Start `codex login`: the browser opens for the student to sign in."""
+        try:
+            return services.codex_login()
+        except Exception as err:
+            raise translate(err) from err
+
     @app.put("/api/backends/{kind}/key", dependencies=[Auth])
     def set_api_key(kind: str, body: KeyBody) -> dict[str, Any]:
         # The key goes to the keychain only (AGENTS.md rule 9); it is never echoed back.

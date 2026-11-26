@@ -100,6 +100,26 @@ MODEL_HINTS = {
 }
 
 
+def recommended_model(kind: str) -> str:
+    """The model LINJA uses when the student names none: the first of the hints, so pasting a key
+    is all it takes (REQUIREMENTS §7, 2026-11-26)."""
+    return MODEL_HINTS.get(kind, "").split(" / ")[0].strip()
+
+
+# Where each service hands out API keys. DeepSeek, Doubao and Claude are as their own documentation
+# links them; the others are the key pages of their consoles, reached on 2026-11-26.
+KEY_PAGES = {
+    "deepseek": "https://platform.deepseek.com/api_keys",
+    "doubao": "https://ark.volcengine.com/region:cn-beijing/apikey",
+    "qwen": "https://bailian.console.aliyun.com/",
+    "kimi": "https://platform.kimi.com/console/api-keys",
+    "glm": "https://open.bigmodel.cn/usercenter/apikeys",
+    "openai": "https://platform.openai.com/api-keys",
+    "gemini": "https://aistudio.google.com/apikey",
+    "claude": "https://platform.claude.com/settings/keys",
+}
+
+
 @dataclass
 class RoleBackend:
     """Which AI one role uses (REQUIREMENTS §7). Empty fields fall back to the

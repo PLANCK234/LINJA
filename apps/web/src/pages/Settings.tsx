@@ -5,6 +5,7 @@ import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from 
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { CanvasUrlField } from "../components/CanvasUrlField";
+import { CodexCard } from "../components/CodexLogin";
 import { PetBody } from "../components/PetBody";
 import { PETS } from "../petKinds";
 import { DefaultLanguage } from "../components/DefaultLanguage";
@@ -143,6 +144,10 @@ function CanvasSection({ s, reload }: { s: Settings; reload: () => void }) {
           {t(!s.canvas.logged_in ? "settings.loggedOut" : s.canvas.lost ? "settings.loginLost" : "settings.loggedIn")}
         </p>
         <CanvasUrlField value={url} onChange={setUrl} />
+        <CanvasWindowLogin url={url} />
+        {/* Pasting stays available, folded away inside the shell (REQUIREMENTS §5). */}
+        <details className="paste" open={!inShell()}>
+          <summary>{t("login.paste.summary")}</summary>
         <fieldset className="field">
           <legend>{t("settings.auth")}</legend>
           {(["cookie", "token"] as const).map((a) => (
@@ -151,10 +156,6 @@ function CanvasSection({ s, reload }: { s: Settings; reload: () => void }) {
             </label>
           ))}
         </fieldset>
-        <CanvasWindowLogin url={url} />
-        {/* Pasting stays available, folded away inside the shell (REQUIREMENTS §5). */}
-        <details className="paste" open={!inShell()}>
-          <summary>{t("login.paste.summary")}</summary>
         <label className="field">
           {t("settings.secret")}
           <input className="input mono" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
@@ -509,10 +510,14 @@ function ApiSection({ reload }: { reload: () => void }) {
   const backends = useData(api.backends, []);
   const list = (backends.data ?? []).filter((b) => b.api);
   const programs = (backends.data ?? []).filter((b) => !b.api && b.installed && b.logged_in);
+  const toSignIn = (backends.data ?? []).filter((b) => !b.api && b.installed && !b.logged_in);
   return (
     <section className="section" aria-labelledby="ai-services">
       <h2 id="ai-services">{t("ai.title")}</h2>
       <p className="muted">{t("ai.intro")}</p>
+      {toSignIn.map((b) => (
+        <CodexCard key={b.name} b={b} onReady={backends.reload} />
+      ))}
       {programs.map((b) => (
         <div key={b.name} className="card stack stack-tight">
           <strong>{b.name}</strong>
@@ -542,10 +547,13 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
   const save = async () => {
     try {
       await api.updateSettings({ [`backend.api.${b.name}.base_url`]: url, [`backend.api.${b.name}.model`]: model });
-      if (key.trim()) await api.setApiKey(b.name, key.trim());
+      const newKey = key.trim();
+      if (newKey) await api.setApiKey(b.name, newKey);
       setKey("");
-      setNote(t("settings.saved"));
       reload();
+      // A new key is tried at once: the student should not have to ask whether it works.
+      if (newKey) test();
+      else setNote(t("settings.saved"));
     } catch (e) {
       fail(e);
     }
@@ -568,22 +576,36 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
           <span className={b.logged_in ? "status status-done" : "muted small"}>
             {b.logged_in ? t("ai.ready") : t("ai.noKey")}
           </span>
-          {b.model && <span className="muted small mono">{b.model}</span>}
+          {(b.model || b.recommended) && <span className="muted small mono">{b.model || b.recommended}</span>}
         </button>
         {open && (
           <div className="stack stack-tight api-form">
             <label className="field">
               {t("ai.key")}
               <input className="input mono" type="password" autoComplete="off" value={key} placeholder={b.logged_in ? t("ai.keySaved") : ""} onChange={(e) => setKey(e.target.value)} />
+              {b.key_page && (
+                <a className="small" href={b.key_page} target="_blank" rel="noreferrer">
+                  {t("ai.getKey")}
+                </a>
+              )}
             </label>
-            <label className="field">
-              {t("ai.url")}
-              <input className="input mono" type="url" value={url} onChange={(e) => setUrl(e.target.value)} />
-            </label>
-            <label className="field">
-              {t("ai.model")}
-              <input className="input mono" value={model} placeholder={b.model_hint ?? ""} onChange={(e) => setModel(e.target.value)} />
-            </label>
+            {/* The address is filled in and the model has a recommendation: most never open this. */}
+            <details className="paste" open={!b.recommended}>
+              <summary>{t("ai.advanced")}</summary>
+              <label className="field">
+                {t("ai.url")}
+                <input className="input mono" type="url" value={url} onChange={(e) => setUrl(e.target.value)} />
+              </label>
+              <label className="field">
+                {t("ai.model")}
+                <input
+                  className="input mono"
+                  value={model}
+                  placeholder={b.recommended ? t("ai.modelRecommended", { model: b.recommended }) : (b.model_hint ?? "")}
+                  onChange={(e) => setModel(e.target.value)}
+                />
+              </label>
+            </details>
             <div className="card-row">
               <button className="button button-primary" type="button" onClick={() => void save()}>
                 {t("settings.save")}

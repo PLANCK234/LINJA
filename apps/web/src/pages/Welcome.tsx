@@ -5,6 +5,7 @@ import { api, inShell } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { CanvasUrlField } from "../components/CanvasUrlField";
+import { CodexCard } from "../components/CodexLogin";
 import { DefaultLanguage } from "../components/DefaultLanguage";
 import { FirstSync } from "../components/FirstSync";
 import { useData } from "../useData";
@@ -89,15 +90,7 @@ function AiStep({ next }: { next: () => void }) {
   return (
     <div className="stack">
       {programs.map((b) => (
-        <div key={b.name} className="card">
-          <div className="card-row">
-            <strong>{b.name}</strong>
-            <span className={b.logged_in ? "status status-done" : "attention"}>
-              {!b.installed ? t("welcome.ai.missing") : b.logged_in ? t("welcome.ai.ready") : t("welcome.ai.loginNeeded")}
-            </span>
-          </div>
-          {b.detail && <span className="muted small">{b.detail}</span>}
-        </div>
+        <CodexCard key={b.name} b={b} onReady={reload} />
       ))}
       <div className="card">
         <strong>{t("ai.title")}</strong>
@@ -143,6 +136,9 @@ function CanvasStep({ next }: { next: (asked: boolean) => void }) {
       <p className="muted">{t("welcome.canvas.body")}</p>
       <p className="notice small">{t("welcome.canvas.optional")}</p>
       <CanvasUrlField value={url} onChange={setUrl} />
+      <CanvasWindowLogin url={url} onStarted={() => next(true)} />
+      <details className="paste" open={!inShell()}>
+        <summary>{t("login.paste.summary")}</summary>
       <fieldset className="field">
         <legend>{t("settings.auth")}</legend>
         {(["cookie", "token"] as const).map((a) => (
@@ -151,9 +147,6 @@ function CanvasStep({ next }: { next: (asked: boolean) => void }) {
           </label>
         ))}
       </fieldset>
-      <CanvasWindowLogin url={url} onStarted={() => next(true)} />
-      <details className="paste" open={!inShell()}>
-        <summary>{t("login.paste.summary")}</summary>
       <label className="field">
         {t("settings.secret")}
         <input className="input mono" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />

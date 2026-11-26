@@ -152,9 +152,10 @@ def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None, search:
     p = cfg.backend.api.get(kind) or cfgmod.ApiProvider()
     if not p.base_url:
         raise ValueError(f"no address set for {kind}")
-    provider = Provider(kind, p.base_url, model or p.model, p.max_tokens, p.json_mode, p.token_param, p.search)
+    chosen = model or p.model or cfgmod.recommended_model(kind)
+    provider = Provider(kind, p.base_url, chosen, p.max_tokens, p.json_mode, p.token_param, p.search)
     return OpenAICompatBackend(
-        provider, lambda: secrets.get(api_key_name(kind)), model, cfg.backend.chat_timeout_s, search=search
+        provider, lambda: secrets.get(api_key_name(kind)), chosen, cfg.backend.chat_timeout_s, search=search
     )
 
 
@@ -1058,9 +1059,52 @@ def backends(ctx: Context) -> list[dict[str, Any]]:
                 "model": p.model,
                 "max_tokens": p.max_tokens,
                 "model_hint": cfgmod.MODEL_HINTS.get(kind, ""),
+                "recommended": cfgmod.recommended_model(kind),
+                "key_page": cfgmod.KEY_PAGES.get(kind, ""),
             }
         )
     return found
+
+
+_CODEX_LOGIN: dict[str, Any] = {"proc": None, "url": None}
+
+
+def codex_login(wait_s: float = 6.0) -> dict[str, Any]:
+    """Sign in to Codex without a terminal (REQUIREMENTS §7, 2026-11-26). `codex login` starts a
+    login server on localhost:1455, opens the browser and prints the address in case it did not
+    (tried 2026-11-26 against an empty CODEX_HOME). The page then watches /api/backends."""
+    import shutil
+    import subprocess
+
+    from linja.backends.cli_codex import CREATE_NO_WINDOW
+
+    running = _CODEX_LOGIN["proc"]
+    if running is not None and running.poll() is None:
+        return {"started": True, "url": _CODEX_LOGIN["url"]}
+    exe = shutil.which("codex")
+    if exe is None:
+        raise NotFound("codex is not installed")
+    proc = subprocess.Popen(
+        [exe, "login"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        creationflags=CREATE_NO_WINDOW,
+    )
+    _CODEX_LOGIN.update(proc=proc, url=None)
+    found = threading.Event()
+
+    def read() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:  # read to the end, or the CLI could block on a full pipe
+            line = raw.decode("utf-8", "replace").strip()
+            if _CODEX_LOGIN["url"] is None and line.startswith("https://"):
+                _CODEX_LOGIN["url"] = line
+                found.set()
+
+    threading.Thread(target=read, daemon=True).start()
+    found.wait(wait_s)
+    return {"started": True, "url": _CODEX_LOGIN["url"]}
 
 
 def set_api_key(kind: str, key: str) -> dict[str, Any]:
@@ -1108,7 +1152,7 @@ def ai_check_now(ctx: Context, conn: sqlite3.Connection, kind: str, only: list[s
         raise NotFound(f"backend {kind}")
     cfg = ctx.load_config()
     provider = cfg.backend.api.get(kind)
-    model = (provider.model or None) if provider is not None else None
+    model = ((provider.model if provider is not None else "") or cfgmod.recommended_model(kind)) or None
     if kind == "codex":
         model = cfg.backend.model or usage.codex_default_model()
 

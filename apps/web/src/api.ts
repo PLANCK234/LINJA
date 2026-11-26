@@ -215,6 +215,8 @@ export type BackendInfo = {
   model?: string;
   max_tokens?: number;
   model_hint?: string;
+  recommended?: string;
+  key_page?: string;
 };
 
 export type Role = "main" | "solver" | "coach" | "translator" | "searcher";
@@ -760,6 +762,7 @@ export const api = {
   files: () => call<FileEntry[]>("GET", "/api/files"),
   backends: () => call<BackendInfo[]>("GET", "/api/backends"),
   setApiKey: (kind: string, key: string) => call<{ stored: boolean }>("PUT", `/api/backends/${kind}/key`, { key }),
+  codexLogin: () => call<{ started: boolean; url: string | null }>("POST", "/api/backends/codex/login"),
   deleteApiKey: (kind: string) => call<{ stored: boolean }>("DELETE", `/api/backends/${kind}/key`),
   aiCheck: (kind: string, only: string[] = []) => call<AiCheck>("POST", `/api/backends/${kind}/check`, { only }),
   aiCheckState: (kind: string) => call<AiCheck>("GET", `/api/backends/${kind}/check`),
