@@ -143,10 +143,51 @@ def _without_csrf(cookie: str) -> str:
 
 
 def origin_of(base_url: str) -> str:
-    p = urlsplit(base_url.strip())
+    """The school's Canvas address from whatever was typed: a bare host, or a page copied out of
+    the browser's address bar, both name the same school."""
+    raw = base_url.strip()
+    if raw and "://" not in raw:
+        raw = f"https://{raw}"
+    p = urlsplit(raw)
     if p.scheme != "https" or not p.netloc:
         raise ValueError("Canvas URL must look like https://school.instructure.com")
     return f"https://{p.netloc}".lower()
+
+
+# Canvas's own "find your school": the official Android app's AccountDomainAPI.campusSearch asks
+# accounts/search with search_term on Instructure's main site; no login (docs/spikes/canvas-school-search).
+SCHOOL_SEARCH = "https://canvas.instructure.com/api/v1/accounts/search"
+_HOST = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+
+
+def find_schools(term: str, transport: Transport = urllib_transport, limit: int = 8) -> list[dict[str, str]]:
+    """Schools whose name matches what the student typed, with their Canvas address. Only the
+    typed words leave this computer."""
+    term = " ".join(term.split())[:80]
+    if len(term) < 2:
+        return []
+    url = f"{SCHOOL_SEARCH}?{urlencode({'search_term': term, 'per_page': 50})}"
+    resp = transport(url, {"Accept": "application/json", "User-Agent": USER_AGENT})
+    if resp.status != 200:
+        raise CanvasError(ErrorKind.PROTOCOL, f"school search answered HTTP {resp.status}")
+    try:
+        rows = json.loads(resp.body)
+    except ValueError as err:
+        raise CanvasError(ErrorKind.PROTOCOL, "school search did not answer JSON") from err
+    found: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name = " ".join(str(row.get("name") or "").split())
+        domain = str(row.get("domain") or "").strip().lower()
+        if not name or not _HOST.match(domain) or (name, domain) in seen:
+            continue  # an address that is not a plain host name is not offered
+        seen.add((name, domain))
+        found.append({"name": name, "url": f"https://{domain}"})
+        if len(found) == limit:
+            break
+    return found
 
 
 class CanvasClient:

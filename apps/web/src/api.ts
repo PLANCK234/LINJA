@@ -4,6 +4,8 @@ import { viewQuery, type ViewSource } from "./viewer";
 
 /** Thin client for the LINJA backend. No business logic lives here (ARCHITECTURE §1). */
 
+export type School = { name: string; url: string };
+
 export type Todo = {
   id: number;
   assignment_id: number | null;
@@ -797,6 +799,8 @@ export const api = {
   refreshUsage: () => call<Usage>("POST", "/api/usage/refresh"),
   updateSettings: (changes: Record<string, unknown>) => call<Settings>("PATCH", "/api/settings", changes),
   canvasLogin: (secret: string) => call<{ logged_in: boolean; courses: number }>("POST", "/api/sources/canvas/login", { secret }),
+  canvasSchools: (q: string) =>
+    call<{ schools: School[]; tried: string[] }>("GET", `/api/sources/canvas/schools?q=${encodeURIComponent(q)}`),
   canvasLogout: () => call<{ logged_in: boolean }>("DELETE", "/api/sources/canvas/login"),
   phone: () => call<PhoneStatus>("GET", "/api/phone"),
   phoneStart: () => call<PhoneStatus>("POST", "/api/phone/start"),

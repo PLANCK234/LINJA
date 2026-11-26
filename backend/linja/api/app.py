@@ -502,6 +502,14 @@ def create_app(
         except Exception as err:
             raise translate(err) from err
 
+    @app.get("/api/sources/canvas/schools", dependencies=[Auth])
+    def canvas_schools(q: str = "") -> dict[str, Any]:
+        """Find a school's Canvas address by its name (Settings and the first-run guide)."""
+        try:
+            return services.find_schools(ctx, q)
+        except Exception as err:
+            raise translate(err) from err
+
     @app.delete("/api/sources/canvas/login", dependencies=[Auth])
     def canvas_logout() -> dict[str, Any]:
         return services.canvas_logout(ctx)

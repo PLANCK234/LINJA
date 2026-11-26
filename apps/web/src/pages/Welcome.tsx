@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, inShell } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
+import { CanvasUrlField } from "../components/CanvasUrlField";
 import { DefaultLanguage } from "../components/DefaultLanguage";
 import { FirstSync } from "../components/FirstSync";
 import { useData } from "../useData";
@@ -141,10 +142,7 @@ function CanvasStep({ next }: { next: (asked: boolean) => void }) {
     <div className="stack">
       <p className="muted">{t("welcome.canvas.body")}</p>
       <p className="notice small">{t("welcome.canvas.optional")}</p>
-      <label className="field">
-        {t("settings.canvasUrl")}
-        <input className="input" type="url" value={url} placeholder="https://school.instructure.com" onChange={(e) => setUrl(e.target.value)} />
-      </label>
+      <CanvasUrlField value={url} onChange={setUrl} />
       <fieldset className="field">
         <legend>{t("settings.auth")}</legend>
         {(["cookie", "token"] as const).map((a) => (

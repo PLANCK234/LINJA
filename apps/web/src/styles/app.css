@@ -5914,3 +5914,65 @@ div.course-card.is-dragging {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The Canvas address and the school search (DESIGN Canvas 地址). */
+.canvas-url {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.school-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.school-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.school-list li + li {
+  border-top: 1px solid var(--color-border);
+}
+
+.school-pick {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.school-pick > .mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.school-pick:hover,
+.school-pick:focus-visible {
+  background: var(--color-bg);
+}
+
+.school-pick[aria-pressed="true"] {
+  background: var(--gradient-ink);
+  color: var(--color-on-primary);
+}
+
+.school-pick[aria-pressed="true"] > .muted {
+  color: inherit;
+}

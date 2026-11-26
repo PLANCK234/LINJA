@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
+import { CanvasUrlField } from "../components/CanvasUrlField";
 import { PetBody } from "../components/PetBody";
 import { PETS } from "../petKinds";
 import { DefaultLanguage } from "../components/DefaultLanguage";
@@ -141,10 +142,7 @@ function CanvasSection({ s, reload }: { s: Settings; reload: () => void }) {
         <p className={s.canvas.logged_in && !s.canvas.lost ? "status status-done" : "muted"}>
           {t(!s.canvas.logged_in ? "settings.loggedOut" : s.canvas.lost ? "settings.loginLost" : "settings.loggedIn")}
         </p>
-        <label className="field">
-          {t("settings.canvasUrl")}
-          <input className="input" type="url" value={url} placeholder="https://school.instructure.com" onChange={(e) => setUrl(e.target.value)} />
-        </label>
+        <CanvasUrlField value={url} onChange={setUrl} />
         <fieldset className="field">
           <legend>{t("settings.auth")}</legend>
           {(["cookie", "token"] as const).map((a) => (
