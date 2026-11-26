@@ -237,5 +237,6 @@
   "agents.task.searching": "在为 {course} 找资料",
   "self.search_off": "这个 AI 的联网搜索用不了（{why}）。这次改为不搜索直接给地址；要联网搜索，请在服务商那里开通（豆包：方舟控制台 > 应用组件库 > 豆包搜索）。",
   "cli.help.ai_check": "用 LINJA 自己的任务试一个 AI（会花少量额度）",
-  "cli.check_head": "{kind} 的体检（模型 {model}）"
+  "cli.check_head": "{kind} 的体检（模型 {model}）",
+  "command.unavailable": "这次没能请 Main 理解你的话（{why}）。请到设置里检查 AI；这次先按原话处理。"
 }

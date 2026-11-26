@@ -464,7 +464,11 @@ def run_batch(
                 pieces_left[ref] = pieces_left.get(ref, 0) + 1
     try:
         per_file: dict[int, int] = {}
-        points_cap, _, _ = caps(conn)
+        points_cap, per_file_cap, _ = caps(conn)
+        # A lesson of a book has the caps of one deck (REQUIREMENTS §4.15): counted per lesson,
+        # however many chunks its pages take.
+        per_unit: dict[int, int] = {}
+        unit_questions: dict[int, int] = {}
         for chunk in chunks:
             if budget.spent:
                 status = "partial"
@@ -495,7 +499,12 @@ def run_batch(
                 fid = next((p.fid for p in chunk if p.title and p.title in pt["source"]), None)
                 if fid is None and only_fid:
                     fid = next(iter(only_fid))
-                if fid is not None and pt["title"].strip()[:200] not in known:
+                lesson = next((p.unit for p in chunk if p.unit is not None), None)
+                if lesson is not None and pt["title"].strip()[:200] not in known:
+                    if per_unit.get(lesson, 0) >= points_cap:
+                        continue
+                    per_unit[lesson] = per_unit.get(lesson, 0) + 1
+                elif fid is not None and pt["title"].strip()[:200] not in known:
                     if per_file.get(fid) is None:
                         per_file[fid] = conn.execute(
                             "SELECT COUNT(*) FROM knowledge_point WHERE source_file_id = ?", (fid,)
@@ -506,6 +515,7 @@ def run_batch(
                 source = pt["source"] if origin == "course" else f"{chunk[0].title} · {pt['source']}"
                 touched[_upsert_point(conn, course_id, batch_id, pt | {"source": source}, fid, origin)] = None
             added = 0
+            lesson_now = next((p.unit for p in chunk if p.unit is not None), None)
             if not budget.spent:
                 added = _questions_for(
                     conn,
@@ -520,7 +530,10 @@ def run_batch(
                     scratch,
                     asked=batch["reason"] == "user",
                     subject=guide_questions,
+                    room=None if lesson_now is None else per_file_cap - unit_questions.get(lesson_now, 0),
                 )
+                if lesson_now is not None:
+                    unit_questions[lesson_now] = unit_questions.get(lesson_now, 0) + added
             else:
                 status = "partial"
             for p in chunk:
@@ -653,6 +666,7 @@ def _questions_for(
     scratch: Path | None = None,
     asked: bool = False,
     subject: str = "",
+    room: int | None = None,
 ) -> int:
     """Questions for new or changed points, most important first. Returns how many.
     ``asked``: the student asked for more, so the usual caps give way to ASKED_PER_*."""
@@ -679,7 +693,11 @@ def _questions_for(
             ).fetchone()[0]
             fid = kp["source_file_id"]
             in_group = sum(g["count"] for g in group if g.get("file") == fid)
-            if asked:
+            if room is not None and not asked:
+                # One lesson of a book: what is left of the lesson's questions (run_batch counts them).
+                file_room = room - added - sum(g["count"] for g in group)
+                point_room = per_point_cap - have
+            elif asked:
                 # Counted against this batch only: the student asked for more than the usual.
                 file_room = ASKED_PER_FILE - in_group
                 if fid is not None:

@@ -38,6 +38,7 @@ export function NewCourse({ onMade }: { onMade?: (id: number) => void }) {
         return;
       }
       // Main did not make a course of it (no model, or it read the words otherwise): a course by that name.
+      if (said?.unavailable) setNote(said.unavailable);
       const made = await api.selfCourseNew(words.slice(0, 80));
       await api.selfPlan(made.id, words).catch(() => undefined);
       done(made.id);

@@ -158,7 +158,7 @@ def _search(chat: ChatBackend, _: sqlite3.Connection, __: Path, can_search: bool
     return ("searched: " if can_search else "from memory: ") + ", ".join(usable[:3])
 
 
-def _solver(backend: Any, _: sqlite3.Connection, scratch: Path) -> str:
+def _solver(backend: Any, _: sqlite3.Connection, scratch: Path) -> tuple[str, int]:
     work = Path(tempfile.mkdtemp(prefix="check-", dir=scratch))
     try:
         result = backend.run(
@@ -171,7 +171,7 @@ def _solver(backend: Any, _: sqlite3.Connection, scratch: Path) -> str:
         target = work / "hello.txt"
         if not target.is_file() or target.read_text(encoding="utf-8", errors="replace").strip() != "LINJA works":
             raise AssertionError(result.error or "hello.txt was not written as asked")
-        return f"wrote the file in {result.elapsed_s:.0f} s"
+        return f"wrote the file in {result.elapsed_s:.0f} s", _tokens(result.usage)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -201,7 +201,7 @@ def run(
                 if solver is None:
                     raise AssertionError("this AI cannot write files for the Solver")
                 b = solver()
-                item.detail = _solver(b, conn, scratch)
+                item.detail, item.tokens = _solver(b, conn, scratch)
             else:
                 b = _Counting(chat(name == "search"))
                 fn = {"reply": _reply, "json": _json, "command": _command, "lessons": _lessons, "questions": _questions}

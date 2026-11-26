@@ -237,5 +237,6 @@
   "agents.task.searching": "Looking for material for {course}",
   "self.search_off": "The web search of this AI is not available ({why}). LINJA asked without searching; to search, turn it on with the provider (for Doubao: in the Ark console, under the component library, enable Doubao Search).",
   "cli.help.ai_check": "Try one AI on LINJA's own tasks (costs a little quota)",
-  "cli.check_head": "Check-up of {kind} (model {model})"
+  "cli.check_head": "Check-up of {kind} (model {model})",
+  "command.unavailable": "Main could not be asked ({why}). Check the AI in Settings; meanwhile your words were taken as they are."
 }

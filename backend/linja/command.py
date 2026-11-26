@@ -60,6 +60,8 @@ class Request:
     adjust: list[dict[str, str]] = field(default_factory=list)
     reason: str = ""
     said: str = ""
+    # Main could not be asked (no model, no quota, a broken model setting): said, never hidden.
+    unavailable: str = ""
 
     def view(self) -> dict[str, Any]:
         return {
@@ -69,6 +71,7 @@ class Request:
             "adjust": self.adjust,
             "reason": self.reason,
             "said": self.said,
+            "unavailable": self.unavailable,
         }
 
 
@@ -79,13 +82,13 @@ def parse(conn: sqlite3.Connection, said: str, main: ChatBackend | None, course:
     if _OBVIOUS.search(said):
         return Request("refuse", reason="obvious", said=said)
     if main is None:
-        return Request("chat", said=said)
+        return Request("chat", said=said, unavailable="no AI is set up for Main")
     task = prompts.main("command", params=params.described(conn), course=course or "(none)")
     try:
         result = main.complete(f"{task}\n\n## What the student said\n\n{said}\n", SCHEMA)
         data = result.data if isinstance(result.data, dict) else json.loads(str(result.text))
-    except Exception:  # noqa: BLE001 - without Main the words go on as they are; never a dead end
-        return Request("chat", said=said)
+    except Exception as err:  # noqa: BLE001 - without Main the words go on as they are; never a dead end
+        return Request("chat", said=said, unavailable=f"{type(err).__name__}: {err}"[:300])
     intent = data.get("intent") if data.get("intent") in INTENTS else "chat"
     return Request(
         intent,

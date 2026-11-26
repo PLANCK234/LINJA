@@ -287,6 +287,7 @@ export type ParamChange = { id: number; key: string; old: unknown; new: unknown;
 export type SayResult = {
   request: { intent: string; topic: string; details: string; reason: string; said: string };
   reply?: string;
+  unavailable?: string; // Main could not be asked; the page falls back and says why
   course_id?: number;
   skipped?: { point: number; title: string }[];
   adjusted?: { key: string; value: unknown }[];

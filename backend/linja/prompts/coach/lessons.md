@@ -17,7 +17,8 @@ How to cut:
 - Every page of every file is either in exactly one lesson or listed in "skip" with the reason (front matter,
   table of contents, index, bibliography, a duplicate version of another file). Two lessons in a row may share
   one page where a section ends mid-page.
-- Lessons follow the study order of the files.
+- Lessons follow the study order of the files. A file whose name or outline says which lecture it belongs to ("L04",
+  "Lecture 4") goes with that lecture's lesson, wherever the order put it.
 - Group the lessons into 2 to 8 stages (for a short course 1 or 2) that a learner would recognise
   ("Foundations", "Shared-memory programming", ...). Keep the stages already planned when they fit.
 - title: what the lesson is about, in the material's own words (a section title is good). Write titles, goals

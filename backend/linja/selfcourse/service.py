@@ -259,6 +259,10 @@ def say(ctx: services.Context, conn: sqlite3.Connection, text: str, course_id: i
         main = None
     req = command.parse(conn, text, main, f"{course['name']} (id {course['id']})" if course is not None else "")
     out: dict[str, Any] = {"request": req.view()}
+    if req.unavailable:
+        # The words could not be understood: tell the student why, and let the page fall back
+        # (a course by that name) instead of doing nothing.
+        out["unavailable"] = t("command.unavailable", why=req.unavailable)
     if req.intent == "refuse":
         out["reply"] = t("command.refused") if req.reason in ("", "obvious") else req.reason
     elif req.intent == "create_course":
