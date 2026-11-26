@@ -8,11 +8,14 @@ no further. The ledger holds no question content and no answers.
 
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypeVar
 
+from linja.core import petctx
 from linja.core.db import record_event
 
 ISO = "%Y-%m-%dT%H:%M:%SZ"
@@ -78,6 +81,58 @@ ENERGY_DAY, ENERGY_NIGHT = -2.2, 9.0
 JOY_MIDDLE, JOY_PER_HOUR = 60.0, 4.0
 
 
+# ------------------------------------------------------------------------- which pet
+
+PETS = petctx.PETS
+FORMS = ((30, 4), (15, 3), (5, 2), (1, 1))  # from which level a form is reached
+
+
+def form_of(level: int) -> int:
+    return next(f for at, f in FORMS if level >= at)
+
+
+def active(conn: sqlite3.Connection) -> str:
+    row = conn.execute("SELECT value FROM pet_state WHERE key = 'active'").fetchone()
+    try:
+        pet = json.loads(row[0]) if row else petctx.DEFAULT
+    except json.JSONDecodeError:
+        pet = petctx.DEFAULT
+    return pet if pet in PETS else petctx.DEFAULT
+
+
+def set_active(conn: sqlite3.Connection, pet: str) -> None:
+    if pet not in PETS:
+        raise ValueError(f"no such pet {pet!r}")
+    if active(conn) != pet:
+        conn.execute(
+            "INSERT INTO pet_state (key, value) VALUES ('active', ?) ON CONFLICT (key) DO UPDATE SET "
+            "value = excluded.value",
+            (json.dumps(pet),),
+        )
+        record_event(conn, "pet_growth_changed")
+
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def for_pet(fn: F) -> F:
+    """The pet a call is about: ``pet=`` if given, the one already meant, or the active one."""
+
+    @functools.wraps(fn)
+    def inner(conn: sqlite3.Connection, *args: Any, pet: str | None = None, **kwargs: Any) -> Any:
+        if pet is None and petctx.current.get() is not None:
+            return fn(conn, *args, **kwargs)
+        if pet is not None and pet not in PETS:
+            raise LookupError(pet)
+        token = petctx.current.set(pet or active(conn))
+        try:
+            return fn(conn, *args, **kwargs)
+        finally:
+            petctx.current.reset(token)
+
+    return inner  # type: ignore[return-value]
+
+
 def _iso(value: datetime) -> str:
     return value.astimezone(UTC).strftime(ISO)
 
@@ -98,14 +153,15 @@ def _day_start(now: datetime) -> str:
 # ------------------------------------------------------------------------- the ledger
 
 
+@for_pet
 def add(
     conn: sqlite3.Connection, key: str, kind: str, now: datetime, *, item: str = "", xp: int = 0, bond: int = 0,
     stars: int = 0, attr: str = "", attempt_id: int | None = None,
 ) -> bool:  # fmt: skip
     """One entry; False when its key is already there."""
     added = conn.execute(
-        "INSERT INTO pet_ledger (key, at, kind, item, xp, bond, stars, attr, attempt_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        "INSERT INTO pet_ledger (pet, key, at, kind, item, xp, bond, stars, attr, attempt_id) "
+        "VALUES (cur_pet(), ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
         (key, _iso(now), kind, item, xp, bond, stars, attr, attempt_id),
     ).rowcount
     return bool(added)
@@ -127,16 +183,20 @@ def level_of(xp: int) -> tuple[int, int, int]:
     return level, xp, need
 
 
+@for_pet
 def _xp(conn: sqlite3.Connection) -> int:
-    return int(conn.execute("SELECT COALESCE(SUM(xp), 0) FROM pet_ledger").fetchone()[0])
+    return int(conn.execute("SELECT COALESCE(SUM(xp), 0) FROM pet_ledger WHERE pet = cur_pet()").fetchone()[0])
 
 
+@for_pet
 def settle_levels(conn: sqlite3.Connection, now: datetime) -> None:
     """Rewards of every level reached: a star, a snack every other level, perhaps a new dance."""
     level, _, _ = level_of(_xp(conn))
     for n in range(2, level + 1):
         if not add(conn, f"level:{n}", "level", now, item=str(n), stars=1 + (n % 5 == 0)):
             continue
+        if form_of(n) != form_of(n - 1) and add(conn, f"evolve:{form_of(n)}", "evolve", now, item=str(form_of(n))):
+            moment(conn, "evolve", form=form_of(n), pet=petctx.name())
         snack = list(SNACKS)[n % len(SNACKS)]
         if n % 2 == 0:
             give(conn, snack)
@@ -150,6 +210,7 @@ def _changed(conn: sqlite3.Connection) -> None:
 # ---------------------------------------------------------------------------- study
 
 
+@for_pet
 def record_study(
     conn: sqlite3.Connection, attempt: sqlite3.Row, kind: str, review: sqlite3.Row | None, now: datetime
 ) -> None:
@@ -160,7 +221,8 @@ def record_study(
         and review["due_at"] <= attempt["created_at"] and review["updated_at"] < attempt["created_at"]
     )  # fmt: skip
     today = conn.execute(
-        "SELECT COUNT(*) FROM pet_ledger WHERE kind IN ('study', 'review') AND at >= ?", (_day_start(now),)
+        "SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind IN ('study', 'review') AND at >= ?",
+        (_day_start(now),),
     ).fetchone()[0]
     if today < DAILY_STUDY:
         if due and review is not None:
@@ -207,8 +269,15 @@ def _run_of(values: list[int], value: int) -> int:
 # ---------------------------------------------------------------------------- needs
 
 
+GLOBAL = ("active", "seed")  # the rest belongs to one pet
+
+
+def _key(key: str) -> str:
+    return key if key in GLOBAL else f"{petctx.name()}:{key}"
+
+
 def _stored(conn: sqlite3.Connection, key: str, fallback: Any) -> Any:
-    row = conn.execute("SELECT value FROM pet_state WHERE key = ?", (key,)).fetchone()
+    row = conn.execute("SELECT value FROM pet_state WHERE key = ?", (_key(key),)).fetchone()
     if row is None:
         return fallback
     try:
@@ -220,10 +289,11 @@ def _stored(conn: sqlite3.Connection, key: str, fallback: Any) -> Any:
 def _store(conn: sqlite3.Connection, key: str, value: Any) -> None:
     conn.execute(
         "INSERT INTO pet_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        (key, json.dumps(value)),
+        (_key(key), json.dumps(value)),
     )
 
 
+@for_pet
 def needs(conn: sqlite3.Connection, now: datetime) -> dict[str, float]:
     """Fullness, energy and joy as they are now: what was stored, moved on by the hours since."""
     saved = _stored(conn, "needs", None)
@@ -246,6 +316,7 @@ def needs(conn: sqlite3.Connection, now: datetime) -> dict[str, float]:
     return out
 
 
+@for_pet
 def _change_needs(conn: sqlite3.Connection, now: datetime, **change: float) -> dict[str, float]:
     out = needs(conn, now)
     for k, v in change.items():
@@ -257,6 +328,7 @@ def _change_needs(conn: sqlite3.Connection, now: datetime, **change: float) -> d
 # -------------------------------------------------------------------------- emotion
 
 
+@for_pet
 def emotion(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
     """How she feels, and why. The first rule that holds; what just happened comes before how
     the day is going. ``why`` names a line in the catalogs with its numbers."""
@@ -269,7 +341,8 @@ def emotion(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
 
     state = needs(conn, now)
     latest = conn.execute(
-        "SELECT * FROM pet_ledger WHERE at >= ? AND kind IN ('level', 'friend', 'quest', 'snack', 'game') "
+        "SELECT * FROM pet_ledger WHERE pet = cur_pet() AND at >= ? AND kind IN ('level', 'friend', "
+        "'quest', 'snack', 'game') "
         "ORDER BY at DESC, rowid DESC LIMIT 1",
         (since(8),),
     ).fetchone()
@@ -284,10 +357,11 @@ def emotion(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
     if right >= 3:
         return feel("excited", "streak", n=right)
     pokes = conn.execute(
-        "SELECT COUNT(*) FROM pet_ledger WHERE kind = 'interaction' AND item = 'poke' AND at >= ?", (since(4),)
+        "SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind = 'interaction' AND item = 'poke' AND at >= ?",
+        (since(4),),
     ).fetchone()[0]
     soothed = conn.execute(
-        "SELECT 1 FROM pet_ledger WHERE at >= ? AND "
+        "SELECT 1 FROM pet_ledger WHERE pet = cur_pet() AND at >= ? AND "
         "(kind = 'snack' OR (kind = 'interaction' AND item IN ('pat', 'rps', 'highfive'))) LIMIT 1",
         (since(4),),
     ).fetchone()
@@ -298,7 +372,8 @@ def emotion(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
     if latest is not None and latest["kind"] == "quest":
         return feel("happy", "quest")
     met = conn.execute(
-        "SELECT at FROM pet_ledger WHERE kind = 'interaction' AND item = 'meet' ORDER BY at DESC LIMIT 2"
+        "SELECT at FROM pet_ledger WHERE pet = cur_pet() AND kind = 'interaction' AND item = 'meet' "
+        "ORDER BY at DESC LIMIT 2"
     ).fetchall()
     if len(met) == 2 and met[0][0] >= since(15) and _parse(met[0][0]) - _parse(met[1][0]) >= timedelta(days=3):
         return feel("touched", "reunion", n=(_parse(met[0][0]) - _parse(met[1][0])).days)
@@ -312,8 +387,10 @@ def emotion(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
     if state["fullness"] < 30:
         return feel("hungry", "hungry")
     met = "kind IN ('game', 'snack') OR (kind = 'interaction' AND item != 'poke')"
-    last = conn.execute(f"SELECT MAX(at) FROM pet_ledger WHERE {met}").fetchone()[0]
-    played = conn.execute(f"SELECT MAX(at) FROM pet_ledger WHERE ({met}) AND item != 'meet'").fetchone()[0]
+    last = conn.execute(f"SELECT MAX(at) FROM pet_ledger WHERE pet = cur_pet() AND ({met})").fetchone()[0]
+    played = conn.execute(
+        f"SELECT MAX(at) FROM pet_ledger WHERE pet = cur_pet() AND ({met}) AND item != 'meet'"
+    ).fetchone()[0]
     if played is not None and played >= since(25):
         return feel("playful" if state["joy"] >= 55 else "happy", "company")
     if state["joy"] < 48 and last is not None and last < since(60 * 8):
@@ -333,6 +410,7 @@ QUESTS: dict[str, int] = {
 PLAY_QUESTS = ("care", "show", "meadow")  # no study in them
 
 
+@for_pet
 def quests(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     """Three small tasks for the student's day, the same all day, different tomorrow."""
     from linja.learning import practice
@@ -365,32 +443,36 @@ def quests(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
         run = run + 1 if value else 0
         best = max(best, run)
     have = {
-        "answer": count("SELECT COUNT(*) FROM pet_ledger WHERE kind IN ('study', 'review') AND at >= ?", start),
+        "answer": count(
+            "SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind IN ('study', 'review') AND at >= ?", start
+        ),
         "correct": count(
             "SELECT COUNT(DISTINCT question_id) FROM attempt WHERE correct = 1 AND created_at >= ?", start
         ),
-        "review": count("SELECT COUNT(*) FROM pet_ledger WHERE kind = 'review' AND at >= ?", start),
+        "review": count("SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind = 'review' AND at >= ?", start),
         "streak": best,
         "battle": count(
-            "SELECT COUNT(*) FROM pet_battle WHERE course_id IS NOT NULL AND status = 'won' AND finished_at >= ?", start
+            "SELECT COUNT(*) FROM pet_battle WHERE pet = cur_pet() AND course_id IS NOT NULL AND "
+            "status = 'won' AND finished_at >= ?",
+            start,
         ),
         "care": count(
-            "SELECT COUNT(*) FROM pet_ledger WHERE at >= ? AND "
+            "SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND at >= ? AND "
             "(kind = 'snack' OR (kind = 'interaction' AND item IN ('pat', 'highfive', 'rps')))",
             start,
         ),
-        "show": count("SELECT COUNT(*) FROM pet_motion WHERE first_at >= ?", start),
+        "show": count("SELECT COUNT(*) FROM pet_motion WHERE pet = cur_pet() AND first_at >= ?", start),
         "meadow": count(
-            "SELECT COUNT(*) FROM pet_battle WHERE course_id IS NULL AND status IN ('won', 'lost') "
+            "SELECT COUNT(*) FROM pet_battle WHERE pet = cur_pet() AND course_id IS NULL AND status IN ('won', 'lost') "
             "AND finished_at >= ?",
             start,
         ),
-        "fresh": count("SELECT COUNT(*) FROM pet_ledger WHERE kind = 'study' AND at >= ?", start),
+        "fresh": count("SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind = 'study' AND at >= ?", start),
     }
     out = []
     for q in chosen:
         key = f"quest:{day}:{q}"
-        done = conn.execute("SELECT 1 FROM pet_ledger WHERE key = ?", (key,)).fetchone() is not None
+        done = conn.execute("SELECT 1 FROM pet_ledger WHERE pet = cur_pet() AND key = ?", (key,)).fetchone() is not None
         out.append(
             {
                 "id": q,
@@ -403,6 +485,7 @@ def quests(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     return out
 
 
+@for_pet
 def settle_quests(conn: sqlite3.Connection, now: datetime) -> None:
     day = _day(now)
     for q in quests(conn, now):
@@ -422,18 +505,23 @@ def settle_quests(conn: sqlite3.Connection, now: datetime) -> None:
 # ------------------------------------------------------------------ things and games
 
 
+@for_pet
 def give(conn: sqlite3.Connection, item: str, n: int = 1) -> None:
     conn.execute(
-        "INSERT INTO pet_item (item, n) VALUES (?, ?) ON CONFLICT (item) DO UPDATE SET n = n + excluded.n", (item, n)
+        "INSERT INTO pet_item (pet, item, n) VALUES (cur_pet(), ?, ?) ON CONFLICT (pet, item) DO "
+        "UPDATE SET n = n + excluded.n",
+        (item, n),
     )
 
 
+@for_pet
 def items(conn: sqlite3.Connection) -> dict[str, int]:
-    return {r["item"]: int(r["n"]) for r in conn.execute("SELECT * FROM pet_item WHERE n > 0")}
+    return {r["item"]: int(r["n"]) for r in conn.execute("SELECT * FROM pet_item WHERE pet = cur_pet() AND n > 0")}
 
 
+@for_pet
 def stars(conn: sqlite3.Connection) -> int:
-    return int(conn.execute("SELECT COALESCE(SUM(stars), 0) FROM pet_ledger").fetchone()[0])
+    return int(conn.execute("SELECT COALESCE(SUM(stars), 0) FROM pet_ledger WHERE pet = cur_pet()").fetchone()[0])
 
 
 class Refused(ValueError):
@@ -444,16 +532,18 @@ class Refused(ValueError):
         self.reason = reason
 
 
+@for_pet
 def interact(conn: sqlite3.Connection, action: str, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     rule = INTERACTIONS.get(action)
     if rule is None:
         raise LookupError(action)
-    last = conn.execute("SELECT MAX(at) FROM pet_ledger WHERE kind = 'interaction' AND item = ?", (action,)).fetchone()[
-        0
-    ]
+    last = conn.execute(
+        "SELECT MAX(at) FROM pet_ledger WHERE pet = cur_pet() AND kind = 'interaction' AND item = ?", (action,)
+    ).fetchone()[0]
     today = conn.execute(
-        "SELECT COUNT(*) FROM pet_ledger WHERE kind = 'interaction' AND item = ? AND at >= ?", (action, _day_start(now))
+        "SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind = 'interaction' AND item = ? AND at >= ?",
+        (action, _day_start(now)),
     ).fetchone()[0]
     counts = (last is None or now - _parse(last) >= rule["every"]) and today < rule.get("daily", 99)
     if counts or action == "poke":
@@ -480,6 +570,7 @@ def _greet(conn: sqlite3.Connection, now: datetime, last: datetime | None) -> No
         moment(conn, "new_day")
 
 
+@for_pet
 def feed(conn: sqlite3.Connection, snack: str, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     if snack not in SNACKS:
@@ -488,10 +579,12 @@ def feed(conn: sqlite3.Connection, snack: str, now: datetime | None = None) -> d
         raise Refused("none")
     if needs(conn, now)["fullness"] > 94 and SNACKS[snack]["energy"] < 20:
         raise Refused("full")
-    if not conn.execute("UPDATE pet_item SET n = n - 1 WHERE item = ? AND n > 0", (snack,)).rowcount:
+    if not conn.execute(
+        "UPDATE pet_item SET n = n - 1 WHERE pet = cur_pet() AND item = ? AND n > 0", (snack,)
+    ).rowcount:
         raise Refused("none")  # another window was faster
     today = conn.execute(
-        "SELECT COUNT(*) FROM pet_ledger WHERE kind = 'snack' AND at >= ?", (_day_start(now),)
+        "SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind = 'snack' AND at >= ?", (_day_start(now),)
     ).fetchone()[0]
     add(conn, f"snack:{_iso(now)}:{snack}:{today}", "snack", now, item=snack, bond=2 if today < 3 else 0)
     s = SNACKS[snack]
@@ -502,6 +595,7 @@ def feed(conn: sqlite3.Connection, snack: str, now: datetime | None = None) -> d
     return view(conn, now)
 
 
+@for_pet
 def buy(conn: sqlite3.Connection, item: str, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     if item not in SNACKS and item not in WEAR:
@@ -516,7 +610,7 @@ def buy(conn: sqlite3.Connection, item: str, now: datetime | None = None) -> dic
                 raise Refused("level")
         if stars(conn) < cost:
             raise Refused("stars")
-        n = conn.execute("SELECT COUNT(*) FROM pet_ledger WHERE kind = 'buy'").fetchone()[0]
+        n = conn.execute("SELECT COUNT(*) FROM pet_ledger WHERE pet = cur_pet() AND kind = 'buy'").fetchone()[0]
         add(conn, f"buy:{item}:{n}", "buy", now, item=item, stars=-cost)
         give(conn, item)
         conn.execute("COMMIT")
@@ -529,6 +623,7 @@ def buy(conn: sqlite3.Connection, item: str, now: datetime | None = None) -> dic
     return view(conn, now)
 
 
+@for_pet
 def wear(conn: sqlite3.Connection, item: str, now: datetime | None = None) -> dict[str, Any]:
     """Put it on, or take it off when it is on."""
     now = now or datetime.now(UTC)
@@ -548,11 +643,13 @@ def wear(conn: sqlite3.Connection, item: str, now: datetime | None = None) -> di
     return view(conn, now)
 
 
+@for_pet
 def wearing(conn: sqlite3.Connection) -> dict[str, str]:
     on = _stored(conn, "wear", {})
     return {k: v for k, v in on.items() if k in SLOTS and v in WEAR} if isinstance(on, dict) else {}
 
 
+@for_pet
 def saw_motions(conn: sqlite3.Connection, ids: list[str], now: datetime | None = None) -> list[str]:
     """The motions she has just shown; returns the ones seen for the first time."""
     now = now or datetime.now(UTC)
@@ -561,11 +658,13 @@ def saw_motions(conn: sqlite3.Connection, ids: list[str], now: datetime | None =
         if not m.replace("_", "").isalnum() or len(m) > 40:
             raise ValueError("not a motion")
         if conn.execute(
-            "INSERT INTO pet_motion (id, first_at, n) VALUES (?, ?, 1) ON CONFLICT (id) DO NOTHING", (m, _iso(now))
+            "INSERT INTO pet_motion (pet, id, first_at, n) VALUES (cur_pet(), ?, ?, 1) ON CONFLICT "
+            "(pet, id) DO NOTHING",
+            (m, _iso(now)),
         ).rowcount:
             fresh.append(m)
         else:
-            conn.execute("UPDATE pet_motion SET n = n + 1 WHERE id = ?", (m,))
+            conn.execute("UPDATE pet_motion SET n = n + 1 WHERE pet = cur_pet() AND id = ?", (m,))
     if fresh:
         settle_quests(conn, now)
         _changed(conn)
@@ -623,28 +722,35 @@ def moments(conn: sqlite3.Connection, after: int, now: datetime) -> dict[str, An
 # ------------------------------------------------------------------------------ view
 
 
+@for_pet
 def view(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     total = _xp(conn)
     level, inside, need = level_of(total)
-    bond = int(conn.execute("SELECT COALESCE(SUM(bond), 0) FROM pet_ledger").fetchone()[0])
+    bond = int(conn.execute("SELECT COALESCE(SUM(bond), 0) FROM pet_ledger WHERE pet = cur_pet()").fetchone()[0])
     days = {
-        _day(_parse(r[0])) for r in conn.execute("SELECT at FROM pet_ledger WHERE kind IN ('study', 'review')")
+        _day(_parse(r[0]))
+        for r in conn.execute("SELECT at FROM pet_ledger WHERE pet = cur_pet() AND "
+                               "kind IN ('study', 'review')")
     }  # fmt: skip
     attrs = dict.fromkeys(ATTRS, 0)
-    for r in conn.execute("SELECT attr, SUM(xp) FROM pet_ledger WHERE attr != '' GROUP BY attr"):
+    for r in conn.execute("SELECT attr, SUM(xp) FROM pet_ledger WHERE pet = cur_pet() AND attr != '' GROUP BY attr"):
         if r[0] in attrs:
             attrs[r[0]] = int(r[1])
     own = items(conn)
     memories = [
         {"kind": r["kind"], "at": r["at"], "item": r["item"]}
         for r in conn.execute(
-            "SELECT * FROM pet_ledger WHERE kind IN ('level', 'friend', 'master') OR key IN "
-            "(SELECT MIN(key) FROM pet_ledger WHERE kind IN ('study', 'review', 'quest') GROUP BY kind) "
+            "SELECT * FROM pet_ledger WHERE pet = cur_pet() AND (kind IN ('level', 'friend', "
+            "'master', 'evolve') OR key IN "
+            "(SELECT MIN(key) FROM pet_ledger WHERE pet = cur_pet() AND kind IN ('study', 'review', "
+            "'quest') GROUP BY kind)) "
             "ORDER BY at DESC, rowid DESC LIMIT 60"
         )
     ]
     return {
+        "pet": petctx.name(),
+        "form": form_of(level),
         "level": level,
         "xp": inside,
         "xp_need": need,
@@ -665,16 +771,30 @@ def view(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any
         "wearing": wearing(conn),
         "learned": [m for n, m in LEARNED.items() if n <= level],
         "learns": {m: n for n, m in LEARNED.items()},
-        "motions": [r[0] for r in conn.execute("SELECT id FROM pet_motion ORDER BY first_at, id")],
+        "motions": [
+            r[0] for r in conn.execute("SELECT id FROM pet_motion WHERE pet = cur_pet() ORDER BY first_at, id")
+        ],
         "memories": memories,
         "follow": _follower(conn),
     }
 
 
+@for_pet
 def _follower(conn: sqlite3.Connection) -> dict[str, int] | None:
     species = _stored(conn, "follow", None)
     row = conn.execute("SELECT species, look FROM pet_spirit WHERE species = ?", (species,)).fetchone()
     return {"id": int(row["species"]), "look": int(row["look"])} if row is not None else None
+
+
+def roster(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The five, as far as each has come."""
+    now = now or datetime.now(UTC)
+    out = []
+    for p in PETS:
+        level, inside, need = level_of(_xp(conn, pet=p))
+        out.append({"pet": p, "level": level, "form": form_of(level), "xp": inside, "xp_need": need,
+                    "active": p == active(conn), "emotion": emotion(conn, now, pet=p)["id"]})  # fmt: skip
+    return out
 
 
 def _days_in_a_row(days: set[str], now: datetime) -> int:

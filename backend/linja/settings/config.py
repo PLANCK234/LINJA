@@ -185,7 +185,7 @@ class PetSettings:
     # DESIGN §6 说话 (owner, 2026-11-19): the student decides whether and how often.
     talk: str = "sometimes"  # off | sometimes | often
     quiz: bool = True
-    character: str = "berry"  # DESIGN §6 (owner, 2026-11-22): berry (莓莓) | tide (汐汐)
+    character: str = "berry"  # DESIGN 五只桌宠 (owner, 2026-11-26): berry | tide | cream | clock | cube
     sound: bool = True  # short sound effects, made in the page (DESIGN §6 声音)
     volume: int = 60  # 20 | 40 | 60 | 80 | 100
 
@@ -230,7 +230,7 @@ class UpdateSettings:
     auto: bool = True  # REQUIREMENTS §9.1: look for new versions; installing always needs a click
 
 
-PET_CHARACTERS = ("berry", "tide")
+PET_CHARACTERS = ("berry", "tide", "cream", "clock", "cube")
 
 
 def _pet_settings(raw: dict[str, Any]) -> PetSettings:

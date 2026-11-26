@@ -215,7 +215,7 @@ export type Input = {
 
 /** How each part follows what a motion asks: [speed, settling, start] (petDepth.ts, Follow). The
  * body leads, the head comes after it, hands are quick, ears and cap swing past. */
-const WAYS: Partial<Record<keyof Aim, [number, number, number]>> = {
+export const WAYS: Partial<Record<keyof Aim, [number, number, number]>> = {
   x: [4.5, 0.85, 1], turn: [2.4, 0.8, 0.4], lean: [3.4, 0.6, 0.8], chest: [4, 0.6, 0.9], head: [3.1, 0.52, 0.4], headX: [5, 0.7, 0.8], headY: [5, 0.6, 0.8],
   yaw: [2.7, 0.72, 0.5], pitch: [3, 0.65, 0.5], ears: [4.4, 0.32, 1], hatY: [5, 0.5, 0.8], eyes: [7, 0.8, 1],
   legL: [6, 0.75, 1], legR: [6, 0.75, 1], kickL: [5, 0.6, 1], kickR: [5, 0.6, 1],

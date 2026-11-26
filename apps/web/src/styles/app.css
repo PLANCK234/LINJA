@@ -617,6 +617,296 @@ a.button {
   cursor: grabbing;
 }
 
+/* ---- The drawn pets (Critter.tsx, DESIGN 五只桌宠与形态) ----
+   Same box and layers as the girls; lines in the pet's own ink, light and shade in gradients. */
+.critter {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 200 / 220;
+}
+
+.cr-ink,
+.cr-ink-thin,
+.cr-ink-thick,
+.cr-limb-ink {
+  stroke: var(--cr-ink);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.cr-ink {
+  stroke-width: 2.2;
+}
+
+.cr-ink-thin {
+  stroke-width: 1.4;
+}
+
+.cr-ink-thick {
+  fill: none;
+  stroke-width: 3;
+}
+
+.cr-limb-ink {
+  fill: none;
+  stroke-width: 11;
+}
+
+.cr-limb-fill {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.cr-whisker,
+.cr-hands {
+  fill: none;
+  stroke: var(--cr-ink);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  opacity: 0.7;
+}
+
+.cr-hands {
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.cr-pupil {
+  fill: var(--cr-ink);
+}
+
+.cr-shine {
+  fill: var(--cr-white);
+}
+
+.cr-lid,
+.cr-mouth {
+  fill: none;
+  stroke: var(--cr-ink);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cr-mouth-open {
+  fill: var(--cr-ink);
+  stroke: var(--cr-ink);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.cr-cheek {
+  fill: var(--girl-blush);
+  opacity: 0.55;
+}
+
+/* 机器魔方's screen face. */
+.cr-led {
+  fill: var(--cr-cube-led);
+  filter: drop-shadow(0 0 2px var(--cr-cube-glow));
+}
+
+.cr-led-line {
+  fill: none;
+  stroke: var(--cr-cube-led);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 2px var(--cr-cube-glow));
+}
+
+.cr-orbit > * {
+  animation: cr-orbit-crystal 4s linear infinite;
+}
+
+.cr-orbit > .cr-module {
+  animation-name: cr-orbit-module;
+  animation-duration: 6s;
+}
+
+.cr-key {
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+  animation: cr-wind 1.6s steps(8) infinite;
+}
+
+.cr-spin {
+  animation: cr-turn 6s linear infinite;
+}
+
+.cr-spin-slow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cr-turn 40s linear infinite;
+}
+
+.cr-blink {
+  animation: cr-glow 2.4s var(--ease) infinite;
+}
+
+.cr-jet {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cr-jet 0.5s var(--ease) infinite alternate;
+}
+
+.cr-flicker {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: cr-flicker 0.7s var(--ease) infinite alternate;
+}
+
+.cr-tentacle {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: cr-sway 1.8s var(--ease) infinite alternate;
+}
+
+
+.pet-young {
+  transform: scale(0.84);
+  transform-origin: 50% 94%;
+}
+
+@keyframes cr-wind {
+  50% {
+    transform: scaleY(0.25);
+  }
+}
+
+@keyframes cr-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cr-glow {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes cr-jet {
+  to {
+    transform: scale(0.75, 1.3);
+    opacity: 0.6;
+  }
+}
+
+@keyframes cr-flicker {
+  to {
+    transform: scale(0.85, 1.15) rotate(4deg);
+  }
+}
+
+@keyframes cr-sway {
+  from {
+    transform: rotate(-7deg);
+  }
+  to {
+    transform: rotate(7deg);
+  }
+}
+
+@keyframes cr-orbit-crystal {
+  0.00% {
+    transform: translate(70.0px, 0.0px) scale(0.80);
+  }
+  8.33% {
+    transform: translate(60.6px, 9.0px) scale(0.90);
+  }
+  16.67% {
+    transform: translate(35.0px, 15.6px) scale(0.97);
+  }
+  25.00% {
+    transform: translate(0.0px, 18.0px) scale(1.00);
+  }
+  33.33% {
+    transform: translate(-35.0px, 15.6px) scale(0.97);
+  }
+  41.67% {
+    transform: translate(-60.6px, 9.0px) scale(0.90);
+  }
+  50.00% {
+    transform: translate(-70.0px, 0.0px) scale(0.80);
+  }
+  58.33% {
+    transform: translate(-60.6px, -9.0px) scale(0.70);
+  }
+  66.67% {
+    transform: translate(-35.0px, -15.6px) scale(0.63);
+  }
+  75.00% {
+    transform: translate(-0.0px, -18.0px) scale(0.60);
+  }
+  83.33% {
+    transform: translate(35.0px, -15.6px) scale(0.63);
+  }
+  91.67% {
+    transform: translate(60.6px, -9.0px) scale(0.70);
+  }
+  100.00% {
+    transform: translate(70.0px, -0.0px) scale(0.80);
+  }
+}
+
+@keyframes cr-orbit-module {
+  0.00% {
+    transform: translate(74.0px, 0.0px) scale(0.80);
+  }
+  8.33% {
+    transform: translate(64.1px, 11.0px) scale(0.90);
+  }
+  16.67% {
+    transform: translate(37.0px, 19.1px) scale(0.97);
+  }
+  25.00% {
+    transform: translate(0.0px, 22.0px) scale(1.00);
+  }
+  33.33% {
+    transform: translate(-37.0px, 19.1px) scale(0.97);
+  }
+  41.67% {
+    transform: translate(-64.1px, 11.0px) scale(0.90);
+  }
+  50.00% {
+    transform: translate(-74.0px, 0.0px) scale(0.80);
+  }
+  58.33% {
+    transform: translate(-64.1px, -11.0px) scale(0.70);
+  }
+  66.67% {
+    transform: translate(-37.0px, -19.1px) scale(0.63);
+  }
+  75.00% {
+    transform: translate(-0.0px, -22.0px) scale(0.60);
+  }
+  83.33% {
+    transform: translate(37.0px, -19.1px) scale(0.63);
+  }
+  91.67% {
+    transform: translate(64.1px, -11.0px) scale(0.70);
+  }
+  100.00% {
+    transform: translate(74.0px, -0.0px) scale(0.80);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr-orbit > *,
+  .cr-key,
+  .cr-spin,
+  .cr-spin-slow,
+  .cr-blink,
+  .cr-jet,
+  .cr-flicker,
+  .cr-tentacle {
+    animation: none;
+  }
+}
+
 /* 汐汐's pool. */
 .tide-pool {
   fill: var(--tide-water-lo);
@@ -5013,8 +5303,204 @@ div.course-card.is-dragging {
   padding: var(--space-2) var(--space-3);
 }
 
+
+/* ---- The five, talking (DESIGN 五只桌宠与形态) ---- */
+.companion-talk {
+  display: grid;
+  grid-template-columns: minmax(var(--pet-stage), 1fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.chat-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: calc(var(--pet-stage) * 2);
+  overflow-y: auto;
+}
+
+.chat-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 85%;
+}
+
+.chat-line p {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.chat-line.is-mine {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.chat-line.is-mine p {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.chat-form,
+.pet-talk-form {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.chat-form .input,
+.pet-talk-form .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pet-talk {
+  width: calc(var(--nav-width) + var(--space-7));
+}
+
+.pet-talk p {
+  margin: 0 0 var(--space-2);
+}
+
+.pet-talk-report {
+  margin-top: var(--space-2);
+}
+
+.companion-pets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.pet-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--dex-item), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pet-roster-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-ui) var(--ease),
+    transform var(--duration-ui) var(--ease);
+}
+
+.pet-roster-item:hover {
+  transform: translateY(-1px);
+}
+
+.pet-roster-item[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.pet-roster-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.pet-roster-figure {
+  width: 100%;
+}
+
+.pet-forms {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: center;
+}
+
+.pet-forms li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pet-forms-figure {
+  display: grid;
+  place-items: center;
+  width: min(100%, var(--dex-item));
+  aspect-ratio: 200 / 220;
+}
+
+.pet-forms-lock {
+  display: grid;
+  place-items: center;
+  width: 60%;
+  aspect-ratio: 1;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-muted);
+}
+
+.pet-forms .is-locked strong,
+.pet-story .is-locked {
+  color: var(--color-text-muted);
+}
+
+.pet-story {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+/* Growing into the next form: a glow, a little bigger, then the new one (Pet.tsx EVOLVE_MS). */
+.pet-evolving {
+  animation: pet-evolve 2.4s var(--ease);
+}
+
+@keyframes pet-evolve {
+  0% {
+    filter: none;
+    transform: scale(1);
+  }
+  35% {
+    filter: brightness(1.9) drop-shadow(0 0 12px var(--cr-star-light));
+    transform: scale(1.08);
+  }
+  55% {
+    filter: brightness(2.4) drop-shadow(0 0 18px var(--cr-star-light));
+    transform: scale(0.96);
+  }
+  100% {
+    filter: none;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-evolving {
+    animation: none;
+  }
+}
+
 @media (max-width: 860px) {
   .companion-home,
+  .companion-talk,
   .dex-motions {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5022,6 +5508,10 @@ div.course-card.is-dragging {
   .companion-stage,
   .dex-player {
     position: static;
+  }
+
+  .pet-forms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .dex-player {

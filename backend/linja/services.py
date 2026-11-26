@@ -623,7 +623,7 @@ EDITABLE = {
     "learning.external": ("learning.external", bool),
     "pet.talk": ("pet.talk", {"off", "sometimes", "often"}),
     "pet.quiz": ("pet.quiz", bool),
-    "pet.character": ("pet.character", {"berry", "tide"}),  # DESIGN §6: 莓莓 or 汐汐
+    "pet.character": ("pet.character", set(cfgmod.PET_CHARACTERS)),  # DESIGN 五只桌宠
     "pet.sound": ("pet.sound", bool),
     "pet.volume": ("pet.volume", {20, 40, 60, 80, 100}),
     # ARCHITECTURE §11: how many assignments run side by side (the AI quota goes faster).
@@ -748,6 +748,14 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
         conn = ctx.connect()
         try:
             db.record_event(conn, "usage_settings_changed")
+        finally:
+            conn.close()
+    if "pet.character" in changes:
+        from linja import pet_growth
+
+        conn = ctx.connect()
+        try:
+            pet_growth.set_active(conn, cfg.pet.character)
         finally:
             conn.close()
     if "desktop_shortcut" in changes:
@@ -1799,8 +1807,9 @@ def course_chat_reply(ctx: Context, course_id: int, reply_id: int, slide_id: int
 def pet_view(ctx: Context, conn: sqlite3.Connection, focus: bool, after: int = -1) -> dict[str, Any]:
     from linja import pet, pet_growth
 
-    state = pet.pet_state(conn, focus=focus)
     cfg = ctx.load_config()
+    pet_growth.set_active(conn, cfg.pet.character)  # the settings say which one is out
+    state = pet.pet_state(conn, focus=focus)
     state.talk_every_s = 0 if focus else pet.TALK_EVERY.get(cfg.pet.talk, 0)
     state.character = cfg.pet.character
     # DESIGN §6 声音: silent in focus mode and after "安静一会儿".
@@ -1847,10 +1856,78 @@ def pet_battle_answer(
 
 
 def pet_line(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, Any] | None:
-    from linja import pet
+    from linja import pet, pet_talk
 
     cfg = ctx.load_config()
-    return pet.next_line(conn, cfg.pet.talk, cfg.pet.quiz, focus)
+    line = pet.next_line(conn, cfg.pet.talk, cfg.pet.quiz, focus, said=lambda: pet_talk.take_remark(conn))
+    if cfg.pet.talk != "off" and not focus and pet_talk.remarks_due(conn):
+        _in_background(ctx, "pet-remark", lambda c: _prepare_remark(ctx, c))
+    return line
+
+
+def _prepare_remark(ctx: Context, conn: sqlite3.Connection) -> None:
+    """Something the pet will say later, made when the student's limits leave room (REQUIREMENTS 五只桌宠)."""
+    from linja import pet_talk
+
+    cfg = ctx.load_config()
+    if usage.blocked(conn, cfg, "background", "main") is not None or not pet_talk.remarks_due(conn):
+        return
+    try:
+        pet_talk.prepare_remark(conn, lambda: ctx.backend(cfg, "main"))
+    except Exception as err:  # noqa: BLE001 - no model or no quota: the pet says its ordinary lines
+        log.info("the pet has nothing new to say: %s", type(err).__name__)
+
+
+_BUSY: set[str] = set()
+_BUSY_LOCK = threading.Lock()
+
+
+def _in_background(ctx: Context, name: str, work: Callable[[sqlite3.Connection], None]) -> None:
+    """One at a time per name, on its own connection; at once in tests."""
+    with _BUSY_LOCK:
+        if name in _BUSY:
+            return
+        _BUSY.add(name)
+
+    def run() -> None:
+        conn = ctx.connect()
+        try:
+            work(conn)
+        finally:
+            conn.close()
+            with _BUSY_LOCK:
+                _BUSY.discard(name)
+
+    if ctx.run_inline:
+        run()
+    else:
+        threading.Thread(target=run, name=f"linja-{name}", daemon=True).start()
+
+
+def pet_roster(ctx: Context, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    from linja import pet_growth
+
+    pet_growth.set_active(conn, ctx.load_config().pet.character)
+    return pet_growth.roster(conn)
+
+
+def pet_chat(ctx: Context, conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    from linja import pet_talk
+
+    return pet_talk.messages(conn)
+
+
+def pet_chat_post(ctx: Context, conn: sqlite3.Connection, text: str) -> dict[str, Any]:
+    """The student talks to the pet: Main answers in its voice, in the background (a chat is asked for)."""
+    from linja import pet_growth, pet_talk
+
+    cfg = ctx.load_config()
+    pet = pet_growth.active(conn)
+    reply_id = pet_talk.post(conn, text, pet=pet)
+    _in_background(
+        ctx, f"pet-chat-{reply_id}", lambda c: pet_talk.answer(c, reply_id, lambda: ctx.backend(cfg, "main"), pet=pet)
+    )
+    return {"reply_id": reply_id}
 
 
 def pet_quiz_question(conn: sqlite3.Connection, qid: int) -> dict[str, Any]:

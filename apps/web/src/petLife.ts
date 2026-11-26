@@ -10,10 +10,12 @@
  *   touch:  the mouse
  *   play:   games and the menu */
 
+// With the extension, so Node runs it in tests as it is.
+import { PETS, TEMPER, type PetId } from "./petKinds.ts";
 import type { MotionId } from "./petMotions";
 
-/** Only one of the two can do these. */
-export const ONLY: Partial<Record<MotionId, "berry" | "tide">> = { bubble: "berry", splash: "tide" };
+/** Only one pet does these: its own (petKinds.ts). */
+export const ONLY: Partial<Record<MotionId, PetId>> = Object.fromEntries(PETS.flatMap((pet) => TEMPER[pet].own.map((id) => [id, pet])));
 
 export const FEELINGS = ["proud", "excited", "caring", "grumpy", "happy", "touched", "focused", "sleepy", "hungry", "playful", "lonely", "fresh", "calm"] as const;
 export type Feeling = (typeof FEELINGS)[number];
@@ -35,7 +37,7 @@ export const CUES: Record<MotionId, string[]> = {
   clapdance: ["on:practice_finished", "on:spirit_friend"],
   robot: ["on:learned", "on:update"],
   ribbon_dance: ["on:weekly_pack", "feel:happy"],
-  encore: ["on:level_up", "on:spirit_master"],
+  encore: ["on:level_up", "on:spirit_master", "on:evolve"],
   // acts
   wave: ["on:new_day", "touch:enter"],
   bigwave: ["on:hello", "on:reunion", "on:back"],
@@ -47,7 +49,7 @@ export const CUES: Record<MotionId, string[]> = {
   thumbs: ["on:run_done", "on:right", "feel:caring"],
   clap: ["on:streak", "on:right"],
   fistpump: ["on:battle_lost", "feel:caring", "play:lose", "on:battle_hit"],
-  jump: ["on:level_up", "on:right", "on:spirit_friend"],
+  jump: ["on:level_up", "on:right", "on:spirit_friend", "on:evolve"],
   hop: ["feel:fresh", "touch:poke"],
   backflip: ["on:spirit_master", "on:battle_won"],
   cartwheel: ["on:practice_finished", "feel:excited"],
@@ -70,11 +72,17 @@ export const CUES: Record<MotionId, string[]> = {
   sing: ["time:evening", "feel:happy"],
   bubble: ["feel:calm", "time:afternoon"],
   splash: ["feel:calm", "time:afternoon"],
+  puff: ["on:fed", "feel:playful", "feel:happy"],
+  tailwag: ["feel:happy", "touch:pat", "on:hello"],
+  windup: ["feel:fresh", "time:morning", "on:sitting"],
+  pounce: ["feel:playful", "touch:poke", "on:encounter"],
+  scan: ["on:new_material", "feel:focused", "on:new_assignment", "feel:calm"],
+  assemble: ["on:level_up", "on:quest_done", "on:evolve", "feel:proud"],
   look: ["on:new_material", "feel:calm", "feel:lonely"],
   tilt: ["feel:calm", "feel:hungry"],
   hum: ["feel:calm", "time:evening"],
   study_bow: ["on:practice_finished", "feel:proud"],
-  heart_spin: ["on:reunion", "feel:touched"],
+  heart_spin: ["on:reunion", "feel:touched", "on:evolve"],
   // moods
   nod: ["on:explained", "on:learned", "on:right", "feel:focused", "feel:caring"],
   shake: ["feel:grumpy", "play:lose"],
@@ -120,10 +128,10 @@ export const CUES: Record<MotionId, string[]> = {
 };
 
 /** Motions too big for a quiet corner: while the student concentrates she only does the others. */
-const SMALL = new Set<MotionId>(["look", "tilt", "nod", "think", "hum", "yawn", "attention", "read", "hairsway", "blushing", "taichi", "stretch"]);
+const SMALL = new Set<MotionId>(["scan", "look", "tilt", "nod", "think", "hum", "yawn", "attention", "read", "hairsway", "blushing", "taichi", "stretch"]);
 
 export type Context = {
-  character: "berry" | "tide";
+  character: PetId;
   feeling: Feeling;
   learned: readonly string[];
   learns: Readonly<Record<string, number>>;
@@ -180,7 +188,8 @@ export class Life {
 
   pace(c: Context): number {
     const [lo, hi] = PACE[c.feeling];
-    return (lo + this.random() * (hi - lo)) * (c.hush ? 3 : 1) * 1000;
+    // A quick one does something sooner, an easy-going one later (petKinds.ts TEMPER).
+    return ((lo + this.random() * (hi - lo)) * (c.hush ? 3 : 1) * 1000) / TEMPER[c.character].tempo;
   }
 
   did(id: MotionId, at: Date): void {
@@ -198,7 +207,8 @@ export class Life {
     const seen = new Set(c.seen);
     const weigh = (id: MotionId) => {
       const ago = (c.at.getTime() - (this.last.get(id) ?? 0)) / 60_000;
-      return (seen.has(id) ? 1 : 3) * Math.min(1, 0.15 + ago / 15);
+      // Its own motions are its favourites.
+      return (seen.has(id) ? 1 : 3) * Math.min(1, 0.15 + ago / 15) * (ONLY[id] ? 2 : 1);
     };
     const id = draw(open, weigh, this.random);
     return id;
@@ -210,7 +220,9 @@ export class Life {
     // Someone sleepy, cross or concentrating does not start dancing because it is Saturday.
     if (!["sleepy", "grumpy", "focused", "caring", "hungry"].includes(c.feeling)) for (const cue of timeCues(c.at)) cues.push([cue, cue === "time:cold" ? 0.5 : 1.5]);
     else if (c.feeling === "sleepy" && timeCues(c.at).includes("time:late")) cues.push(["time:late", 2]);
-    const left = [...cues];
+    // What each pet is fond of comes up more often (petKinds.ts TEMPER.likes).
+    const likes = TEMPER[c.character].likes;
+    const left = cues.map(([cue, w]): [string, number] => [cue, w * (likes[cue] ?? 1)]);
     while (left.length) {
       const picked = draw(left, ([, w]) => w, this.random);
       left.splice(left.indexOf(picked), 1);
@@ -233,7 +245,7 @@ function draw<T>(list: readonly T[], weigh: (x: T) => number, random: () => numb
 
 // Several things at once: the most important one is answered.
 const IMPORTANCE = [
-  "level_up", "spirit_master", "spirit_friend", "reunion", "hello", "new_wear", "dressed", "fed", "battle_won", "battle_lost", "streak",
+  "evolve", "level_up", "spirit_master", "spirit_friend", "reunion", "hello", "new_wear", "dressed", "fed", "battle_won", "battle_lost", "streak",
   "quest_done", "run_done", "run_failed", "run_blocked", "run_partial", "weekly_pack", "practice_finished", "deadline", "new_assignment",
   "new_day", "encounter", "connected", "new_term", "learned", "explained", "new_material", "run_started", "update",
 ]; // prettier-ignore

@@ -4,14 +4,15 @@ import { t } from "../i18n";
 import { useActor, useBlink } from "../petActor";
 import { FillStem } from "../pages/Practice";
 import { questionShown } from "../question";
-import { PetGirl, type Character } from "./PetGirl";
+import type { PetId } from "../petKinds";
+import { PetBody } from "./PetBody";
 import { asMath, Rich, RichInline } from "./Rich";
 import { Spirit, spiritName } from "./Spirit";
 
 /* A challenge (DESIGN §6 挑战画面): her on the left, the spirit on the right, one question at a time.
  * The backend keeps score; this shows it. Keys: 1-4, t / f, Enter. */
 
-export function SpiritBattle({ start, growth, character, onMore, onBack }: { start: Battle; growth: PetGrowth; character: Character; onMore: () => void; onBack: () => void }) {
+export function SpiritBattle({ start, growth, character, onMore, onBack }: { start: Battle; growth: PetGrowth; character: PetId; onMore: () => void; onBack: () => void }) {
   const [battle, setBattle] = useState(start);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,7 +91,7 @@ export function SpiritBattle({ start, growth, character, onMore, onBack }: { sta
         <div className="battle-side">
           <Hearts n={battle.hearts} full={battle.hearts_full} label={t("companion.battle.hearts", { name, n: battle.hearts, full: battle.hearts_full })} />
           <div className="battle-pet">
-            <PetGirl character={character} motion={act?.id ?? null} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={growth.wearing} />
+            <PetBody pet={character} form={growth.form} motion={act?.id ?? null} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={growth.wearing} />
           </div>
           <span className="small">{name}</span>
         </div>

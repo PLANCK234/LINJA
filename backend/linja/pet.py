@@ -16,6 +16,7 @@ import json
 import random
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -352,6 +353,7 @@ def next_line(
     focus: bool = False,
     now: datetime | None = None,
     rng: random.Random | None = None,
+    said: Callable[[], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any] | None:
     now = now or datetime.now(UTC)
     rng = rng or random.Random()
@@ -366,6 +368,12 @@ def next_line(
     if last is not None and now - last < timedelta(seconds=every * 0.8):
         return None
     line = _nudge(conn, now)
+    # Every other time, what the pet prepared in its own words (pet_talk.py), if there is something.
+    if line is None and said is not None and rng.random() < 0.6:
+        own = said()
+        if own is not None:
+            actions = [{"label": t("pet.open"), "href": own["href"]}] if own["href"] else []
+            line = {**_line("remark", own["text"], actions), "motion": own["motion"]}
     if line is None:
         makers = [_tip, _quiz] if quiz else [_tip]
         rng.shuffle(makers)

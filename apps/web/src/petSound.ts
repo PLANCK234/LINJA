@@ -23,6 +23,11 @@ const NOTES: Record<PetSound, [number, number, number, OscillatorType][]> = {
 };
 
 let ctx: AudioContext | null = null;
+/** Each pet has a voice of its own: every note is this much higher or lower (petKinds.ts). */
+let voice = 1;
+export function setVoice(pitch: number): void {
+  voice = pitch;
+}
 
 function makeContext(): AudioContext {
   // WebKit before Safari 14.1 only has the prefixed name.
@@ -67,7 +72,7 @@ export function playSound(kind: PetSound, volume: number): void {
   const audio = ready(volume);
   if (!audio) return;
   const peak = 0.18 * Math.min(1, volume / 100);
-  for (const [freq, at, len, wave] of NOTES[kind]) note(audio, audio.destination, freq, audio.currentTime + at, len, peak, wave);
+  for (const [freq, at, len, wave] of NOTES[kind]) note(audio, audio.destination, freq * voice, audio.currentTime + at, len, peak, wave);
 }
 
 // A cheerful loop of sixteen eighths: two bars, bass and tune, steps of the major scale.

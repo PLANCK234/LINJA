@@ -540,6 +540,49 @@ export const MOTIONS = {
       return { kickR: 0.75 * w, lean: -0.1 * w, ...both(span(s, 2.6), 0.8, 0.15 + 0.2 * w), handL: "open", handR: "open", face: "happy", mouth: "open", fx: ["bubbles"] };
     },
   },
+  // Only one pet does each of these (petKinds.ts TEMPER.own).
+  puff: {
+    kind: "act", secs: 2.6,
+    at: (s) => {
+      const draw = smooth(0, 1, s) * (1 - smooth(1, 1.25, s));
+      const out = smooth(1.05, 1.3, s) * (1 - smooth(2.1, 2.6, s));
+      return { sy: 1 + 0.06 * draw - 0.04 * out, sx: 1 - 0.03 * draw + 0.04 * out, pitch: -0.35 * draw + 0.15 * out, lean: 0.06 * out, ears: 0.3 * draw, face: draw > 0.3 ? "closed" : "open", mouth: out > 0.2 ? "o" : "rest", fx: out > 0.2 ? ["sparks"] : [] };
+    },
+  },
+  tailwag: {
+    kind: "act", secs: 3,
+    at: (s) => ({ lean: 0.07 * sin(s * 11) * span(s, 3), x: 1.5 * sin(s * 11), chest: 0.03 * sin(s * 11 + 1), head: -0.05 * sin(s * 11 + 0.6), ears: 0.35 * sin(s * 11 + 1.2), face: "happy", mouth: "cat" }),
+  },
+  windup: {
+    kind: "act", secs: 3.2,
+    at: (s) => {
+      const tick = floor(min(s, 2) / 0.4);
+      const step = s < 2 ? exp(-((s % 0.4) * 14)) : 0;
+      const hop = s > 2.1 ? hopAt(min(1, (s - 2.1) / 0.7)) : { up: 0, sx: 1, sy: 1 };
+      return { lean: (tick % 2 ? 0.05 : -0.05) * (s < 2 ? 1 : 0), sy: (1 - 0.04 * step) * hop.sy, sx: hop.sx, y: -26 * hop.up, ...both(span(s, 2.2), 0.1, -0.5), atL: ["belly", 0.8], atR: ["belly", 0.8], face: s < 2 ? "closed" : "happy", mouth: s < 2 ? "cat" : "open", ears: 0.2 * step, fx: s > 2.1 ? ["sparks"] : [] };
+    },
+  },
+  pounce: {
+    kind: "act", secs: 2.4,
+    at: (s, side) => {
+      const crouch = smooth(0, 0.4, s) * (1 - smooth(1.05, 1.15, s));
+      const leap = s > 1.1 ? hopAt(min(1, (s - 1.1) / 0.8)) : { up: 0, sx: 1, sy: 1 };
+      const go = smooth(1.1, 1.9, s);
+      return { sy: (1 - 0.14 * crouch) * leap.sy, sx: (1 + 0.06 * crouch) * leap.sx, y: -34 * leap.up, x: side * 16 * go * (1 - smooth(1.9, 2.4, s)), lean: side * (0.12 * crouch + 0.1 * leap.up) + 0.03 * sin(s * 30) * crouch, eyes: 1 + 0.15 * crouch, ...both(go * (1 - smooth(2, 2.4, s)), 0.5, 0.6), face: "open", mouth: s > 1.1 ? "open" : "rest", ears: 0.5 * crouch };
+    },
+  },
+  scan: {
+    kind: "act", secs: 3,
+    at: (s) => ({ yaw: 0.8 * sin((s / 3) * 2 * PI) * span(s, 3), pitch: 0.12 * sin(s * 2), eyes: 1.1, head: 0.04 * sin(s * 4), fx: ["dots"], mouth: "rest" }),
+  },
+  assemble: {
+    kind: "act", secs: 2.8,
+    at: (s) => {
+      const squeeze = smooth(0, 0.5, s) * (1 - smooth(0.5, 0.8, s));
+      const turn = smooth(0.6, 2.2, s);
+      return { sy: 1 - 0.1 * squeeze + 0.05 * sin(turn * PI), sx: 1 + 0.06 * squeeze, spin: 2 * PI * turn, y: -14 * sin(turn * PI), ...both(sin(turn * PI), 0.9, 0.5), face: turn > 0.95 ? "happy" : "open", mouth: turn > 0.95 ? "smile" : "o", fx: turn > 0.95 ? ["stars"] : ["sparks"] };
+    },
+  },
   look: { kind: "act", secs: 2.6, at: (s) => ({ turn: 0.15 * sin(s * 2.6 - 0.3), yaw: 0.75 * sin(s * 2.6), head: 0.06 * sin(s * 2.6), chest: 0.05 * sin(s * 2.6), ears: 0.2 * sin(s * 5), eyes: 1.04 }) },
   tilt: { kind: "act", secs: 2, at: (s) => ({ head: 0.26 * sin(min(1, s / 2) * PI), lean: 0.05 * sin(min(1, s / 2) * PI), ears: 0.4 * sin(s * 8) * exp(-s) }) },
   hum: { kind: "act", secs: 4, at: (s) => ({ y: -3 * abs(sin(s * 5)), head: 0.13 * sin(s * 5), chest: 0.06 * sin(s * 5), ...both(1, 0.25, -0.5), atL: ["belly", 0.9], atR: ["belly", 0.9], ears: 0.3 * sin(s * 5), face: "closed", mouth: "cat", fx: ["notes"] }) },

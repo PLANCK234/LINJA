@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ALL_CUES, canPlay, CUES, FEELINGS, foremost, Life, MOMENTS, motionsAt, ONLY, Presence, timeCues, type Context, type Feeling } from "../src/petLife.ts";
+import { PETS } from "../src/petKinds.ts";
 import { MOTIONS, motionsOf, type MotionId } from "../src/petMotions.ts";
 
 const ids = Object.keys(MOTIONS) as MotionId[];
@@ -47,9 +48,11 @@ test("what she has to learn is a motion, and cannot be played before", () => {
   assert.ok(canPlay("huashou", context({ learned: [] })));
   assert.ok(Object.keys(ONLY).every((id) => id in MOTIONS));
   assert.ok(!canPlay("splash", context()) && canPlay("bubble", context()));
+  assert.ok(canPlay("windup", context({ character: "clock" })) && !canPlay("windup", context({ character: "cube" })));
+  for (const pet of PETS) assert.ok(Object.values(ONLY).includes(pet), `${pet} has nothing of its own`);
   // Early on there is still an answer to everything that can happen.
   const life = new Life(seeded());
-  for (const character of ["berry", "tide"] as const)
+  for (const character of PETS)
     for (const m of MOMENTS) assert.ok(life.choose(`on:${m}`, context({ learned: [], character })), m);
 });
 
@@ -128,4 +131,20 @@ test("long sitting is noticed once, a break starts it over, coming back is notic
   assert.equal(p.moved(t + 20 * minute), "back");
   assert.ok(!p.satLong(t + 21 * minute));
   assert.equal(p.moved(t + 28 * minute), null); // a short break is not an absence
+});
+
+test("each pet has a temper of its own: what it likes comes up more, a quick one moves sooner", () => {
+  const evening = (character: (typeof PETS)[number]) => {
+    let n = 0;
+    for (let i = 0; i < 600; i++) if (new Life(seeded(i * 7919 + 104729)).idle(context({ character, feeling: "happy", at: new Date(2026, 10, 25, 19) }))?.cue === "time:evening") n++;
+    return n;
+  };
+  assert.ok(evening("tide") > evening("berry") * 1.2, "汐汐 is fond of evenings");
+  const pace = (character: (typeof PETS)[number]) => new Life(seeded(9)).pace(context({ character, feeling: "happy" }));
+  assert.ok(pace("clock") < pace("berry") && pace("berry") < pace("cream"));
+  let own = 0;
+  for (let i = 0; i < 300; i++) if (new Life(seeded(i * 7919 + 104729)).choose("feel:playful", context({ character: "clock", seen: Object.keys(MOTIONS) })) === "pounce") own++;
+  let other = 0;
+  for (let i = 0; i < 300; i++) if (new Life(seeded(i * 7919 + 104729)).choose("feel:playful", context({ character: "clock", seen: Object.keys(MOTIONS) })) === "hipswing") other++;
+  assert.ok(own > other, `${own} vs ${other}`);
 });

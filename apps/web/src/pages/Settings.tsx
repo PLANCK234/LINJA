@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
-import { PetGirl } from "../components/PetGirl";
+import { PetBody } from "../components/PetBody";
+import { PETS } from "../petKinds";
 import { DefaultLanguage } from "../components/DefaultLanguage";
 import { LangSwitch } from "../components/LangSwitch";
 import { OpenFolder } from "../components/OpenFolder";
@@ -424,9 +425,10 @@ function LearningSection({ s, reload }: { s: Settings; reload: () => void }) {
   );
 }
 
-/** "桌宠" (DESIGN §6): which look, whether and how often she talks and quizzes, and her sounds. */
+/** "桌宠" (DESIGN §6, 五只桌宠): which of the five, in the form it has grown into; whether and how often she talks and quizzes, and her sounds. */
 function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
   const [note, setNote] = useState<string | null>(null);
+  const roster = useData(api.petRoster, [s.pet.character]);
   const name = t(`petSettings.character.${s.pet.character ?? "berry"}`);
   const save = (changes: Record<string, unknown>) =>
     void api
@@ -441,7 +443,7 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
       <h2 id="pet-settings">{t("petSettings.title")}</h2>
       <div className="card stack stack-tight">
         <div className="pet-pick" role="radiogroup" aria-label={t("petSettings.character")}>
-          {(["berry", "tide"] as const).map((c) => (
+          {PETS.map((c) => (
             <button
               key={c}
               type="button"
@@ -451,7 +453,7 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
               onClick={() => save({ "pet.character": c })}
             >
               <span className="pet-pick-figure" aria-hidden="true">
-                <PetGirl character={c} motion="huashou" />
+                <PetBody pet={c} form={roster.data?.find((r) => r.pet === c)?.form ?? 1} motion={s.pet.character === c ? "wave" : null} />
               </span>
               <span className="stack stack-tight">
                 <strong>{t(`petSettings.character.${c}`)}</strong>
@@ -460,6 +462,7 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
             </button>
           ))}
         </div>
+        <span className="muted small">{t("petSettings.formsHint")}</span>
         <div className="segmented" role="radiogroup" aria-label={t("petSettings.talk", { name })}>
           {(["off", "sometimes", "often"] as const).map((v) => (
             <button key={v} type="button" role="radio" aria-checked={s.pet.talk === v} onClick={() => save({ "pet.talk": v })}>

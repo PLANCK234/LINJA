@@ -1,3 +1,4 @@
+import type { Form, PetId } from "./petKinds";
 import type { Lang, Tr } from "./i18n";
 import { viewQuery, type ViewSource } from "./viewer";
 
@@ -63,6 +64,8 @@ export type Today = {
 export type PetAttr = "insight" | "memory" | "logic" | "words" | "craft" | "grit";
 export type PetQuest = { id: string; have: number; need: number; done: boolean; paid: boolean };
 export type PetGrowth = {
+  pet: PetId;
+  form: Form;
   level: number;
   xp: number;
   xp_need: number;
@@ -84,6 +87,10 @@ export type PetGrowth = {
   memories: { kind: string; at: string; item: string }[];
   follow: { id: number; look: number } | null;
 };
+/** The five, side by side (REQUIREMENTS 五只桌宠): each grows by itself. */
+export type PetRosterEntry = { pet: PetId; level: number; form: Form; xp: number; xp_need: number; active: boolean; emotion: string };
+/** A conversation with the pet: Main answering in its voice (ARCHITECTURE §13.1 桌宠说话). */
+export type PetChatLine = { id: number; speaker: "user" | "pet"; body: string | null; motion: string; href: string; status: "pending" | "done" | "failed"; at: string };
 export type PetInteraction = "meet" | "pat" | "highfive" | "rps" | "play" | "dance" | "poke";
 export type PetMoment = { id: number; moment: string } & Record<string, unknown>;
 
@@ -119,7 +126,7 @@ export type PetState = {
   target: string;
   bubble: { text: string; actions: { label: string; href: string }[]; sticky: boolean } | null;
   talk_every_s: number;
-  character: "berry" | "tide"; // DESIGN §6: which drawing
+  character: PetId; // DESIGN 五只桌宠: which one is out
   sound: boolean; // off in focus mode and after "安静一会儿"
   volume: number;
   quiet: boolean;
@@ -128,8 +135,10 @@ export type PetState = {
   moments: PetMoment[];
 };
 export type PetLine = {
-  kind: "tip" | "nudge" | "quiz";
+  kind: "tip" | "nudge" | "quiz" | "remark";
   text: string;
+  /** A remark comes with what to do while saying it (a cue of petLife.ts). */
+  motion?: string;
   actions: { label: string; href: string }[];
   quiz: { question_id: number; kind: "true_false" | "choice"; stem: string; options: string[]; tr?: QuestionTr | null } | null;
 };
@@ -152,7 +161,7 @@ export type Settings = {
   packs: string[];
   profile: Profile;
   learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
-  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: "berry" | "tide"; sound: boolean; volume: number };
+  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: PetId; sound: boolean; volume: number };
   executor: { parallel_runs: number };
   ui: { language: Lang; default_language: Lang };
   translator: { older: boolean; has_older: boolean };
@@ -664,6 +673,9 @@ export const api = {
     call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
   pet: (focus = false, after = -1) => call<PetState>("GET", `/api/pet?focus=${focus}&after=${after}`),
   petGrowth: () => call<PetGrowth>("GET", "/api/pet/growth"),
+  petRoster: () => call<PetRosterEntry[]>("GET", "/api/pet/roster"),
+  petChat: () => call<PetChatLine[]>("GET", "/api/pet/chat"),
+  petChatPost: (text: string) => call<{ reply_id: number }>("POST", "/api/pet/chat", { text }),
   petInteract: (action: PetInteraction) => call<PetGrowth>("POST", `/api/pet/growth/interactions/${action}`),
   petFeed: (snack: string) => call<PetGrowth>("POST", `/api/pet/growth/feed/${snack}`),
   petBuy: (item: string) => call<PetGrowth>("POST", `/api/pet/growth/buy/${item}`),
@@ -733,6 +745,7 @@ const EVENT_TYPES = [
   "practice_checked",
   "pet_growth_changed",
   "pet_moment",
+  "pet_chat",
   "canvas_session_lost",
   "canvas_session_restored",
   "mistake_saved",

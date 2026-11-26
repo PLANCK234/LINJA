@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PetInteraction, type PetLine, type PetMoment, type PetState } from "../api";
-import { PetGirl, type PetZone } from "../components/PetGirl";
+import { PetBody } from "../components/PetBody";
+import type { PetZone } from "../components/PetGirl";
 import { PetMenu } from "../components/PetMenu";
+import { PetTalk } from "../components/PetTalk";
 import { asMath, Rich, RichInline } from "../components/Rich";
 import { Spirit } from "../components/Spirit";
 import { t } from "../i18n";
 import { Gestures, judge, THROWS, Wheel, type Throw } from "../petGestures";
 import { contextOf, useBlink, useSeen, type Act } from "../petActor";
+import { TEMPER, type PetId } from "../petKinds";
 import { canPlay, foremost, Life, motionsAt, Presence } from "../petLife";
 import { motion as motionOf, motionsOf, type MotionId } from "../petMotions";
-import { playBeat, playSound, unlockSound, type PetSound } from "../petSound";
+import { playBeat, playSound, setVoice, unlockSound, type PetSound } from "../petSound";
 import { useData } from "../useData";
 import { questionShown } from "../question";
 
@@ -44,9 +47,11 @@ const SHOW_AGAIN_MS = 4 * 60_000;
 /** Moments with a word to go with them; the others are only answered with a motion. */
 const SAID = new Set([
   "hello", "reunion", "new_day", "level_up", "spirit_friend", "spirit_master", "quest_done", "streak", "fed", "new_wear", "battle_lost", "practice_finished",
-  "weekly_pack", "sitting", "back", "run_failed",
+  "weekly_pack", "sitting", "back", "run_failed", "evolve",
 ]); // prettier-ignore
-const SOUNDS: Record<string, PetSound> = { level_up: "cheer", spirit_friend: "win", spirit_master: "cheer", quest_done: "right", streak: "clap", hello: "hello", reunion: "hello", fed: "pop" };
+/** How long growing into the next form takes on screen (DESIGN 五只桌宠与形态 进化). */
+const EVOLVE_MS = 2400;
+const SOUNDS: Record<string, PetSound> = { evolve: "cheer", level_up: "cheer", spirit_friend: "win", spirit_master: "cheer", quest_done: "right", streak: "clap", hello: "hello", reunion: "hello", fed: "pop" };
 const CLICKED: Record<PetZone, { motion: MotionId; sound: PetSound }> = {
   head: { motion: "coy", sound: "poke" },
   ear: { motion: "earflick", sound: "pop" },
@@ -102,6 +107,8 @@ export function PetPage() {
   const [game, setGame] = useState<Game | null>(null);
   const [badge, setBadge] = useState<"sound-on" | "sound-off" | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [talking, setTalking] = useState(false);
+  const [evolving, setEvolving] = useState(false);
   const [soundOn, setSoundOn] = useState<boolean | null>(null); // until the backend agrees
   const lastWave = useRef(0);
   const figure = useRef<HTMLDivElement>(null);
@@ -126,7 +133,7 @@ export function PetPage() {
   const growth = useRef(data?.growth);
   growth.current = data?.growth;
   const hush = focus || (data?.quiet ?? false);
-  const who = useRef<{ character: "berry" | "tide"; hush: boolean; talks: boolean }>({ character: "berry", hush: false, talks: false });
+  const who = useRef<{ character: PetId; hush: boolean; talks: boolean }>({ character: "berry", hush: false, talks: false });
   who.current = { character: data?.character ?? "berry", hush, talks: (data?.talk_every_s ?? 0) > 0 && !hush };
   const life = useRef(new Life());
   const presence = useRef(new Presence());
@@ -187,10 +194,15 @@ export function PetPage() {
       respond(`on:${m.moment}`, { touched: false });
       const sound_ = SOUNDS[m.moment];
       if (sound_ && !who.current.hush) play(sound_);
+      if (m.moment === "evolve") {
+        setEvolving(true);
+        window.setTimeout(() => setEvolving(false), EVOLVE_MS);
+      }
       if (!who.current.talks || !SAID.has(m.moment)) return;
       const learned = typeof m.learned === "string" && m.learned ? t(`pet.motion.${m.learned}`) : "";
       const key = m.moment === "level_up" && learned ? "pet.moment.level_up.learned" : `pet.moment.${m.moment}`;
-      setSaid(t(key, { name: t(`petSettings.character.${who.current.character}`), days: Number(m.days ?? 0), level: Number(m.level ?? 0), n: Number(m.n ?? 0), motion: learned }));
+      const form = t(`pet.form.${who.current.character}.${Number(m.form ?? 1)}`);
+      setSaid(t(key, { form, name: t(`petSettings.character.${who.current.character}`), days: Number(m.days ?? 0), level: Number(m.level ?? 0), n: Number(m.n ?? 0), motion: learned }));
     },
     [play, respond],
   );
@@ -241,6 +253,9 @@ export function PetPage() {
   useEffect(() => {
     setSoundOn(null);
   }, [data?.sound]);
+  useEffect(() => {
+    setVoice(TEMPER[data?.character ?? "berry"].pitch);
+  }, [data?.character]);
 
   // State bubbles: ordinary ones fold after 8 s; "needs you" and urgent ones stay.
   useEffect(() => {
@@ -324,6 +339,8 @@ export function PetPage() {
           if (l) {
             setAnswered(null);
             setLine(l);
+            // Something the pet thought of by itself comes with its own motion (pet_talk.py).
+            if (l.motion) respond(l.motion, { touched: false });
           }
         })
         .catch(() => undefined)
@@ -333,7 +350,7 @@ export function PetPage() {
     };
     timer = window.setTimeout(ask, Math.min(90_000, every * 1000));
     return () => window.clearTimeout(timer);
-  }, [every, focus]);
+  }, [every, focus, respond]);
 
   // A tip or reminder folds after 8 s; a quiz stays until answered, then folds 8 s later.
   useEffect(() => {
@@ -687,11 +704,22 @@ export function PetPage() {
   busy.current = Boolean(holding || act || party || game || press.current);
   const now_: Act = holding ? { id: holding, side: 1, take: 0 } : (act ?? { id: base as MotionId, side: 1, take: 0 });
   seen(now_.id ?? null);
-  const other = data.character === "berry" ? "tide" : "berry";
+  const name = t(`petSettings.character.${data.character}`);
 
   return (
     <div className="pet" onPointerEnter={onEnter} onContextMenu={onContextMenu} onWheel={onWheel}>
-      {said ? (
+      {talking ? (
+        <PetTalk
+          name={name}
+          open={openHref}
+          onClose={() => setTalking(false)}
+          onWaiting={() => perform("think", { ms: 4000, touched: true })}
+          onReply={(cue) => {
+            if (cue) respond(cue);
+            play("pop");
+          }}
+        />
+      ) : said ? (
         <div className="pet-bubble pet-said" role="status">
           <p>
             <RichInline text={said} />
@@ -736,7 +764,7 @@ export function PetPage() {
       )}
       <div
         ref={figure}
-        className={`pet-figure pet-${data.state}${data.urgent ? " pet-urgent" : ""}`}
+        className={`pet-figure pet-${data.state}${data.urgent ? " pet-urgent" : ""}${evolving ? " pet-evolving" : ""}`}
         role="img"
         aria-label={t(`pet.state.${data.state}`)}
         onPointerDown={onPointerDown}
@@ -744,8 +772,9 @@ export function PetPage() {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        <PetGirl
-          character={data.character}
+        <PetBody
+          pet={data.character}
+          form={data.growth.form}
           motion={now_.id ?? null}
           side={now_.side}
           take={now_.take}
@@ -796,7 +825,8 @@ export function PetPage() {
             saveAndReload({ "pet.volume": v });
           }}
           onQuiet={quiet}
-          onSwitch={() => saveAndReload({ "pet.character": other })}
+          onSwitch={(pet) => saveAndReload({ "pet.character": pet })}
+          onTalk={() => setTalking(true)}
         />
       )}
     </div>

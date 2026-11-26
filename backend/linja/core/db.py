@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from linja.core import petctx
+
 SCHEMA_V1 = """
 CREATE TABLE course (
     id INTEGER PRIMARY KEY,
@@ -627,10 +629,56 @@ CREATE TABLE pet_battle (
 )
 """
 
+# v19: five pets, each growing by itself (ARCHITECTURE §13.1 五只桌宠); what there was is 莓莓's.
+SCHEMA_V19 = """
+CREATE TABLE pet_ledger_new (
+    pet TEXT NOT NULL DEFAULT 'berry',
+    key TEXT NOT NULL,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    item TEXT NOT NULL DEFAULT '',
+    xp INTEGER NOT NULL DEFAULT 0,
+    bond INTEGER NOT NULL DEFAULT 0,
+    stars INTEGER NOT NULL DEFAULT 0,
+    attr TEXT NOT NULL DEFAULT '',
+    attempt_id INTEGER UNIQUE,
+    PRIMARY KEY (pet, key)
+);
+INSERT INTO pet_ledger_new (key, at, kind, item, xp, bond, stars, attr, attempt_id)
+    SELECT key, at, kind, item, xp, bond, stars, attr, attempt_id FROM pet_ledger;
+DROP TABLE pet_ledger;
+ALTER TABLE pet_ledger_new RENAME TO pet_ledger;
+CREATE INDEX pet_ledger_kind_at ON pet_ledger(pet, kind, at);
+CREATE TABLE pet_item_new (pet TEXT NOT NULL DEFAULT 'berry', item TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (pet, item));
+INSERT INTO pet_item_new (item, n) SELECT item, n FROM pet_item;
+DROP TABLE pet_item;
+ALTER TABLE pet_item_new RENAME TO pet_item;
+CREATE TABLE pet_motion_new (pet TEXT NOT NULL DEFAULT 'berry', id TEXT NOT NULL, first_at TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (pet, id));
+INSERT INTO pet_motion_new (id, first_at, n) SELECT id, first_at, n FROM pet_motion;
+DROP TABLE pet_motion;
+ALTER TABLE pet_motion_new RENAME TO pet_motion;
+ALTER TABLE pet_battle ADD COLUMN pet TEXT NOT NULL DEFAULT 'berry';
+UPDATE pet_state SET key = 'berry:' || key WHERE key NOT IN ('seed', 'active');
+CREATE TABLE pet_chat (
+    id INTEGER PRIMARY KEY,
+    pet TEXT NOT NULL,
+    speaker TEXT NOT NULL CHECK (speaker IN ('user', 'pet')),
+    kind TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'remark')),
+    body TEXT NOT NULL DEFAULT '',
+    motion TEXT NOT NULL DEFAULT '',
+    page TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('pending', 'done', 'failed', 'ready', 'used')),
+    created_at TEXT NOT NULL
+);
+CREATE INDEX pet_chat_pet ON pet_chat(pet, id)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18,
+    SCHEMA_V18, SCHEMA_V19,
 ]  # fmt: skip
 
 
@@ -649,6 +697,7 @@ def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, isolation_level=None, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.create_function("cur_pet", 0, petctx.name)
     _ensure_wal(conn)
     migrate(conn)
     return conn

@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
-import { api, type Battle, type PetGrowth } from "../api";
-import { PetGirl, type Character } from "../components/PetGirl";
+import { useEffect, useRef, useState } from "react";
+import { api, type Battle, type PetChatLine, type PetGrowth, type PetRosterEntry } from "../api";
+import { PetBody } from "../components/PetBody";
+import { RichInline } from "../components/Rich";
 import { Spirit, spiritName } from "../components/Spirit";
 import { SpiritBattle } from "../components/SpiritBattle";
 import { Wear } from "../components/Wear";
 import { localTime, t } from "../i18n";
 import { useActor, useBlink } from "../petActor";
+import { FORM_AT, type Form, type PetId } from "../petKinds";
 import { canPlay, CUES, ONLY } from "../petLife";
 import { motionsOf, type Kind, type MotionId } from "../petMotions";
 import { useData } from "../useData";
@@ -14,8 +16,9 @@ import { Feedback } from "./Feedback";
 /* The companion page (DESIGN §6 伙伴页): raising the pet, exploring, the collection, tasks. All
  * numbers and rules are the backend's (pet_growth.py, pet_spirits.py). */
 
-type Tab = "home" | "explore" | "dex" | "diary";
-const TABS: Tab[] = ["home", "explore", "dex", "diary"];
+type Tab = "home" | "talk" | "pets" | "explore" | "dex" | "diary";
+const TABS: Tab[] = ["home", "talk", "pets", "explore", "dex", "diary"];
+type Character = PetId;
 const ATTRS = ["insight", "memory", "logic", "words", "craft", "grit"] as const;
 
 export function feelingText(g: PetGrowth): string {
@@ -31,10 +34,12 @@ export function CompanionCard() {
     <section className="section companion-card" aria-labelledby="companion-card">
       <a className="card companion-link" href="#/companion">
         <div className="companion-thumb">
-          <PetGirl character={settings.data.pet.character} motion={null} wearing={data.wearing} />
+          <PetBody pet={data.pet} form={data.form} motion={null} wearing={data.wearing} />
         </div>
         <div className="row-main">
-          <h2 id="companion-card">{t(`petSettings.character.${settings.data.pet.character}`)} · {t("companion.level", { n: data.level })}</h2>
+          <h2 id="companion-card">
+            {t(`petSettings.character.${data.pet}`)} · {t(`pet.form.${data.pet}.${data.form}`)} · {t("companion.level", { n: data.level })}
+          </h2>
           <span>
             {t(`pet.feel.${data.emotion.id}`)} · {feelingText(data)}
           </span>
@@ -51,7 +56,7 @@ export function CompanionPage() {
   const settings = useData(api.settings, []);
   const [tab, setTab] = useState<Tab>("home");
   const [note, setNote] = useState("");
-  const character: Character = settings.data?.pet.character ?? "berry";
+  const character: Character = data?.pet ?? settings.data?.pet.character ?? "berry";
   useEffect(() => {
     api.petInteract("meet").then(reload, () => undefined);
   }, [reload]);
@@ -82,6 +87,8 @@ export function CompanionPage() {
         {note}
       </p>
       {tab === "home" && <Home growth={data} character={character} attempt={attempt} />}
+      {tab === "talk" && <Talk growth={data} character={character} />}
+      {tab === "pets" && <Pets growth={data} attempt={attempt} />}
       {tab === "explore" && <Explore growth={data} character={character} attempt={attempt} />}
       {tab === "dex" && <Dex growth={data} character={character} attempt={attempt} />}
       {tab === "diary" && <Diary growth={data} />}
@@ -118,7 +125,7 @@ function Home({ growth, character, attempt }: { growth: PetGrowth; character: Ch
           <strong>{t(`pet.feel.${growth.emotion.id}`)}</strong> {feelingText(growth)}
         </p>
         <div className="companion-figure">
-          <PetGirl character={character} motion={act?.id ?? null} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={growth.wearing} />
+          <PetBody pet={character} form={growth.form} motion={act?.id ?? null} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={growth.wearing} />
           {follower && (
             <span className="companion-follower">
               <Spirit id={follower.id} look={follower.look} />
@@ -421,7 +428,11 @@ function Motions({ growth, character }: { growth: PetGrowth; character: Characte
       <p className="muted section">{t("companion.dex.motionHint")}</p>
       <div className="dex-motions">
         <div className="card dex-player">
-          <PetGirl character={shown && ONLY[shown] ? (ONLY[shown] as Character) : character} motion={shown} take={take} blink={blink} wearing={growth.wearing} />
+          {shown && ONLY[shown] && ONLY[shown] !== character ? (
+            <PetBody pet={ONLY[shown]} form={1} motion={shown} take={take} blink={blink} />
+          ) : (
+            <PetBody pet={character} form={growth.form} motion={shown} take={take} blink={blink} wearing={growth.wearing} />
+          )}
           <p className="small">{shown ? `${t(`pet.motion.${shown}`)} · ${when(shown)}` : t("companion.dex.watch", { name })}</p>
         </div>
         <div>
@@ -470,6 +481,180 @@ function Motions({ growth, character }: { growth: PetGrowth; character: Characte
 
 function when(id: MotionId): string {
   return t("companion.dex.when", { when: t(`pet.cue.${CUES[id][0]!.replace(":", ".")}`) });
+}
+
+// ------------------------------------------------------------------------ talking
+
+/** A conversation with the pet: Main answers in its voice from what LINJA knows (REQUIREMENTS 五只桌宠). */
+function Talk({ growth, character }: { growth: PetGrowth; character: Character }) {
+  const { data, reload } = useData(api.petChat, []);
+  const { act, answer } = useActor(growth, character);
+  const blink = useBlink();
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const name = t(`petSettings.character.${character}`);
+  const waiting = (data ?? []).some((l) => l.status === "pending");
+  const newest = useRef<number | null>(null);
+  // While an answer is on its way, look again now and then; when it comes, the pet acts it out.
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = window.setInterval(reload, 1500);
+    return () => window.clearInterval(timer);
+  }, [waiting, reload]);
+  useEffect(() => {
+    if (!data) return;
+    const done = data.filter((l) => l.speaker === "pet" && l.status === "done");
+    const last = done[done.length - 1];
+    if (newest.current !== null && last && last.id > newest.current && last.motion) answer(last.motion);
+    newest.current = last?.id ?? 0;
+  }, [data, answer]);
+  const send = (said: string) => {
+    if (!said.trim() || waiting) return;
+    setError("");
+    setText("");
+    api
+      .petChatPost(said.trim())
+      .then(reload)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
+  return (
+    <div className="companion-talk">
+      <section className="card companion-stage">
+        <div className="companion-figure">
+          <PetBody pet={character} form={growth.form} motion={act?.id ?? (waiting ? "think" : null)} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={growth.wearing} />
+        </div>
+        <p className="muted small">{t("companion.talk.hint", { name })}</p>
+      </section>
+      <section className="card stack">
+        <ol className="chat-lines" aria-live="polite">
+          {(data ?? []).map((l) => (
+            <ChatLine key={l.id} line={l} name={name} />
+          ))}
+          {data && !data.length && <li className="muted">{t("companion.talk.empty", { name })}</li>}
+        </ol>
+        {error && (
+          <p className="pet-wrong" role="alert">
+            {error}
+          </p>
+        )}
+        <form
+          className="chat-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send(text);
+          }}
+        >
+          <input className="input" value={text} maxLength={500} placeholder={t("pet.chat.placeholder", { name })} aria-label={t("pet.chat.placeholder", { name })} onChange={(e) => setText(e.target.value)} disabled={waiting} />
+          <button className="button button-primary" type="submit" disabled={waiting || !text.trim()}>
+            {t("pet.chat.send")}
+          </button>
+          <button className="button" type="button" disabled={waiting} onClick={() => send(t("pet.chat.reportAsk"))}>
+            {t("pet.chat.report")}
+          </button>
+        </form>
+        <p className="muted small">{t("companion.talk.cost")}</p>
+      </section>
+    </div>
+  );
+}
+
+function ChatLine({ line, name }: { line: PetChatLine; name: string }) {
+  const mine = line.speaker === "user";
+  return (
+    <li className={`chat-line ${mine ? "is-mine" : "is-pet"}`}>
+      <span className="muted small">{mine ? t("companion.talk.me") : name}</span>
+      {line.status === "pending" ? (
+        <p className="muted">{t("pet.chat.thinking", { name })}</p>
+      ) : line.status === "failed" ? (
+        <p className="pet-wrong">{t("pet.chat.failed", { why: line.body ?? "" })}</p>
+      ) : (
+        <p>
+          <RichInline text={line.body ?? ""} />
+          {line.href && (
+            <>
+              {" "}
+              <a href={line.href}>{t("pet.chat.open")}</a>
+            </>
+          )}
+        </p>
+      )}
+    </li>
+  );
+}
+
+// ------------------------------------------------------------------------ the five
+
+/** All five, each with its own level and form; one is out at a time. Stories open with the forms. */
+function Pets({ growth, attempt }: { growth: PetGrowth; attempt: Attempt }) {
+  const { data, reload } = useData(api.petRoster, [growth.pet]);
+  const [open, setOpen] = useState<PetId>(growth.pet);
+  if (!data?.length) return null;
+  const chosen = data.find((r) => r.pet === open) ?? data[0]!;
+  return (
+    <div className="companion-pets">
+      <ul className="pet-roster" aria-label={t("companion.pets.title")}>
+        {data.map((r) => (
+          <li key={r.pet}>
+            <button type="button" className="card pet-roster-item" aria-pressed={open === r.pet} onClick={() => setOpen(r.pet)}>
+              <span className="pet-roster-figure" aria-hidden="true">
+                <PetBody pet={r.pet} form={r.form} motion={null} />
+              </span>
+              <strong>{t(`petSettings.character.${r.pet}`)}</strong>
+              <span className="small">
+                {t(`pet.form.${r.pet}.${r.form}`)} · {t("companion.level", { n: r.level })}
+              </span>
+              {r.active && <span className="muted small">{t("companion.pets.out")}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <PetStory entry={chosen} onOut={() => void attempt(() => api.updateSettings({ "pet.character": chosen.pet })).then(reload)} />
+    </div>
+  );
+}
+
+function PetStory({ entry, onOut }: { entry: PetRosterEntry; onOut: () => void }) {
+  const name = t(`petSettings.character.${entry.pet}`);
+  return (
+    <section className="card stack">
+      <div className="card-row">
+        <h2>
+          {name} · {t(`pet.form.${entry.pet}.${entry.form}`)}
+        </h2>
+        {entry.active ? (
+          <span className="muted small">{t("companion.pets.isOut", { name })}</span>
+        ) : (
+          <button className="button button-primary" type="button" onClick={onOut}>
+            {t("companion.pets.takeOut", { name })}
+          </button>
+        )}
+      </div>
+      <p className="muted">{t(`petSettings.character.${entry.pet}Hint`)}</p>
+      <Bar value={entry.xp} of={entry.xp_need} label={t("companion.xp", { have: entry.xp, need: entry.xp_need })} />
+      <ol className="pet-forms">
+        {([1, 2, 3, 4] as Form[]).map((f) => {
+          const reached = entry.form >= f;
+          return (
+            <li key={f} className={reached ? "" : "is-locked"}>
+              <span className="pet-forms-figure" aria-hidden="true">
+                {reached ? <PetBody pet={entry.pet} form={f} motion={null} /> : <span className="pet-forms-lock">?</span>}
+              </span>
+              <strong>{reached ? t(`pet.form.${entry.pet}.${f}`) : t("companion.pets.locked")}</strong>
+              <span className="muted small">{t("companion.level", { n: FORM_AT[f] })}</span>
+            </li>
+          );
+        })}
+      </ol>
+      <h3>{t("companion.pets.story")}</h3>
+      <ol className="pet-story">
+        {([1, 2, 3, 4] as Form[]).map((f) => (
+          <li key={f} className={entry.form >= f ? "" : "is-locked"}>
+            {entry.form >= f ? t(`story.${entry.pet}.${f}`) : t("companion.pets.storyLocked", { n: FORM_AT[f] })}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 // -------------------------------------------------------------------- tasks and memories

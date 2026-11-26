@@ -2,18 +2,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import type { PetGrowth } from "../api";
 import { canPlay } from "../petLife";
+import { PETS, type PetId } from "../petKinds";
 import { motionsOf, type Kind, type MotionId } from "../petMotions";
-import type { Character } from "./PetGirl";
 
 /* The pet's right-click menu (DESIGN §6 鼠标互动): small pages inside her own window, so it needs
  * nothing from the system. Escape, or a press outside, closes it. */
 
-type Page = "main" | "dance" | "act" | "mood" | "play";
+type Page = "main" | "dance" | "act" | "mood" | "play" | "switch";
 const VOLUMES = [20, 40, 60, 80, 100] as const;
 
 export function PetMenu(props: {
   at: { x: number; y: number };
-  character: Character;
+  character: PetId;
   sound: boolean;
   volume: number;
   onClose: () => void;
@@ -27,13 +27,13 @@ export function PetMenu(props: {
   onSound: () => void;
   onVolume: (v: number) => void;
   onQuiet: () => void;
-  onSwitch: () => void;
+  onSwitch: (pet: PetId) => void;
+  onTalk: () => void;
 }) {
   const { at, character, sound, volume, onClose } = props;
   const [page, setPage] = useState<Page>("main");
   const [place, setPlace] = useState(at);
   const box = useRef<HTMLDivElement>(null);
-  const other = character === "berry" ? "tide" : "berry";
 
   // It stays inside the small window: moved back once its size is known.
   useLayoutEffect(() => {
@@ -97,6 +97,7 @@ export function PetMenu(props: {
     <div ref={box} className="context-menu pet-menu" role="menu" style={{ left: place.x, top: place.y }}>
       {page === "main" && (
         <>
+          {item(t("pet.menu.talk"), props.onTalk)}
           {item(t("pet.menu.open"), props.onOpen)}
           {item(t("pet.menu.companion"), props.onGrowth)}
           {into("dance", true)}
@@ -114,7 +115,7 @@ export function PetMenu(props: {
             </div>
           )}
           {item(t("pet.menu.quiet"), props.onQuiet)}
-          {item(t("pet.menu.switchTo", { name: t(`petSettings.character.${other}`) }), props.onSwitch, true)}
+          {into("switch", true)}
         </>
       )}
       {page === "dance" && (
@@ -128,6 +129,14 @@ export function PetMenu(props: {
         <>
           {back}
           {shown(page)}
+        </>
+      )}
+      {page === "switch" && (
+        <>
+          {back}
+          {PETS.filter((p) => p !== character).map((p) => (
+            <span key={p}>{item(t("pet.menu.switchTo", { name: t(`petSettings.character.${p}`) }), () => props.onSwitch(p))}</span>
+          ))}
         </>
       )}
       {page === "play" && (

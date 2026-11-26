@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PetGrowth } from "./api";
+import type { PetId } from "./petKinds";
 import { Life, type Context, type Feeling } from "./petLife";
 import { motion as motionOf, type MotionId } from "./petMotions";
 
@@ -8,7 +9,7 @@ import { motion as motionOf, type MotionId } from "./petMotions";
 
 export type Act = { id: MotionId; side: 1 | -1; take: number };
 
-export function contextOf(growth: PetGrowth | undefined, character: "berry" | "tide", hush = false): Context {
+export function contextOf(growth: PetGrowth | undefined, character: PetId, hush = false): Context {
   return {
     character,
     feeling: (growth?.emotion.id ?? "calm") as Feeling,
@@ -49,7 +50,7 @@ export function useSeen(known: readonly string[] | undefined): (id: MotionId | n
 }
 
 /** Her motions on a page: ``answer`` a cue, ``perform`` one, and something of her own now and then. */
-export function useActor(growth: PetGrowth | undefined, character: "berry" | "tide", lively = true) {
+export function useActor(growth: PetGrowth | undefined, character: PetId, lively = true) {
   const [act, setAct] = useState<Act | null>(null);
   const life = useRef(new Life());
   const timer = useRef(0);

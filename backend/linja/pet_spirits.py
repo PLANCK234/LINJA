@@ -64,6 +64,7 @@ def habitat(conn: sqlite3.Connection, course_id: int | None, unit_id: int | None
 # ----------------------------------------------------------------------------- the map
 
 
+@pet_growth.for_pet
 def overview(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any]:
     """Where to look, and what has been found."""
     now = now or datetime.now(UTC)
@@ -134,6 +135,7 @@ def _points(conn: sqlite3.Connection, course_id: int) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+@pet_growth.for_pet
 def follow(conn: sqlite3.Connection, species: int | None) -> None:
     """A friend that stays with the pet; None sends it home."""
     if species is not None:
@@ -147,6 +149,7 @@ def follow(conn: sqlite3.Connection, species: int | None) -> None:
 # -------------------------------------------------------------------------- challenges
 
 
+@pet_growth.for_pet
 def start(
     conn: sqlite3.Connection,
     course_id: int | None,
@@ -176,7 +179,7 @@ def start(
 def _who(conn: sqlite3.Connection, around: list[int], now: datetime, rng: random.Random) -> int:
     """Someone who lives here: strangers first, best friends rarely, nobody twice in a row."""
     known = {int(r["species"]): r for r in conn.execute("SELECT * FROM pet_spirit")}
-    newest = conn.execute("SELECT species FROM pet_battle ORDER BY id DESC LIMIT 1").fetchone()
+    newest = conn.execute("SELECT species FROM pet_battle WHERE pet = cur_pet() ORDER BY id DESC LIMIT 1").fetchone()
 
     def weight(s: int) -> float:
         k = known.get(s)
@@ -200,12 +203,13 @@ def _open(
     now: datetime,
     rng: random.Random,
 ) -> dict[str, Any]:
-    for old in conn.execute("SELECT id FROM pet_battle WHERE status = 'open'").fetchall():
+    for old in conn.execute("SELECT id FROM pet_battle WHERE pet = cur_pet() AND status = 'open'").fetchall():
         leave(conn, int(old["id"]), now)
     at = pet_growth._iso(now)
     cur = conn.execute(
-        "INSERT INTO pet_battle (species, course_id, practice_id, questions_json, step, hearts, foe, foe_full, combo, "
-        "status, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, 'open', ?)",
+        "INSERT INTO pet_battle (pet, species, course_id, practice_id, questions_json, step, hearts, "
+        "foe, foe_full, combo, "
+        "status, created_at) VALUES (cur_pet(), ?, ?, ?, ?, 0, ?, ?, ?, 0, 'open', ?)",
         (species, course_id, practice_id, json.dumps(ids), HEARTS, foe, foe, at),
     )
     conn.execute(
@@ -245,7 +249,8 @@ def _questions(conn: sqlite3.Connection, points: list[sqlite3.Row], rng: random.
 def _meadow_used(conn: sqlite3.Connection, now: datetime) -> bool:
     return (
         conn.execute(
-            "SELECT 1 FROM pet_battle WHERE course_id IS NULL AND status IN ('won', 'lost') AND finished_at >= ?",
+            "SELECT 1 FROM pet_battle WHERE pet = cur_pet() AND course_id IS NULL AND status IN "
+            "('won', 'lost') AND finished_at >= ?",
             (pet_growth._day_start(now),),
         ).fetchone()
         is not None
@@ -259,6 +264,7 @@ def _battle(conn: sqlite3.Connection, battle_id: int) -> sqlite3.Row:
     return b  # type: ignore[no-any-return]
 
 
+@pet_growth.for_pet
 def battle(conn: sqlite3.Connection, battle_id: int) -> dict[str, Any]:
     b = _battle(conn, battle_id)
     ids = json.loads(b["questions_json"])
@@ -283,6 +289,7 @@ def battle(conn: sqlite3.Connection, battle_id: int) -> dict[str, Any]:
     }
 
 
+@pet_growth.for_pet
 def answer(
     conn: sqlite3.Connection,
     battle_id: int,
@@ -379,6 +386,7 @@ def _win(conn: sqlite3.Connection, species: int, study: int, now: datetime) -> d
     return {"friend": new_friend, "mastered": mastered, "counted": counted}
 
 
+@pet_growth.for_pet
 def leave(conn: sqlite3.Connection, battle_id: int, now: datetime | None = None) -> None:
     """Walking away costs nothing either; what was answered stays answered."""
     now = now or datetime.now(UTC)

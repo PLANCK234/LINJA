@@ -714,6 +714,18 @@ def create_app(
         """``after``: the last event the pet has reacted to; what happened since is in ``moments``."""
         return services.pet_view(ctx, c, focus, after)
 
+    @app.get("/api/pet/roster", dependencies=[Auth])
+    def pet_roster(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.pet_roster(ctx, c)
+
+    @app.get("/api/pet/chat", dependencies=[Auth])
+    def pet_chat(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return services.pet_chat(ctx, c)
+
+    @app.post("/api/pet/chat", dependencies=[Auth])
+    def pet_chat_post(body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_chat_post(ctx, c, body.text))  # type: ignore[no-any-return]
+
     @app.get("/api/pet/growth", dependencies=[Auth])
     def growth(c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return pet_growth.view(c)
