@@ -51,7 +51,8 @@ jobs:
           expected = Path("installer/SHA256SUMS-macOS.txt").read_text().split()[0]
           assert hashlib.sha256(dmg.read_bytes()).hexdigest() == expected
           with tempfile.TemporaryDirectory(prefix="linja-desktop-smoke-") as scratch:
-              scratch = Path(scratch)
+              # Tauri rejects executable paths with symlink ancestors on macOS (/var -> /private/var).
+              scratch = Path(scratch).resolve()
               mount = scratch / "mounted"
               mount.mkdir()
               subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", str(mount), str(dmg)], check=True)
@@ -64,6 +65,7 @@ jobs:
               data = scratch / "data"
               env = dict(os.environ, LINJA_HOME=str(data))
               env.pop("LINJA_BACKEND_DIR", None)
+              assert not any(path.is_symlink() for path in (app / "Contents/MacOS/linja-desktop").parents)
               with (scratch / "shell.log").open("w") as log:
                   process = subprocess.Popen(
                       [str(app / "Contents/MacOS/linja-desktop")],
