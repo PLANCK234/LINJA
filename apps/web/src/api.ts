@@ -217,7 +217,10 @@ export type BackendInfo = {
   model_hint?: string;
   recommended?: string;
   key_page?: string;
+  key_optional?: boolean;
 };
+
+export type LocalServer = { name: string; url: string; models: string[] };
 
 export type Role = "main" | "solver" | "coach" | "translator" | "searcher";
 export const ROLES: Role[] = ["main", "solver", "coach", "translator", "searcher"];
@@ -762,6 +765,7 @@ export const api = {
   files: () => call<FileEntry[]>("GET", "/api/files"),
   backends: () => call<BackendInfo[]>("GET", "/api/backends"),
   setApiKey: (kind: string, key: string) => call<{ stored: boolean }>("PUT", `/api/backends/${kind}/key`, { key }),
+  localModels: () => call<{ servers: LocalServer[] }>("GET", "/api/backends/local/models"),
   codexLogin: () => call<{ started: boolean; url: string | null }>("POST", "/api/backends/codex/login"),
   deleteApiKey: (kind: string) => call<{ stored: boolean }>("DELETE", `/api/backends/${kind}/key`),
   aiCheck: (kind: string, only: string[] = []) => call<AiCheck>("POST", `/api/backends/${kind}/check`, { only }),

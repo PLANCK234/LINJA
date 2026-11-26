@@ -48,6 +48,7 @@ export function CodexCard({ b, onReady }: { b: BackendInfo; onReady: () => void 
           {!b.installed ? t("welcome.ai.missing") : b.logged_in ? t("welcome.ai.ready") : t("codex.notSignedIn")}
         </span>
       </div>
+      <span className="muted small">{t("ai.how.codex")}</span>
       {!b.installed && (
         <p className="muted small">
           {t("codex.about")}{" "}

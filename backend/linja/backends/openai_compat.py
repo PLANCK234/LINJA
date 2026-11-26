@@ -60,6 +60,7 @@ class Provider:
     # 2026-11-26): "web_search_options" (Doubao), "deepseek_tools" (DeepSeek), "gemini_native"
     # (Gemini's own generateContent with google_search), "" (cannot).
     search: str = ""
+    key_optional: bool = False  # a model on this computer or the student's own server
 
 
 class SearchUnavailable(BackendError):
@@ -132,8 +133,8 @@ class OpenAICompatBackend:
     # -------------------------------------------------------------- requests
 
     def _key_and_model(self) -> str:
-        key = self._key()
-        if not key:
+        key = self._key() or ""
+        if not key and not self.provider.key_optional:
             raise BackendError(f"no API key for {self.name}: add it in Settings > AI")
         if not self.model:
             raise BackendError(f"no model set for {self.name}: choose one in Settings > AI")
@@ -142,7 +143,9 @@ class OpenAICompatBackend:
     def _post(self, payload: dict[str, Any], searching: bool = False) -> dict[str, Any]:
         key = self._key_and_model()
         url = self.provider.base_url.rstrip("/") + "/chat/completions"
-        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
         limit = {self.provider.token_param: self.provider.max_tokens}
         body = json.dumps({"model": self.model, **limit, **payload}).encode()
         status, raw = self._transport(url, headers, body, float(self.timeout_s))

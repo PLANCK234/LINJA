@@ -1,7 +1,7 @@
 import { CheckUp } from "../components/CheckUp";
 import { LearningRules } from "../components/LearningRules";
 import { useEffect, useState } from "react";
-import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from "../api";
+import { api, inShell, ROLES, type BackendInfo, type LocalServer, type Role, type Settings } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { CanvasUrlField } from "../components/CanvasUrlField";
@@ -537,6 +537,50 @@ function ApiSection({ reload }: { reload: () => void }) {
   );
 }
 
+/** Models already on this computer (Ollama, LM Studio) or the student's own server: picked, not typed. */
+function LocalModels({ pick }: { pick: (server: string, model: string) => void }) {
+  const [found, setFound] = useState<LocalServer[] | null>(null);
+  const [looking, setLooking] = useState(false);
+  const look = () => {
+    setLooking(true);
+    api
+      .localModels()
+      .then((r) => setFound(r.servers))
+      .catch(() => setFound([]))
+      .finally(() => setLooking(false));
+  };
+  return (
+    <div className="stack stack-tight">
+      <div className="card-row">
+        <button className="button" type="button" disabled={looking} onClick={look}>
+          {t(looking ? "ai.local.looking" : "ai.local.find")}
+        </button>
+      </div>
+      {found && found.length === 0 && <p className="muted small">{t("ai.local.none")}</p>}
+      {found?.map((s) => (
+        <div key={s.url} className="stack stack-tight">
+          <span className="small">
+            {s.name} <span className="muted mono">{s.url}</span>
+          </span>
+          {s.models.length === 0 ? (
+            <span className="muted small">{t("ai.local.noModels")}</span>
+          ) : (
+            <ul className="school-list">
+              {s.models.map((m) => (
+                <li key={m}>
+                  <button type="button" className="school-pick" onClick={() => pick(s.url, m)}>
+                    <span className="mono">{m}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
@@ -574,15 +618,28 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
           </span>
           <strong>{t(`ai.kind.${b.name}`)}</strong>
           <span className={b.logged_in ? "status status-done" : "muted small"}>
-            {b.logged_in ? t("ai.ready") : t("ai.noKey")}
+            {b.logged_in ? t("ai.ready") : t(b.key_optional ? "ai.noModel" : "ai.noKey")}
           </span>
           {(b.model || b.recommended) && <span className="muted small mono">{b.model || b.recommended}</span>}
         </button>
+        <span className="muted small api-how">{t(`ai.how.${b.name}`)}</span>
         {open && (
           <div className="stack stack-tight api-form">
+            {b.name === "local" && (
+              <LocalModels
+                pick={(server, name) => {
+                  setUrl(server);
+                  setModel(name);
+                  void api
+                    .updateSettings({ "backend.api.local.base_url": server, "backend.api.local.model": name })
+                    .then(() => (reload(), test()))
+                    .catch(fail);
+                }}
+              />
+            )}
             <label className="field">
-              {t("ai.key")}
-              <input className="input mono" type="password" autoComplete="off" value={key} placeholder={b.logged_in ? t("ai.keySaved") : ""} onChange={(e) => setKey(e.target.value)} />
+              {t(b.key_optional ? "ai.keyOptional" : "ai.key")}
+              <input className="input mono" type="password" autoComplete="off" value={key} placeholder={b.logged_in && !b.key_optional ? t("ai.keySaved") : ""} onChange={(e) => setKey(e.target.value)} />
               {b.key_page && (
                 <a className="small" href={b.key_page} target="_blank" rel="noreferrer">
                   {t("ai.getKey")}
@@ -590,7 +647,7 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
               )}
             </label>
             {/* The address is filled in and the model has a recommendation: most never open this. */}
-            <details className="paste" open={!b.recommended}>
+            <details className="paste" open={!b.recommended && b.name !== "local"}>
               <summary>{t("ai.advanced")}</summary>
               <label className="field">
                 {t("ai.url")}
@@ -610,7 +667,7 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
               <button className="button button-primary" type="button" onClick={() => void save()}>
                 {t("settings.save")}
               </button>
-              <button className="button" type="button" disabled={!b.logged_in} onClick={test}>
+              <button className="button" type="button" disabled={!b.logged_in && !b.key_optional} onClick={test}>
                 {t("ai.test")}
               </button>
               {b.logged_in && (

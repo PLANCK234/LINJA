@@ -764,6 +764,11 @@ def create_app(
         _call(lambda: services.request_revision(ctx, c, aid))
         return {"queued": aid}
 
+    @app.get("/api/backends/local/models", dependencies=[Auth])
+    def local_models() -> dict[str, Any]:
+        """Model servers on this computer (Ollama, LM Studio) and the models they have."""
+        return services.local_models(ctx)
+
     @app.post("/api/backends/codex/login", dependencies=[Auth])
     def codex_login() -> dict[str, Any]:
         """Start `codex login`: the browser opens for the student to sign in."""

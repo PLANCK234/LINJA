@@ -48,8 +48,11 @@ API_KINDS: tuple[str, ...] = (
     "openai",
     "gemini",
     "claude",
+    "local",
     "openai_compat",
 )
+# Models on this computer or the student's own server often need no key (REQUIREMENTS §7.0).
+KEY_OPTIONAL = frozenset({"local", "openai_compat"})
 BACKEND_KINDS: tuple[str, ...] = ("codex", *API_KINDS)
 
 
@@ -82,6 +85,9 @@ def default_providers() -> dict[str, ApiProvider]:
         "openai": ApiProvider("https://api.openai.com/v1", "", token_param="max_completion_tokens"),
         "gemini": ApiProvider("https://generativelanguage.googleapis.com/v1beta/openai", "", search="gemini_native"),
         "claude": ApiProvider("https://api.anthropic.com/v1", ""),
+        # Ollama's OpenAI-compatible address (docs.ollama.com, OpenAI compatibility); LM Studio and
+        # private servers are found or typed in Settings.
+        "local": ApiProvider("http://localhost:11434/v1", ""),
         "openai_compat": ApiProvider("", ""),
     }
 
@@ -96,8 +102,30 @@ MODEL_HINTS = {
     "openai": "",
     "gemini": "gemini-4-hydrogen / gemini-3.8-flash",
     "claude": "claude-sonnet-5-5 / claude-opus-5-5",
+    "local": "",
     "openai_compat": "",
 }
+
+
+def address_allowed(url: str) -> bool:
+    """An AI's address: https anywhere; plain http only on this computer or the local network,
+    where a self-hosted model usually runs without a certificate."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url.strip())
+    if parts.scheme == "https":
+        return bool(parts.hostname)
+    if parts.scheme != "http" or not parts.hostname:
+        return False
+    host = parts.hostname
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private
 
 
 def recommended_model(kind: str) -> str:

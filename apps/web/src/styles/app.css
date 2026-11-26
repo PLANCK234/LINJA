@@ -5976,3 +5976,9 @@ div.course-card.is-dragging {
 .school-pick[aria-pressed="true"] > .muted {
   color: inherit;
 }
+
+/* How this AI connects, under its name (REQUIREMENTS §7.0). */
+.api-how {
+  display: block;
+  margin-top: var(--space-1);
+}

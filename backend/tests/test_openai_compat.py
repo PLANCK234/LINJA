@@ -157,5 +157,6 @@ def test_every_preset_has_an_address_and_a_json_mode() -> None:
     assert set(providers) == set(cfgmod.API_KINDS)
     for kind, p in providers.items():
         assert p.json_mode in ("json_object", "prompt"), kind
-        assert kind == "openai_compat" or p.base_url.startswith("https://"), kind
+        assert kind == "openai_compat" or p.base_url.startswith("https://") or kind == "local", kind
+        assert cfgmod.address_allowed(p.base_url) or kind == "openai_compat", kind
     assert providers["claude"].json_mode == "prompt"

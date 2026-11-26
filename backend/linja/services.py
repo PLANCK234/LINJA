@@ -153,7 +153,9 @@ def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None, search:
     if not p.base_url:
         raise ValueError(f"no address set for {kind}")
     chosen = model or p.model or cfgmod.recommended_model(kind)
-    provider = Provider(kind, p.base_url, chosen, p.max_tokens, p.json_mode, p.token_param, p.search)
+    provider = Provider(
+        kind, p.base_url, chosen, p.max_tokens, p.json_mode, p.token_param, p.search, kind in cfgmod.KEY_OPTIONAL
+    )
     return OpenAICompatBackend(
         provider, lambda: secrets.get(api_key_name(kind)), chosen, cfg.backend.chat_timeout_s, search=search
     )
@@ -609,6 +611,9 @@ EDITABLE = {
     "backend.api.claude.base_url": ("backend.api.claude.base_url", None),
     "backend.api.claude.model": ("backend.api.claude.model", None),
     "backend.api.claude.max_tokens": ("backend.api.claude.max_tokens", int),
+    "backend.api.local.base_url": ("backend.api.local.base_url", None),
+    "backend.api.local.model": ("backend.api.local.model", None),
+    "backend.api.local.max_tokens": ("backend.api.local.max_tokens", int),
     "backend.api.openai_compat.base_url": ("backend.api.openai_compat.base_url", None),
     "backend.api.openai_compat.model": ("backend.api.openai_compat.model", None),
     "backend.api.openai_compat.max_tokens": ("backend.api.openai_compat.max_tokens", int),
@@ -742,8 +747,10 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
         if key.startswith("backend.api."):
             _, _, kind, attr = key.split(".")
             provider = cfg.backend.api.setdefault(kind, cfgmod.ApiProvider())
-            if attr == "base_url" and value and not str(value).startswith("https://"):
-                raise ValueError("the API address must start with https://")
+            if attr == "base_url" and value and not cfgmod.address_allowed(str(value)):
+                raise ValueError(
+                    "the address must start with https:// (http:// only for this computer or the local network)"
+                )
             setattr(provider, attr, value if attr == "max_tokens" else str(value or "").strip())
             continue
         if key.startswith("backend.roles."):
@@ -1053,7 +1060,12 @@ def backends(ctx: Context) -> list[dict[str, Any]]:
                 "name": kind,
                 "api": True,
                 "installed": True,
-                "logged_in": has_key,
+                # Ready: a key, or for a model of one's own an address and a model.
+                "logged_in": has_key
+                or (
+                    kind in cfgmod.KEY_OPTIONAL and bool(p.base_url) and bool(p.model or cfgmod.recommended_model(kind))
+                ),
+                "key_optional": kind in cfgmod.KEY_OPTIONAL,
                 "detail": p.base_url,
                 "base_url": p.base_url,
                 "model": p.model,
@@ -1064,6 +1076,46 @@ def backends(ctx: Context) -> list[dict[str, Any]]:
             }
         )
     return found
+
+
+# Where model servers listen by default: Ollama (docs.ollama.com) and LM Studio (lmstudio.ai docs).
+LOCAL_SERVERS = (("Ollama", "http://localhost:11434"), ("LM Studio", "http://localhost:1234"))
+
+
+def local_models(ctx: Context, timeout_s: float = 1.5) -> dict[str, Any]:
+    """The models already on this computer, and on the student's own server if one is set, so a
+    model is picked rather than typed (REQUIREMENTS §7.0). Only local and private addresses."""
+    import json as _json
+    import urllib.request
+
+    cfg = ctx.load_config()
+    roots = list(LOCAL_SERVERS)
+    own = (cfg.backend.api.get("local") or cfgmod.ApiProvider()).base_url.rstrip("/")
+    if own and cfgmod.address_allowed(own):
+        root = own.removesuffix("/v1")
+        if all(root != r for _, r in roots):
+            roots.insert(0, ("", root))
+
+    def get(url: str) -> Any:
+        with urllib.request.urlopen(url, timeout=timeout_s) as resp:  # local or private, checked above
+            return _json.loads(resp.read())
+
+    servers = []
+    for name, root in roots:
+        models: list[str] = []
+        try:  # Ollama lists what is installed at /api/tags
+            models = [str(m.get("name")) for m in get(f"{root}/api/tags").get("models", []) if m.get("name")]
+            name = name or "Ollama"
+        except Exception:  # noqa: BLE001 - not Ollama, or not running
+            try:  # the OpenAI-style list most other servers have
+                data = get(f"{root}/v1/models")
+                rows = data.get("data", []) if isinstance(data, dict) else []
+                models = [str(m.get("id")) for m in rows if isinstance(m, dict) and m.get("id")]
+            except Exception as err:  # noqa: BLE001 - nothing listening there
+                log.debug("no model server at %s: %s", root, err)
+                continue
+        servers.append({"name": name or root, "url": f"{root}/v1", "models": models})
+    return {"servers": servers}
 
 
 _CODEX_LOGIN: dict[str, Any] = {"proc": None, "url": None}
