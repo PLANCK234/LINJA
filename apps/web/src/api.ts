@@ -160,7 +160,7 @@ export type Settings = {
   };
   packs: string[];
   profile: Profile;
-  learning: { auto: boolean; run_code: boolean; external: boolean; runtimes: Record<string, boolean> };
+  learning: { auto: boolean; run_code: boolean; external: boolean; collect: boolean; runtimes: Record<string, boolean> };
   pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: PetId; sound: boolean; volume: number };
   executor: { parallel_runs: number };
   ui: { language: Lang; default_language: Lang };
@@ -213,8 +213,8 @@ export type BackendInfo = {
   model_hint?: string;
 };
 
-export type Role = "main" | "solver" | "coach" | "translator";
-export const ROLES: Role[] = ["main", "solver", "coach", "translator"];
+export type Role = "main" | "solver" | "coach" | "translator" | "searcher";
+export const ROLES: Role[] = ["main", "solver", "coach", "translator", "searcher"];
 export type RoleChoice = { kind: string; model: string; effective_kind: string; effective_model: string | null };
 
 export type FlowStep = {
@@ -240,6 +240,52 @@ export type Course = {
   current: number; // 1: this term (DESIGN 课程列表的交互)
   hidden: number;
   pinned: number; // an earlier-term course added back to the list
+  source: string; // "self": a course of one's own (REQUIREMENTS §4.15)
+  goal: string;
+};
+
+/** A course of one's own (REQUIREMENTS §4.15): its folders, what was found, collected and asked for. */
+export type PlanItem = { what: string; search: string; why: string };
+export type CoursePlan = {
+  goal: string;
+  level: string;
+  hours_per_week: number;
+  deadline: string;
+  stages: { title: string; covers: string }[];
+  materials: { have: string[]; find: PlanItem[]; ask_user: PlanItem[] };
+};
+export type SelfCourse = {
+  id: number;
+  name: string;
+  goal: string;
+  folders: { root: string; materials: string; collected: string; view: string };
+  files: { id: number; title: string; where: "materials" | "collected"; location: string; chars: number; removed: boolean; unreadable: boolean }[];
+  collected: { id: number; url: string; title: string; status: "pending" | "saved" | "failed"; reason: string }[];
+  asked: { id: number; body: string; done: boolean }[];
+  scanned_at: string | null;
+  plan: { status: "none" | "asking" | "planned" | "failed"; plan: Partial<CoursePlan>; talk: { who: "user" | "coach" | "error"; text: string }[]; waiting?: boolean };
+  lessons: { count: number; done: number };
+  busy: ("refresh" | "plan" | "collect")[];
+};
+export type TodayLesson = {
+  course_id: number;
+  course: string;
+  self: boolean;
+  total: number;
+  done: number;
+  next: { id: number; title: string; minutes: number | null; stage: string } | null;
+};
+export type SkippedPoint = { point: number; title: string; chapter: string; course_id: number; course: string; reason: SkipReason; at: string; questions: number };
+export type SkipReason = "known" | "unimportant" | "outdated";
+export type Param = { key: string; group: string; value: unknown; default: unknown; kind: "int" | "intlist" | "langs"; min: number; max: number; by: "default" | "main" | "user"; why: string; at: string | null };
+export type ParamChange = { id: number; key: string; old: unknown; new: unknown; by: "main" | "user"; why: string; undone: boolean; at: string };
+export type SayResult = {
+  request: { intent: string; topic: string; details: string; reason: string; said: string };
+  reply?: string;
+  course_id?: number;
+  skipped?: { point: number; title: string }[];
+  adjusted?: { key: string; value: unknown }[];
+  refused?: string[];
 };
 
 export type LibraryFile = {
@@ -262,7 +308,7 @@ export type LibraryFile = {
   units: string[]; // the learning units this file belongs to
 };
 export type Library = {
-  course: { id: number; name: string; code: string };
+  course: { id: number; name: string; code: string; source?: string };
   root: string;
   categories: { id: string; name: string }[];
   files: LibraryFile[];
@@ -276,6 +322,7 @@ export type KnowledgePoint = {
   source_hint: string;
   questions: number;
   origin: "course" | "external";
+  skipped?: number | boolean; // REQUIREMENTS §4.10.2
   tr?: Tr | null;
 };
 export type Knowledge = {
@@ -306,6 +353,8 @@ export type Question = {
   options: string[];
   difficulty: number;
   point: string;
+  point_id?: number | null;
+  skipped?: boolean; // its knowledge point was skipped (REQUIREMENTS §4.10.2)
   origin: "course" | "external";
   code?: { language: string; variant: string; starter: string; example: string; verified: boolean; solution?: string };
   answer?: string;
@@ -420,7 +469,23 @@ export type UnitPart = {
   readable: boolean;
   downloaded: boolean;
 };
-export type Unit = { id: number; title: string; edited: boolean; points: number; questions: number; due: number; parts: UnitPart[] };
+export type Unit = {
+  id: number;
+  title: string;
+  edited: boolean;
+  points: number;
+  questions: number;
+  due: number;
+  parts: UnitPart[];
+  // A lesson cut by the Coach (REQUIREMENTS §4.15).
+  lesson?: boolean;
+  minutes?: number | null;
+  goals?: string[];
+  stage?: number | null;
+  stage_title?: string;
+  has_brief?: boolean;
+  done?: boolean;
+};
 export type Units = { units: Unit[]; other: { points: number; questions: number; due: number }; created?: number };
 /* The prompt compiler (ARCHITECTURE 9.1). */
 export type Subject = { id: string; en: string; zh: string; area_en: string; area_zh: string };
@@ -635,6 +700,23 @@ export const api = {
   rewriteLab: (courseId: number, folder: string) =>
     call<{ started: boolean }>("POST", `/api/courses/${courseId}/labs/brief`, { folder }),
   courseUnits: (courseId: number) => call<Units>("GET", `/api/courses/${courseId}/units`),
+  selfCourseNew: (name: string, goal = "") => call<SelfCourse>("POST", "/api/self-courses", { name, goal }),
+  selfCourse: (id: number) => call<SelfCourse>("GET", `/api/self-courses/${id}`),
+  selfScan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/scan`),
+  selfReplan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/replan`),
+  selfPlan: (id: number, text: string) => call<SelfCourse["plan"]>("POST", `/api/self-courses/${id}/plan`, { text }),
+  selfCollect: (id: number, topic: string, details = "") => call<{ started: boolean }>("POST", `/api/self-courses/${id}/collect`, { topic, details }),
+  lessonsToday: () => call<TodayLesson[]>("GET", "/api/lessons/today"),
+  unitBrief: (id: number) => call<{ id: number; brief: string; writing: boolean }>("GET", `/api/units/${id}/brief`),
+  unitDone: (id: number, done: boolean) => call<{ id: number; done: boolean }>("POST", `/api/units/${id}/done`, { done }),
+  say: (text: string, courseId: number | null = null) => call<SayResult>("POST", "/api/say", { text, course_id: courseId }),
+  skipPoint: (pointId: number, reason: SkipReason) => call<{ point: number; questions: number }>("POST", `/api/points/${pointId}/skip`, { reason }),
+  restorePoint: (pointId: number) => call<{ restored: boolean }>("DELETE", `/api/points/${pointId}/skip`),
+  skips: (courseId: number | null, q = "") =>
+    call<SkippedPoint[]>("GET", `/api/skips?${new URLSearchParams({ ...(courseId ? { course: String(courseId) } : {}), q }).toString()}`),
+  params: () => call<{ params: Param[]; changes: ParamChange[]; languages: string[] }>("GET", "/api/params"),
+  setParam: (key: string, value: unknown) => call<{ key: string; value: unknown }>("PUT", `/api/params/${encodeURIComponent(key)}`, { value }),
+  undoParam: (changeId: number) => call<{ undone: boolean }>("POST", `/api/params/changes/${changeId}/undo`),
   proposeUnits: (courseId: number) => call<Units>("POST", `/api/courses/${courseId}/units/propose`),
   createUnit: (courseId: number, title: string) => call<Units>("POST", `/api/courses/${courseId}/units`, { title }),
   orderUnits: (courseId: number, ids: number[]) => call<Units>("POST", `/api/courses/${courseId}/units/order`, { ids }),

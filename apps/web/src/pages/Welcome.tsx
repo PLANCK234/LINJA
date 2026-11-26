@@ -1,3 +1,5 @@
+import { openCourseWindow } from "../components/CourseList";
+import { NewCourse } from "../components/SelfCourse";
 import { useState } from "react";
 import { api, inShell } from "../api";
 import { t } from "../i18n";
@@ -31,7 +33,8 @@ export function WelcomePage({ onDone }: { onDone: () => void }) {
             <AiStep next={() => setStep(1)} />
           </div>
         )}
-        {name === "canvas" && <CanvasStep next={(asked) => (setCanvas(asked), setStep(2))} />}
+        {/* Without Canvas there are no assignments to trigger: straight to the end (2026-11-26). */}
+        {name === "canvas" && <CanvasStep next={(asked) => (setCanvas(asked), setStep(asked ? 2 : 3))} />}
         {name === "trigger" && <TriggerStep next={() => setStep(3)} />}
         {name === "done" && <DoneStep canvas={canvas} finish={() => void api.updateSettings({ onboarded: true }).then(onDone)} />}
       </div>
@@ -58,9 +61,18 @@ function DoneStep({ canvas, finish }: { canvas: boolean; finish: () => void }) {
       {canvas ? (
         <FirstSync onLater={finish} onStarted={finish} />
       ) : (
-        <button className="button button-primary button-large" type="button" onClick={finish}>
-          {t("welcome.done.go")}
-        </button>
+        <>
+          {/* No Canvas: start with a course of one's own (REQUIREMENTS §8.3, 2026-11-26). */}
+          <NewCourse
+            onMade={(id) => {
+              openCourseWindow(id);
+              finish();
+            }}
+          />
+          <button className="button button-large" type="button" onClick={finish}>
+            {t("welcome.done.go")}
+          </button>
+        </>
       )}
     </div>
   );
@@ -128,6 +140,7 @@ function CanvasStep({ next }: { next: (asked: boolean) => void }) {
   return (
     <div className="stack">
       <p className="muted">{t("welcome.canvas.body")}</p>
+      <p className="notice small">{t("welcome.canvas.optional")}</p>
       <label className="field">
         {t("settings.canvasUrl")}
         <input className="input" type="url" value={url} placeholder="https://school.instructure.com" onChange={(e) => setUrl(e.target.value)} />

@@ -12,12 +12,13 @@ import { LibraryTab, PdfViewer, PracticeTab } from "./Courses";
 import { CoachChat } from "./CourseStudy";
 import { Feedback } from "./Feedback";
 import { PracticePage } from "./Practice";
+import { LessonHead, OwnCourse, SkippedPoints, SkipPoint } from "../components/SelfCourse";
 
 /* The course workspace (REQUIREMENTS §4.10.0, DESIGN 课程工作台, owner 2026-11-23): the one
  * window of a course. No back link and no app navigation: everything about studying this
  * course happens here, organised by learning units that Main proposes and the student edits. */
 
-const VIEWS = ["learn", "library", "plan", "exams"] as const;
+const VIEWS = ["learn", "own", "library", "plan", "exams"] as const;
 type View = (typeof VIEWS)[number];
 const SIDE = ["coach", "points", "practice", "mistakes"] as const;
 type Side = (typeof SIDE)[number];
@@ -62,9 +63,17 @@ export function CourseWorkspacePage({ id }: { id: number }) {
   }, [id, unitId]);
 
   const course = lib.data?.course;
+  const own = course?.source === "self";
   useEffect(() => {
     if (course) document.title = `${course.code} · LINJA`;
   }, [course]);
+  // A new course of one's own opens on its folder and plan until it has lessons.
+  const firstLook = useMemo(() => ({ done: false }), [id]);
+  useEffect(() => {
+    if (!own || !data || firstLook.done) return;
+    firstLook.done = true;
+    if (data.units.length === 0) setView("own");
+  }, [own, data, firstLook]);
 
   const list = data?.units ?? [];
   const unit = list.find((u) => u.id === unitId) ?? list[0] ?? null;
@@ -81,7 +90,7 @@ export function CourseWorkspacePage({ id }: { id: number }) {
           <Organize courseId={id} onDone={() => { units.reload(); lib.reload(); labs.reload(); }} />
         </div>
         <div className="segmented" role="tablist" aria-label={t("ws.views")}>
-          {VIEWS.map((v) => (
+          {VIEWS.filter((v) => v !== "own" || own).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}>
               {t(`ws.view.${v}`)}
             </button>
@@ -101,7 +110,13 @@ export function CourseWorkspacePage({ id }: { id: number }) {
             setData(next);
             if (next.created) setUnitId(next.created);
           }}
+          onLesson={() => units.reload()}
         />
+      )}
+      {view === "own" && own && (
+        <div className="ws-page">
+          <OwnCourse courseId={id} onLessons={() => { units.reload(); lib.reload(); }} />
+        </div>
       )}
       {view === "library" && (
         <Split
@@ -162,6 +177,7 @@ function Learn({
   onPractice,
   onPick,
   onChange,
+  onLesson,
 }: {
   courseId: number;
   data: Units;
@@ -171,6 +187,7 @@ function Learn({
   onPractice: (id: number | null) => void;
   onPick: (id: number) => void;
   onChange: (u: Units) => void;
+  onLesson: () => void;
 }) {
   const [part, setPart] = useState(0);
   const [extra, setExtra] = useState<Slide | null>(null); // a file the Coach opened
@@ -214,6 +231,7 @@ function Learn({
           <p className="muted ws-empty">{t("ws.noUnits")}</p>
         ) : (
           <>
+            {unit.lesson && <LessonHead unit={unit} onDone={onLesson} />}
             <div className="viewer-tabs" role="tablist">
               {unit.parts.map((p, i) => (
                 <button
@@ -245,6 +263,11 @@ function Learn({
             ) : current ? (
               current.readable ? (
                 <PdfViewer key={`${current.file_id}-${current.page_from ?? 1}`} id={current.file_id} page={current.page_from ?? 1} />
+              ) : current.downloaded ? (
+                // Notes, Word, code: shown as they are (a course of one's own is often not only PDFs).
+                <div className="ws-fileview">
+                  <FileView key={current.file_id} src={{ kind: "library", id: current.file_id }} name={current.title} />
+                </div>
               ) : (
                 <div className="ws-empty stack stack-tight">
                   <p className="muted">{t(current.downloaded ? "ws.notReadable" : "ws.notDownloaded", { name: current.title })}</p>
@@ -269,7 +292,7 @@ function Learn({
         </div>
         <div className="ws-side-body">
           {side === "coach" && <CoachChat id={courseId} activeSlide={activeSlide} onOpen={(s) => setExtra(s)} />}
-          {side === "points" && unit && <UnitPoints unitId={unit.id} />}
+          {side === "points" && unit && <UnitPoints courseId={courseId} unitId={unit.id} />}
           {side === "practice" && unit && (
             <UnitPractice courseId={courseId} unit={unit} onStart={onPractice} />
           )}
@@ -347,14 +370,20 @@ function UnitList({
               />
             ) : (
               <button type="button" className="ws-unit" aria-current={u.id === selected} onClick={() => onPick(u.id)}>
-                <span className="ws-unit-no">{i + 1}</span>
+                <span className={`ws-unit-no${u.done ? " is-done" : ""}`} aria-label={u.done ? t("self.lesson.isDone") : undefined}>
+                  {u.done ? "✓" : i + 1}
+                </span>
                 <span className="ws-unit-main">
                   <span className="ws-unit-title">
                     {u.title}
                     {u.edited && <span className="ws-edited" title={t("ws.editedHint")} aria-label={t("ws.editedHint")} />}
                   </span>
                   <span className="muted small">
-                    {t("ws.unitMeta", { files: u.parts.length, points: u.points })}
+                    {u.lesson
+                      ? [u.stage_title ?? "", u.minutes ? t("self.lesson.minutes", { n: u.minutes }) : "", t("ws.unitPoints", { n: u.points })]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : t("ws.unitMeta", { files: u.parts.length, points: u.points })}
                     {u.due > 0 && ` · ${t("ws.unitDue", { n: u.due })}`}
                   </span>
                 </span>
@@ -569,10 +598,25 @@ function PartEditor({
 
 /* ---------------------------------------------------------------- right column */
 
-function UnitPoints({ unitId }: { unitId: number }) {
-  const { data, error, authError } = useData(() => api.unitKnowledge(unitId), [unitId]);
+function UnitPoints({ courseId, unitId }: { courseId: number; unitId: number }) {
+  const { data, error, authError, reload } = useData(() => api.unitKnowledge(unitId), [unitId]);
+  const [skipsShown, setSkipsShown] = useState(false);
   if (!data) return <Feedback error={error} authError={authError} />;
-  if (data.points.length === 0) return <p className="muted">{t("ws.noPoints")}</p>;
+  const library = (
+    <div className="stack stack-tight">
+      <button className="link-button small" type="button" aria-expanded={skipsShown} onClick={() => setSkipsShown(!skipsShown)}>
+        {skipsShown ? t("skip.hideLibrary") : t("skip.showLibrary")}
+      </button>
+      {skipsShown && <SkippedPoints courseId={courseId} />}
+    </div>
+  );
+  if (data.points.length === 0)
+    return (
+      <div className="stack">
+        <p className="muted">{t("ws.noPoints")}</p>
+        {library}
+      </div>
+    );
   return (
     <div className="stack ws-points">
       {data.points.some((p) => waiting(p.body, p.tr)) && <p className="muted small">{t("lang.translating")}</p>}
@@ -582,9 +626,13 @@ function UnitPoints({ unitId }: { unitId: number }) {
             <RichInline text={p.title} />
           </h3>
           <Rich text={p.body} />
-          <span className="muted small">{t("knowledge.source", { source: p.source_hint || "-", n: p.questions })}</span>
+          <span className="card-row">
+            <span className="muted small">{t("knowledge.source", { source: p.source_hint || "-", n: p.questions })}</span>
+            <SkipPoint pointId={p.id} skipped={Boolean(p.skipped)} onChanged={reload} />
+          </span>
         </section>
       ))}
+      {library}
     </div>
   );
 }

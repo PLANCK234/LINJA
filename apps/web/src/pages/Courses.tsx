@@ -5,10 +5,13 @@ import { api, type Course, type Exam, type LabBrief, type Library, type WeeklyPa
 import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
 import { OpenFolder } from "../components/OpenFolder";
 import { PhoneButton } from "../components/PhoneLink";
+import { NewCourse } from "../components/SelfCourse";
 import { openFile } from "../viewer";
 import { inLang, lang, localDate, localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { Feedback } from "./Feedback";
+
+const OWN = "\u0000own";
 
 /** Course cards by term (DESIGN "课程", 课程列表的交互): click opens the course window,
  * a long press reorders, right click shows the actions, history holds earlier terms. */
@@ -20,7 +23,10 @@ export function CoursesPage() {
   const closeMenu = useCallback(() => setMenu(null), []);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   if (!data) return <Feedback error={error} authError={authError} />;
-  const groups = byTerm(data);
+  // Courses of one's own come first, under their own heading (REQUIREMENTS §4.15).
+  const groups = byTerm(data.map((c) => (c.source === "self" ? { ...c, term: OWN } : c))).sort(
+    (a, b) => Number(b.term === OWN) - Number(a.term === OWN),
+  );
   const saveOrder = (term: string, ids: number[]) => {
     // The whole list in its new order: this term reordered, the others as they were.
     const all = groups.flatMap((g) => (g.term === term ? ids : g.items.map((c) => c.id)));
@@ -37,17 +43,18 @@ export function CoursesPage() {
         </span>
       </div>
       <p className="summary">{t("courses.summary")}</p>
+      <NewCourse />
       {note && (
         <p className="notice" role="status">
           {note}
         </p>
       )}
       {data.length === 0 ? (
-        <p className="muted section">{t("courses.empty")}</p>
+        <p className="muted section">{t("courses.emptyOwn")}</p>
       ) : (
         groups.map((g) => (
           <section key={g.term} className="section stack stack-tight" aria-label={g.term || t("courses.noTerm")}>
-            <h2 className="term-head">{g.term || t("courses.noTerm")}</h2>
+            <h2 className="term-head">{g.term === OWN ? t("courses.own") : g.term || t("courses.noTerm")}</h2>
             <SortableCourses courses={g.items} onOrder={(ids) => saveOrder(g.term, ids)} onMenu={openMenu} />
           </section>
         ))

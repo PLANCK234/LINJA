@@ -1175,7 +1175,7 @@ def courses(conn: sqlite3.Connection, history: bool = False) -> list[dict[str, A
     due. ``history``: the other courses, earlier terms and hidden ones."""
     where = f"NOT ({_CURRENT})" if history else _CURRENT
     rows = conn.execute(
-        "SELECT c.id, c.name, c.code, c.term, c.current, c.hidden, c.pinned, "
+        "SELECT c.id, c.name, c.code, c.term, c.current, c.hidden, c.pinned, c.source, c.goal, "
         "(SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id AND f.path IS NOT NULL) AS files, "
         "(SELECT COUNT(*) FROM knowledge_point k WHERE k.course_id = c.id) AS points, "
         "(SELECT COUNT(*) FROM question q WHERE q.course_id = c.id AND q.retired = 0) AS questions, "
@@ -1275,7 +1275,7 @@ def course_library(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
         )
     ]
     return {
-        "course": {"id": course["id"], "name": course["name"], "code": course["code"]},
+        "course": {"id": course["id"], "name": course["name"], "code": course["code"], "source": course["source"]},
         "root": str(library_root(Path(course["dir"]))),
         "categories": [{"id": c, "name": folder_name(c)} for c in CATEGORIES],
         "files": files,
@@ -2035,9 +2035,15 @@ def folder_target(
         target = Path(row["dir"]).joinpath(*ASSIGNMENT_AREAS[area])
         return (_newest_version(target) if area == "ai" else target), Path(row["dir"])
     if kind == "course":
-        row = conn.execute("SELECT dir FROM course WHERE id = ?", (item_id,)).fetchone()
+        row = conn.execute("SELECT dir, source, folder FROM course WHERE id = ?", (item_id,)).fetchone()
         if row is None:
             raise NotFound(f"course {item_id}")
+        if row["source"] == "self" and area in ("materials", "collected", "view", "own"):
+            # A course of one's own (REQUIREMENTS §4.15): its folders under 自学/<course>/.
+            from linja.selfcourse import folders as own_folders
+
+            where = own_folders(row)
+            return (where["root"] if area == "own" else where[area]), where["root"]
         lib = library_root(Path(row["dir"]))
         if area in ("library", "folder"):
             return lib, Path(row["dir"])
@@ -2053,7 +2059,9 @@ def folder_target(
         return place, place
     if kind == "library":
         row = conn.execute(
-            "SELECT f.path, f.category, c.dir FROM course_file f JOIN course c ON c.id = f.course_id WHERE f.id = ?",
+            "SELECT f.path, f.category, c.dir, c.source, c.folder FROM course_file f "
+            "JOIN course c ON c.id = f.course_id "
+            "WHERE f.id = ?",
             (item_id,),
         ).fetchone()
         if row is None or not row["path"]:
@@ -2068,7 +2076,7 @@ def folder_target(
                 path = shelf / path.relative_to(shelf).parts[0]
         elif area != "folder":
             raise ValueError(f"unknown area {area!r}")
-        return path, Path(row["dir"])
+        return path, Path(row["folder"] if row["source"] == "self" else row["dir"])
     raise ValueError(f"unknown kind {kind!r}")
 
 
@@ -3006,10 +3014,11 @@ def unit_knowledge(conn: sqlite3.Connection, unit_id: int) -> dict[str, Any]:
     marks = ",".join("?" for _ in kps)
     rows = conn.execute(
         "SELECT kp.*, (SELECT COUNT(*) FROM question q WHERE q.knowledge_point_id = kp.id AND q.retired = 0) "
-        f"AS questions FROM knowledge_point kp WHERE kp.id IN ({marks}) ORDER BY kp.chapter, kp.id",
+        "AS questions, EXISTS (SELECT 1 FROM point_skip s WHERE s.knowledge_point_id = kp.id) AS skipped "
+        f"FROM knowledge_point kp WHERE kp.id IN ({marks}) ORDER BY kp.chapter, kp.id",
         kps,
     ).fetchall()
-    keys = ("id", "title", "body", "importance", "source_hint", "questions", "chapter", "origin")
+    keys = ("id", "title", "body", "importance", "source_hint", "questions", "chapter", "origin", "skipped")
     trs = translate.point_translations(conn, rows)
     return {"points": [{k: r[k] for k in keys} | {"tr": trs.get(int(r["id"]))} for r in rows]}
 

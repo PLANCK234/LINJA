@@ -396,11 +396,20 @@ def by_rules(mats: list[Material], target: int) -> list[Lesson]:
         first, acc = 1, 0.0
         for n in range(1, m.pages + 1):
             acc += m.minutes[n - 1]
-            at_break = (n + 1) in starts or not starts
-            if (acc >= target and at_break) or acc >= 1.5 * target or n == m.pages:
-                title = next((t for _, t, p in reversed(m.outline) if p <= first), m.title)
-                out.append(Lesson(f"{title}"[:160], 1, [], [(m.file_id, first, n)], round(acc)))
-                first, acc = n + 1, 0.0
+            if n < m.pages:
+                at_break = (n + 1) in starts or not starts
+                if not at_break and acc < 1.5 * target:
+                    continue
+                if at_break:
+                    # Cut here unless the next section still fits into this lesson.
+                    nxt = next((p for p in starts if p > n + 1), m.pages + 1)
+                    rest = m.span(n + 1, nxt - 1) if starts else m.minutes[n]
+                    if acc < 0.5 * target or (acc < target and acc + rest <= 1.3 * target):
+                        continue
+            inside = [t for _, t, p in m.outline if first <= p <= n]
+            title = inside[0] if inside else next((t for _, t, p in reversed(m.outline) if p <= first), m.title)
+            out.append(Lesson(title[:160], 1, [], [(m.file_id, first, n)], round(acc)))
+            first, acc = n + 1, 0.0
     flush()
     # The last piece of a file may be tiny: join it to the one before when they are the same file.
     merged: list[Lesson] = []

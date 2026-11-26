@@ -1,0 +1,416 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type Question, type SelfCourse, type SkipReason, type Unit } from "../api";
+import { localTime, t } from "../i18n";
+import { useData } from "../useData";
+import { openCourseWindow } from "./CourseList";
+import { OpenFolder } from "./OpenFolder";
+import { Rich } from "./Rich";
+
+/* Courses of one's own (REQUIREMENTS §4.15, DESIGN 自学课程与跳过): making one, its folder and
+ * plan, a lesson's brief, and skipping a knowledge point (§4.10.2). All decisions are the
+ * backend's; these only show them and pass the student's words on. */
+
+const errorText = (e: unknown) => t("error.generic", { detail: e instanceof Error ? e.message : String(e) });
+
+/** "想学什么？": the words go to Main first (a course, collecting, ...); a plain name makes a course. */
+export function NewCourse({ onMade }: { onMade?: (id: number) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const done = (id: number) => {
+    setText("");
+    if (onMade) onMade(id);
+    else openCourseWindow(id);
+  };
+  const submit = async () => {
+    const words = text.trim();
+    if (!words || busy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const said = await api.say(words).catch(() => null);
+      if (said?.reply) {
+        setNote(said.reply);
+        return;
+      }
+      if (said?.course_id) {
+        done(said.course_id);
+        return;
+      }
+      // Main did not make a course of it (no model, or it read the words otherwise): a course by that name.
+      const made = await api.selfCourseNew(words.slice(0, 80));
+      await api.selfPlan(made.id, words).catch(() => undefined);
+      done(made.id);
+    } catch (e) {
+      setNote(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card new-course stack stack-tight" aria-labelledby="new-course">
+      <h2 id="new-course">{t("self.new.title")}</h2>
+      <form
+        className="chat-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <input
+          className="input"
+          value={text}
+          maxLength={500}
+          placeholder={t("self.new.placeholder")}
+          aria-label={t("self.new.title")}
+          onChange={(e) => setText(e.target.value)}
+          disabled={busy}
+        />
+        <button className="button button-primary" type="submit" disabled={busy || !text.trim()}>
+          {busy ? t("self.new.making") : t("self.new.make")}
+        </button>
+      </form>
+      <span className="muted small">{t("self.new.hint")}</span>
+      {note && (
+        <p className="small" role="status">
+          {note}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The course's folder, what was found and collected, what the student is asked to find, and the
+ * conversation with the Coach about the plan. */
+export function OwnCourse({ courseId, onLessons }: { courseId: number; onLessons: () => void }) {
+  const { data, reload } = useData(() => api.selfCourse(courseId), [courseId]);
+  const [note, setNote] = useState<string | null>(null);
+  const lessons = useRef(-1);
+  const busy = (data?.busy.length ?? 0) > 0 || Boolean(data?.plan.waiting);
+  // While something is being done for the course, look again now and then.
+  useEffect(() => {
+    if (!busy && data?.plan.status !== "asking") return undefined;
+    const timer = window.setInterval(reload, 2500);
+    return () => window.clearInterval(timer);
+  }, [busy, data?.plan.status, reload]);
+  useEffect(() => {
+    if (!data) return;
+    if (lessons.current >= 0 && data.lessons.count !== lessons.current) onLessons();
+    lessons.current = data.lessons.count;
+  }, [data, onLessons]);
+  if (!data) return null;
+  const run = (p: Promise<unknown>) =>
+    void p.then(() => {
+      setNote(null);
+      reload();
+    }, (e: unknown) => setNote(errorText(e)));
+  const mats = data.files.filter((f) => f.where === "materials" && !f.removed);
+  const got = data.files.filter((f) => f.where === "collected" && !f.removed);
+  return (
+    <div className="own-course">
+      <PlanTalk course={data} onSaid={reload} />
+      <div className="stack own-material">
+        <section className="card stack stack-tight">
+          <div className="card-row">
+            <h2>{t("self.folder.title")}</h2>
+            <span className="card-row">
+              <OpenFolder kind="course" id={courseId} area="materials" label={t("self.folder.open")} />
+              <button className="button" type="button" disabled={data.busy.includes("refresh")} onClick={() => run(api.selfScan(courseId))}>
+                {data.busy.includes("refresh") ? t("self.folder.working") : t("self.folder.scan")}
+              </button>
+            </span>
+          </div>
+          <p className="muted small">{t("self.folder.hint", { path: data.folders.materials })}</p>
+          {mats.length === 0 ? (
+            <p className="muted">{t("self.folder.empty")}</p>
+          ) : (
+            <ul className="own-files">
+              {mats.map((f) => (
+                <li key={f.id} className={f.unreadable ? "is-unreadable" : ""}>
+                  <span>{f.location ? `${f.location}/` : ""}{f.title}</span>
+                  {f.unreadable && <span className="muted small">{t("self.folder.unreadable")}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted small">
+            {t("self.lessons.count", { n: data.lessons.count, done: data.lessons.done })}
+            {data.scanned_at ? ` · ${t("self.folder.scanned", { at: localTime(data.scanned_at) })}` : ""}
+          </p>
+          {data.lessons.count > 0 && (
+            <div className="card-row">
+              <button className="button" type="button" onClick={() => run(api.selfReplan(courseId))} title={t("self.lessons.replanHint")}>
+                {t("self.lessons.replan")}
+              </button>
+              <OpenFolder kind="course" id={courseId} area="view" label={t("self.lessons.view")} />
+            </div>
+          )}
+        </section>
+        <Collect course={data} onStarted={reload} />
+        {data.asked.length > 0 && (
+          <section className="card stack stack-tight">
+            <h2>{t("self.asked.title")}</h2>
+            <ul className="own-files">
+              {data.asked.map((a) => (
+                <li key={a.id} className={a.done ? "is-done" : ""}>
+                  <span>{a.body}</span>
+                  <span className="muted small">{a.done ? t("self.asked.found") : t("self.asked.open")}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {got.length > 0 && <p className="muted small">{t("self.collect.saved", { n: got.length })}</p>}
+        {note && (
+          <p role="status" className="small">
+            {note}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PlanTalk({ course, onSaid }: { course: SelfCourse; onSaid: () => void }) {
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const waiting = course.busy.includes("plan");
+  const plan = course.plan.plan;
+  const send = (words: string) => {
+    if (!words.trim() || waiting) return;
+    setText("");
+    setNote(null);
+    void api.selfPlan(course.id, words).then(onSaid, (e: unknown) => setNote(errorText(e)));
+  };
+  return (
+    <section className="card stack own-plan" aria-labelledby="own-plan">
+      <h2 id="own-plan">{t("self.plan.title")}</h2>
+      <ol className="chat-lines" aria-live="polite">
+        {course.plan.talk.length === 0 && <li className="muted">{t("self.plan.start", { name: course.name })}</li>}
+        {course.plan.talk.map((x, i) => (
+          <li key={i} className={`chat-line ${x.who === "user" ? "is-mine" : "is-pet"}`}>
+            <span className="muted small">{x.who === "user" ? t("companion.talk.me") : x.who === "coach" ? t("role.coach") : t("self.plan.failed")}</span>
+            {x.who === "error" ? <p className="pet-wrong">{x.text}</p> : <Rich text={x.text} />}
+          </li>
+        ))}
+        {waiting && <li className="muted">{t("self.plan.thinking")}</li>}
+      </ol>
+      {course.plan.status === "planned" && plan.stages && plan.stages.length > 0 && (
+        <div className="stack stack-tight">
+          <strong>{plan.goal}</strong>
+          <ol className="own-stages">
+            {plan.stages.map((s, i) => (
+              <li key={i}>
+                <strong>{s.title}</strong> <span className="muted small">{s.covers}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      <form
+        className="chat-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(text);
+        }}
+      >
+        <input className="input" value={text} maxLength={2000} placeholder={t("self.plan.placeholder")} aria-label={t("self.plan.placeholder")} onChange={(e) => setText(e.target.value)} disabled={waiting} />
+        <button className="button button-primary" type="submit" disabled={waiting || !text.trim()}>
+          {t("pet.chat.send")}
+        </button>
+        {course.plan.status === "asking" && (
+          <button className="button" type="button" disabled={waiting} onClick={() => send(t("self.plan.enough"))}>
+            {t("self.plan.enoughButton")}
+          </button>
+        )}
+      </form>
+      {note && <p role="status" className="small">{note}</p>}
+    </section>
+  );
+}
+
+function Collect({ course, onStarted }: { course: SelfCourse; onStarted: () => void }) {
+  const [topic, setTopic] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const working = course.busy.includes("collect");
+  const failed = course.collected.filter((c) => c.status === "failed");
+  return (
+    <section className="card stack stack-tight">
+      <h2>{t("self.collect.title")}</h2>
+      <p className="muted small">{t("self.collect.hint")}</p>
+      <form
+        className="chat-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!topic.trim()) return;
+          void api.selfCollect(course.id, topic.trim()).then(
+            () => {
+              setTopic("");
+              setNote(null);
+              onStarted();
+            },
+            (err: unknown) => setNote(errorText(err)),
+          );
+        }}
+      >
+        <input className="input" value={topic} maxLength={500} placeholder={t("self.collect.placeholder")} aria-label={t("self.collect.title")} onChange={(e) => setTopic(e.target.value)} disabled={working} />
+        <button className="button" type="submit" disabled={working || !topic.trim()}>
+          {working ? t("self.collect.working") : t("self.collect.start")}
+        </button>
+      </form>
+      {course.collected.length > 0 && (
+        <p className="muted small">
+          {t("self.collect.result", { saved: course.collected.filter((c) => c.status === "saved").length, failed: failed.length })}
+        </p>
+      )}
+      {failed.length > 0 && (
+        <details>
+          <summary className="small">{t("self.collect.failed")}</summary>
+          <ul className="own-files">
+            {failed.map((c) => (
+              <li key={c.id}>
+                <span className="small">{c.title || c.url}</span>
+                <span className="muted small">{c.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {note && <p role="status" className="small">{note}</p>}
+    </section>
+  );
+}
+
+/** Above a lesson's material: how long, what for, the brief, and "学完了". */
+export function LessonHead({ unit, onDone }: { unit: Unit; onDone: () => void }) {
+  const [open, setOpen] = useState(!unit.done);
+  const { data, reload } = useData(() => (open ? api.unitBrief(unit.id) : Promise.resolve(null)), [unit.id, open]);
+  useEffect(() => {
+    if (!data?.writing) return undefined;
+    const timer = window.setInterval(reload, 3000);
+    return () => window.clearInterval(timer);
+  }, [data?.writing, reload]);
+  return (
+    <section className="lesson-head" aria-label={t("self.lesson.label")}>
+      <div className="card-row">
+        <span className="small">
+          {unit.stage_title ? `${unit.stage_title} · ` : ""}
+          {unit.minutes ? t("self.lesson.minutes", { n: unit.minutes }) : ""}
+        </span>
+        <span className="card-row">
+          <button className="link-button small" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? t("self.lesson.hideBrief") : t("self.lesson.showBrief")}
+          </button>
+          <button className={`button${unit.done ? "" : " button-primary"}`} type="button" aria-pressed={Boolean(unit.done)} onClick={() => void api.unitDone(unit.id, !unit.done).then(onDone)}>
+            {unit.done ? t("self.lesson.undone") : t("self.lesson.done")}
+          </button>
+        </span>
+      </div>
+      {open && (
+        <div className="lesson-brief">
+          {unit.goals && unit.goals.length > 0 && (
+            <ul className="small">
+              {unit.goals.map((g, i) => (
+                <li key={i}>{g}</li>
+              ))}
+            </ul>
+          )}
+          {data?.brief ? <Rich text={data.brief} /> : <p className="muted small">{data?.writing ? t("self.lesson.writing") : ""}</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** "跳过这个知识点": a small button, a reason, and undo (REQUIREMENTS §4.10.2). */
+export function SkipPoint({ pointId, skipped, onChanged }: { pointId: number; skipped: boolean; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (skipped)
+    return (
+      <span className="card-row small">
+        <span className="tag">{t("skip.done")}</span>
+        <button className="link-button small" type="button" onClick={() => void api.restorePoint(pointId).then(onChanged)}>
+          {t("skip.undo")}
+        </button>
+      </span>
+    );
+  return open ? (
+    <span className="skip-pick" role="group" aria-label={t("skip.why")}>
+      {(["known", "unimportant", "outdated"] as SkipReason[]).map((r) => (
+        <button
+          key={r}
+          className="link-button small"
+          type="button"
+          onClick={() =>
+            void api.skipPoint(pointId, r).then(() => {
+              setOpen(false);
+              onChanged();
+            })
+          }
+        >
+          {t(`skip.reason.${r}`)}
+        </button>
+      ))}
+      <button className="link-button small" type="button" onClick={() => setOpen(false)}>
+        {t("skip.cancel")}
+      </button>
+    </span>
+  ) : (
+    <button className="link-button small skip-button" type="button" title={t("skip.hint")} onClick={() => setOpen(true)}>
+      {t("skip.button")}
+    </button>
+  );
+}
+
+export function skipOf(q: Question): { id: number; skipped: boolean } | null {
+  return q.point_id ? { id: q.point_id, skipped: Boolean(q.skipped) } : null;
+}
+
+/** The library of skipped points for a course: search, and restore. */
+export function SkippedPoints({ courseId }: { courseId: number }) {
+  const [q, setQ] = useState("");
+  const { data, reload } = useData(() => api.skips(courseId, q), [courseId, q]);
+  return (
+    <section className="stack stack-tight skipped" aria-labelledby={`skipped-${courseId}`}>
+      <h3 id={`skipped-${courseId}`}>{t("skip.library")}</h3>
+      <input className="input" type="search" value={q} placeholder={t("skip.search")} aria-label={t("skip.search")} onChange={(e) => setQ(e.target.value)} />
+      {data && data.length === 0 && <p className="muted small">{q ? t("skip.noneFound") : t("skip.none")}</p>}
+      <ul className="own-files">
+        {(data ?? []).map((s) => (
+          <li key={s.point}>
+            <span>
+              {s.title} <span className="muted small">· {t(`skip.reason.${s.reason}`)} · {localTime(s.at)}</span>
+            </span>
+            <button className="link-button small" type="button" onClick={() => void api.restorePoint(s.point).then(reload)}>
+              {t("skip.restore")}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** 今天的课: the next lesson of each course in lessons. */
+export function TodayLessons() {
+  const { data } = useData(api.lessonsToday, []);
+  if (!data || data.length === 0) return null;
+  return (
+    <section className="section" aria-labelledby="today-lessons">
+      <h2 id="today-lessons">{t("self.today.title")}</h2>
+      <div className="today-lessons">
+        {data.map((c) => (
+          <button key={c.course_id} type="button" className="card today-lesson" onClick={() => openCourseWindow(c.course_id)}>
+            <span className="muted small">{c.course}</span>
+            <strong>{c.next ? c.next.title : t("self.today.allDone")}</strong>
+            <span className="small">
+              {c.next?.minutes ? t("self.lesson.minutes", { n: c.next.minutes }) : ""}
+              {c.next?.stage ? ` · ${c.next.stage}` : ""}
+            </span>
+            <span className="muted small">{t("self.lessons.count", { n: c.total, done: c.done })}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}

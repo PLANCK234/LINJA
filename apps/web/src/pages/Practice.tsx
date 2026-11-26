@@ -1,3 +1,4 @@
+import { SkipPoint } from "../components/SelfCourse";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api, type AnswerInput, type Practice, type Question } from "../api";
 import { AgentFace } from "../components/AgentFace";
@@ -178,7 +179,7 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
             ref={(el) => {
               cards.current[q.id] = el;
             }}
-            className="card sheet-card"
+            className={`card sheet-card${q.skipped ? " is-skipped" : ""}`}
             onFocus={() => enter(q.id)}
             onBlur={leave}
           >
@@ -187,9 +188,12 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
                 <span className="sheet-no mono">{i + 1}</span>
                 <span className="tag">{t(`practice.type.${q.kind}`)}</span>
               </span>
-              <span className="muted small">
-                {shown.point}
-                {q.origin === "external" ? ` · ${t("practice.external")}` : ""}
+              <span className="card-row">
+                <span className="muted small">
+                  {shown.point}
+                  {q.origin === "external" ? ` · ${t("practice.external")}` : ""}
+                </span>
+                {q.point_id && !finished && !q.attempt && <SkipPoint pointId={q.point_id} skipped={Boolean(q.skipped)} onChanged={reload} />}
               </span>
             </div>
             {q.kind === "fill" && !q.attempt && !finished ? (

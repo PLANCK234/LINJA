@@ -18,6 +18,7 @@ Rules for the proposal (ARCHITECTURE 学习单元):
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -463,6 +464,14 @@ def listing(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
                 "id": int(u["id"]),
                 "title": shown_title(u["title"]),
                 "edited": bool(u["user_edited"]),
+                # A lesson (REQUIREMENTS §4.15): how long, what for, which stage, done or not.
+                "lesson": u["planned_by"] in ("coach", "cut"),
+                "minutes": u["minutes"],
+                "goals": json.loads(u["goals"] or "[]"),
+                "stage": u["stage"],
+                "stage_title": u["stage_title"],
+                "has_brief": bool(u["brief"]),
+                "done": u["done_at"] is not None,
                 **counts[int(u["id"])],
                 "parts": [
                     {

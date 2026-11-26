@@ -2073,7 +2073,7 @@ div.course-card::after,
 .stage-agents {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .stage-agent {
@@ -2206,6 +2206,10 @@ a.stage-agent:hover .face {
 
 .bubble-translator {
   color: var(--agent-translator);
+}
+
+.bubble-searcher {
+  color: var(--agent-searcher);
 }
 
 .bubble-coach {
@@ -5575,4 +5579,145 @@ div.course-card.is-dragging {
 .battle-throws .button {
   flex: 1;
   justify-content: center;
+}
+
+/* ---- Courses of one's own, lessons and skipping (DESIGN 自学课程与跳过, 2026-11-26) ---- */
+.new-course {
+  margin-top: var(--space-4);
+}
+
+.own-course {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.own-material {
+  min-width: 0;
+}
+
+.own-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.own-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.own-files .is-unreadable,
+.own-files .is-done {
+  color: var(--color-text-muted);
+}
+
+.own-stages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.lesson-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+}
+
+.lesson-brief {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.lesson-brief ul {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-5);
+}
+
+.ws-unit-no.is-done {
+  color: var(--color-done);
+}
+
+.skip-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.skip-button {
+  color: var(--color-text-muted);
+}
+
+.sheet-card.is-skipped {
+  opacity: 0.55;
+}
+
+.today-lessons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min-width), 1fr));
+  gap: var(--space-3);
+}
+
+.today-lesson {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font: inherit;
+  text-align: left;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: transform var(--duration-ui) var(--ease), box-shadow var(--duration-ui) var(--ease);
+}
+
+.today-lesson:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+
+.today-lesson:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+@media (max-width: 860px) {
+  .own-course,
+  .rule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ws-fileview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3);
 }

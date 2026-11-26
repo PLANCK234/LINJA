@@ -3,16 +3,16 @@ import { t } from "../i18n";
 import { useData } from "../useData";
 import { AgentFace } from "./AgentFace";
 
-/* The workbench (DESIGN "工作台"): four agents joined by lines. The working one bobs
+/* The workbench (DESIGN "工作台"): five agents joined by lines. The working one bobs
  * and types; a hand-over sends a dot along the line; idle ones doze with floating Zs.
  * Every state is also written out in words, never only animated. */
 
-const X: Record<Role, number> = { main: 125, solver: 375, coach: 625, translator: 875 };
+const X: Record<Role, number> = { main: 100, solver: 300, coach: 500, translator: 700, searcher: 900 };
 const Y = 70;
 
 function path(from: Role, to: Role): string {
-  if ((from === "main" && to === "coach") || (from === "coach" && to === "main")) {
-    // The long way round, arching over the Solver.
+  if (Math.abs(X[from] - X[to]) > 200) {
+    // Not neighbours: the long way round, arching over the ones between.
     return `M ${X[from]} ${Y - 30} C ${X[from] + 150} -40, ${X[to] - 150} -40, ${X[to]} ${Y - 30}`;
   }
   return `M ${X[from] + 55} ${Y} L ${X[to] - 55} ${Y}`;

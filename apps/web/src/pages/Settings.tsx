@@ -1,3 +1,4 @@
+import { LearningRules } from "../components/LearningRules";
 import { useEffect, useState } from "react";
 import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from "../api";
 import { t } from "../i18n";
@@ -26,6 +27,7 @@ export function SettingsPage() {
       <ApiSection reload={reload} />
       <RolesSection s={data} reload={reload} />
       <LearningSection s={data} reload={reload} />
+      <LearningRules />
       <PetSection s={data} reload={reload} />
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
@@ -391,7 +393,7 @@ function ProfileSection({ s, reload }: { s: Settings; reload: () => void }) {
 /** "学习" (REQUIREMENTS §4.10, owner 2026-11-19): what the Coach may do on its own. */
 function LearningSection({ s, reload }: { s: Settings; reload: () => void }) {
   const [note, setNote] = useState<string | null>(null);
-  const flip = (key: "auto" | "run_code" | "external") =>
+  const flip = (key: "auto" | "run_code" | "external" | "collect") =>
     void api
       .updateSettings({ [`learning.${key}`]: !s.learning[key] })
       .then(() => {
@@ -406,7 +408,7 @@ function LearningSection({ s, reload }: { s: Settings; reload: () => void }) {
     <section className="section" aria-labelledby="learning">
       <h2 id="learning">{t("learning.title")}</h2>
       <div className="card stack stack-tight">
-        {(["auto", "run_code", "external"] as const).map((key) => (
+        {(["auto", "run_code", "external", "collect"] as const).map((key) => (
           <label key={key} className="check-row">
             <input type="checkbox" checked={s.learning[key]} onChange={() => flip(key)} />
             <span className="stack stack-tight">

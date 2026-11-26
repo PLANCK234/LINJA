@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import type { Role } from "../api";
 
-/* Four original pixel faces (DESIGN "工作台"). 12x12 grids:
+/* Five original pixel faces (DESIGN "工作台"). 12x12 grids:
  * H head (role colour), A accessory, W shine, Y gold, E eye, M mouth, . empty. */
 const FACES: Record<Role, string[]> = {
   // Main, the dispatcher: antenna and a visor.
@@ -62,6 +62,21 @@ const FACES: Record<Role, string[]> = {
     ".HHHMMYYHHH.",
     ".HHHHHHHHHH.",
     "..HHHHHHHH..",
+    "............",
+  ],
+  // Searcher, the scout (2026-11-26): a magnifying glass held up to one eye.
+  searcher: [
+    "............",
+    "..HHHHHHHH..",
+    ".HHHHHHHAAA.",
+    ".HHHHHHAWWWA",
+    ".HHEHHHAWEWA",
+    ".HHHHHHAWWWA",
+    ".HHHHHHHAAA.",
+    ".HHHHHHHHHA.",
+    ".HHHMMMHHHHA",
+    "..HHHHHHHH.A",
+    "............",
     "............",
   ],
 };

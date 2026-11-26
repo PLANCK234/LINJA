@@ -11,11 +11,13 @@ import { useFlip } from "../useFlip";
 import { Feedback } from "./Feedback";
 import { UsageBanner } from "./Usage";
 import { CompanionCard } from "./Companion";
+import { TodayLessons } from "../components/SelfCourse";
 
 /** "Today": what needs me, what is due soon, what did the AI finish (DESIGN.md §5).
  * No charts, no usage stats. */
 export function TodayPage() {
   const { data, error, authError, reload } = useData(api.today, []);
+  const settings = useData(api.settings, []);
   // Rows slide when one is done or a new one arrives (DESIGN §7 丝滑).
   const todoList = useFlip<HTMLUListElement>(data?.needs_you.map((x) => x.id).join());
   const dueList = useFlip<HTMLDivElement>(data?.due_soon.map((x) => `${x.id}:${x.state}`).join());
@@ -29,6 +31,9 @@ export function TodayPage() {
         (nextDue ? t("today.summary.nextDue", { due: localTime(nextDue.due_at) }) : "");
 
   const done = (id: number) => void api.todoDone(id).then(reload);
+  // Assignments are for Canvas or added by hand: without either there is nothing to show
+  // about them (REQUIREMENTS §4.15, DESIGN 自学课程与跳过).
+  const assignments = Boolean(settings.data?.canvas.logged_in) || data.due_soon.length > 0 || data.recently_finished.length > 0;
 
   return (
     <div>
@@ -39,6 +44,7 @@ export function TodayPage() {
       <FirstSync />
       <UpdateBanner />
       <GlobalStage />
+      <TodayLessons />
 
       <section className="section" aria-labelledby="needs-you">
         <h2 id="needs-you">{t("today.needsYou")}</h2>
@@ -56,6 +62,7 @@ export function TodayPage() {
       <PracticeHero />
       <CompanionCard />
 
+      {assignments && (
       <section className="section" aria-labelledby="due-soon">
         <h2 id="due-soon">{t("today.dueSoon")}</h2>
         {data.due_soon.length === 0 ? (
@@ -78,7 +85,9 @@ export function TodayPage() {
           </div>
         )}
       </section>
+      )}
 
+      {assignments && (
       <section className="section" aria-labelledby="finished">
         <h2 id="finished">{t("today.finished")}</h2>
         {data.recently_finished.length === 0 ? (
@@ -97,6 +106,7 @@ export function TodayPage() {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }
