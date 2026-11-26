@@ -234,5 +234,8 @@
   "todo.runtime.java": "Some code questions are in java, which this computer cannot run yet. Install a Java JDK 17 or newer (for example Eclipse Temurin) (https://adoptium.net/), then check in a terminal with `javac -version`. Until then LINJA reads the code instead of running it.",
   "todo.runtime.javascript": "Some code questions are in javascript, which this computer cannot run yet. Install Node.js (the LTS version) (https://nodejs.org/), then check in a terminal with `node --version`. Until then LINJA reads the code instead of running it.",
   "self.collect_off": "Looking for material on the web is turned off in Settings.",
-  "agents.task.searching": "Looking for material for {course}"
+  "agents.task.searching": "Looking for material for {course}",
+  "self.search_off": "The web search of this AI is not available ({why}). LINJA asked without searching; to search, turn it on with the provider (for Doubao: in the Ark console, under the component library, enable Doubao Search).",
+  "cli.help.ai_check": "Try one AI on LINJA's own tasks (costs a little quota)",
+  "cli.check_head": "Check-up of {kind} (model {model})"
 }

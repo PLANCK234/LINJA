@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -55,6 +56,34 @@ class Provider:
     max_tokens: int = 16_384
     json_mode: str = "prompt"  # "json_object" only where the provider documents it
     token_param: str = "max_tokens"
+    # How this provider searches the web, for the Searcher only (docs/spikes/openai-compat.md,
+    # 2026-11-26): "web_search_options" (Doubao), "deepseek_tools" (DeepSeek), "gemini_native"
+    # (Gemini's own generateContent with google_search), "" (cannot).
+    search: str = ""
+
+
+class SearchUnavailable(BackendError):
+    """The provider refused the web search (not enabled, wrong model): ask again without it."""
+
+
+_FENCE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
+
+
+def json_in(text: str) -> Any:
+    """The JSON object in a reply. Real models often wrap it in a code block or add a line
+    before it; the object itself is still validated against the schema afterwards."""
+    text = text.strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    m = _FENCE.search(text)
+    if m:
+        return json.loads(m.group(1))
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        return json.loads(text[start : end + 1])
+    return json.loads(text)  # raises with the original message
 
 
 def urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> tuple[int, bytes]:
@@ -89,8 +118,11 @@ class OpenAICompatBackend:
         model: str | None = None,
         timeout_s: int = 600,
         transport: Transport = urllib_transport,
+        search: bool = False,
     ) -> None:
         self.provider = provider
+        # The Searcher's backend searches the web where the provider can (REQUIREMENTS §4.1).
+        self.search = search and bool(provider.search)
         self.name = provider.kind
         self.model = model or provider.model or None
         self._key = key
@@ -99,17 +131,25 @@ class OpenAICompatBackend:
 
     # -------------------------------------------------------------- requests
 
-    def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _key_and_model(self) -> str:
         key = self._key()
         if not key:
             raise BackendError(f"no API key for {self.name}: add it in Settings > AI")
         if not self.model:
             raise BackendError(f"no model set for {self.name}: choose one in Settings > AI")
+        return key
+
+    def _post(self, payload: dict[str, Any], searching: bool = False) -> dict[str, Any]:
+        key = self._key_and_model()
         url = self.provider.base_url.rstrip("/") + "/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         limit = {self.provider.token_param: self.provider.max_tokens}
         body = json.dumps({"model": self.model, **limit, **payload}).encode()
         status, raw = self._transport(url, headers, body, float(self.timeout_s))
+        if searching and 400 <= status < 500:
+            raise SearchUnavailable(
+                f"{self.name} refused the web search (HTTP {status}): {raw[:300].decode('utf-8', 'replace')}"
+            )
         try:
             data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
         except json.JSONDecodeError:
@@ -124,11 +164,68 @@ class OpenAICompatBackend:
 
     # ------------------------------------------------------------------ chat
 
+    def _search_extra(self) -> dict[str, Any]:
+        """What makes a chat request search the web, by provider (official docs, 2026-11-26)."""
+        if self.provider.search == "web_search_options":
+            return {"web_search_options": {}}
+        if self.provider.search == "deepseek_tools":
+            return {"tools": [{"type": "deepseek_web_search"}, {"type": "deepseek_read_url"}]}
+        return {}
+
+    def _gemini_search(self, prompt: str) -> tuple[str, Usage]:
+        """Gemini's own API with Google Search: its OpenAI layer searches only for images."""
+        key = self._key_and_model()
+        base = self.provider.base_url.rstrip("/").removesuffix("/openai")
+        url = f"{base}/models/{self.model}:generateContent"
+        headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+        body = json.dumps(
+            {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]}
+        ).encode()
+        status, raw = self._transport(url, headers, body, float(self.timeout_s))
+        if 400 <= status < 500:
+            raise SearchUnavailable(
+                f"gemini refused the web search (HTTP {status}): {raw[:300].decode('utf-8', 'replace')}"
+            )
+        if status >= 400:
+            raise BackendError(f"gemini returned HTTP {status}: {raw[:300].decode('utf-8', 'replace')}")
+        data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+        parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+        text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and not p.get("thought"))
+        u = data.get("usageMetadata") or {}
+        usage = Usage(
+            int(u.get("promptTokenCount", 0) or 0),
+            int(u.get("cachedContentTokenCount", 0) or 0),
+            int(u.get("candidatesTokenCount", 0) or 0) + int(u.get("thoughtsTokenCount", 0) or 0),
+            int(u.get("thoughtsTokenCount", 0) or 0),
+        )
+        if not text.strip():
+            raise BackendError("gemini returned no answer")
+        return text.strip(), usage
+
+    def _ask(self, messages: list[dict[str, Any]], structured: bool) -> tuple[str, Usage]:
+        """One answer to the conversation so far, searching the web when this is the Searcher."""
+        if self.search and self.provider.search == "gemini_native":
+            joined = (
+                "\n\n".join(f"[{m['role']}]\n{m['content']}" for m in messages)
+                if len(messages) > 1
+                else messages[0]["content"]
+            )
+            return self._gemini_search(joined)
+        if self.search:
+            data = self._post({"messages": messages, **self._search_extra()}, searching=True)
+        else:
+            mode = (
+                {"response_format": {"type": "json_object"}}
+                if structured and self.provider.json_mode == "json_object"
+                else {}
+            )
+            data = self._post({"messages": messages, **mode})
+        return str(data["choices"][0]["message"].get("content") or "").strip(), _usage(data.get("usage"))
+
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
         if schema is None:
-            data = self._post({"messages": [{"role": "user", "content": prompt}]})
-            text = str(data["choices"][0]["message"].get("content") or "").strip()
-            return ChatResult(text, None, _usage(data.get("usage")))
+            text, usage = self._ask([{"role": "user", "content": prompt}], structured=False)
+            return ChatResult(text, None, usage)
         ask = (
             f"{prompt}\n\nReply with one JSON object only (json), no prose, matching this JSON Schema:\n"
             f"```json\n{json.dumps(schema, ensure_ascii=False)}\n```"
@@ -137,12 +234,10 @@ class OpenAICompatBackend:
         total = Usage()
         problem = ""
         for _ in range(2):  # one retry with the reason, as ARCHITECTURE §7 allows
-            mode = {"response_format": {"type": "json_object"}} if self.provider.json_mode == "json_object" else {}
-            data = self._post({"messages": messages, **mode})
-            total.add(_usage(data.get("usage")))
-            text = str(data["choices"][0]["message"].get("content") or "").strip()
+            text, usage = self._ask(messages, structured=True)
+            total.add(usage)
             try:
-                obj = json.loads(text)
+                obj = json_in(text)
                 errors = validate(obj, schema)
                 if not errors:
                     return ChatResult(text, obj, total)

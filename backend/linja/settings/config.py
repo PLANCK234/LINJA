@@ -64,17 +64,23 @@ class ApiProvider:
     # "prompt" (schema in the prompt, LINJA validates). Claude rejects json_object.
     json_mode: str = "prompt"
     token_param: str = "max_tokens"
+    # How the Searcher's calls search the web (docs/spikes/openai-compat.md, 2026-11-26).
+    search: str = ""
 
 
 def default_providers() -> dict[str, ApiProvider]:
     return {
-        "deepseek": ApiProvider("https://api.deepseek.com", "deepseek-v4-pro", json_mode="json_object"),
-        "doubao": ApiProvider("https://ark.cn-beijing.volces.com/api/v3", "", json_mode="json_object"),
+        "deepseek": ApiProvider(
+            "https://api.deepseek.com", "deepseek-v4-pro", json_mode="json_object", search="deepseek_tools"
+        ),
+        "doubao": ApiProvider(
+            "https://ark.cn-beijing.volces.com/api/v3", "", json_mode="json_object", search="web_search_options"
+        ),
         "qwen": ApiProvider("https://dashscope.aliyuncs.com/compatible-mode/v1", ""),
         "kimi": ApiProvider("https://api.moonshot.cn/v1", ""),
         "glm": ApiProvider("https://open.bigmodel.cn/api/paas/v4", ""),
         "openai": ApiProvider("https://api.openai.com/v1", "", token_param="max_completion_tokens"),
-        "gemini": ApiProvider("https://generativelanguage.googleapis.com/v1beta/openai", ""),
+        "gemini": ApiProvider("https://generativelanguage.googleapis.com/v1beta/openai", "", search="gemini_native"),
         "claude": ApiProvider("https://api.anthropic.com/v1", ""),
         "openai_compat": ApiProvider("", ""),
     }
@@ -83,12 +89,12 @@ def default_providers() -> dict[str, ApiProvider]:
 # Shown as hints next to the model field; the provider's model list is the authority.
 MODEL_HINTS = {
     "deepseek": "deepseek-v4-pro / deepseek-flash",
-    "doubao": "doubao-seed-2-1-pro-260915",
+    "doubao": "doubao-seed-2-1-pro-260915 / doubao-seed-2-1-lite-260915",
     "qwen": "qwen-plus / qwen4-max",
     "kimi": "kimi-k3.1-pro",
     "glm": "glm-5.3",
     "openai": "",
-    "gemini": "gemini-4-hydrogen",
+    "gemini": "gemini-4-hydrogen / gemini-3.8-flash",
     "claude": "claude-sonnet-5-5 / claude-opus-5-5",
     "openai_compat": "",
 }

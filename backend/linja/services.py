@@ -107,7 +107,7 @@ class Context:
     def submission_target(self) -> Any:
         return self.target_factory() if self.target_factory is not None else None
 
-    def backend(self, cfg: cfgmod.Config, role: str | None = None, gate: bool = True) -> Any:
+    def backend(self, cfg: cfgmod.Config, role: str | None = None, gate: bool = True, search: bool = True) -> Any:
         """The AI backend for a role (REQUIREMENTS §7: roles may use different models),
         counted (ARCHITECTURE 8.1). ``gate`` False: work that was let in already (a run, a
         learning batch) is not cut off half-way by the student's limits."""
@@ -123,25 +123,27 @@ class Context:
                 conn.close()
 
         return usage.Metered(
-            self._raw_backend(cfg, role), self.connect, role or "main", kind, model, check if gate else None
+            self._raw_backend(cfg, role, search), self.connect, role or "main", kind, model, check if gate else None
         )
 
-    def _raw_backend(self, cfg: cfgmod.Config, role: str | None) -> Any:
+    def _raw_backend(self, cfg: cfgmod.Config, role: str | None, search: bool = True) -> Any:
+        """``search``: the Searcher searches the web where its backend can; False asks it without."""
+        searching = search and role == "searcher"
         if self.backend_factory is not None:
             return self.backend_factory(cfg, self.scratch)
         kind, model = cfg.backend.for_role(role or "")
         if kind in cfgmod.API_KINDS:
-            return api_backend(cfg, kind, model)
+            return api_backend(cfg, kind, model, search=searching)
         if kind != "codex":
             raise ValueError(f"backend '{kind}' is not available")
-        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s, search=role == "searcher")
+        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s, search=searching)
 
 
 def api_key_name(kind: str) -> str:
     return f"ai:{kind}"
 
 
-def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None) -> Any:
+def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None, search: bool = False) -> Any:
     """DeepSeek, Doubao or another OpenAI-compatible API (docs/spikes/openai-compat.md).
     The key is read from the keychain when a call is made."""
     from linja.backends.openai_compat import OpenAICompatBackend, Provider
@@ -149,8 +151,10 @@ def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None) -> Any:
     p = cfg.backend.api.get(kind) or cfgmod.ApiProvider()
     if not p.base_url:
         raise ValueError(f"no address set for {kind}")
-    provider = Provider(kind, p.base_url, model or p.model, p.max_tokens, p.json_mode, p.token_param)
-    return OpenAICompatBackend(provider, lambda: secrets.get(api_key_name(kind)), model, cfg.backend.chat_timeout_s)
+    provider = Provider(kind, p.base_url, model or p.model, p.max_tokens, p.json_mode, p.token_param, p.search)
+    return OpenAICompatBackend(
+        provider, lambda: secrets.get(api_key_name(kind)), model, cfg.backend.chat_timeout_s, search=search
+    )
 
 
 def default_context() -> Context:
@@ -1040,6 +1044,68 @@ def test_api_backend(ctx: Context, kind: str) -> dict[str, Any]:
     except (BackendError, ValueError) as err:
         return {"ok": False, "error": str(err)[:300]}
     return {"ok": True, "model": backend.model, "reply": result.text[:80]}
+
+
+# ------------------------------------------------------------ the model check-up (REQUIREMENTS §7)
+
+_CHECKED: dict[str, dict[str, Any]] = {}
+
+
+def ai_check_now(ctx: Context, conn: sqlite3.Connection, kind: str, only: list[str] | None = None) -> dict[str, Any]:
+    """Run LINJA's own tasks on one AI (linja/aicheck.py). Blocking: the CLI and the background use it."""
+    from linja import aicheck
+    from linja.backends.cli_codex import CodexBackend
+
+    if kind not in cfgmod.BACKEND_KINDS:
+        raise NotFound(f"backend {kind}")
+    cfg = ctx.load_config()
+    provider = cfg.backend.api.get(kind)
+    model = (provider.model or None) if provider is not None else None
+    if kind == "codex":
+        model = cfg.backend.model or usage.codex_default_model()
+
+    def raw(search: bool) -> Any:
+        if ctx.backend_factory is not None:
+            return ctx.backend_factory(cfg, ctx.scratch)
+        if kind == "codex":
+            return CodexBackend(ctx.scratch, model, cfg.backend.chat_timeout_s, search=search)
+        return api_backend(cfg, kind, model, search=search)
+
+    def chat(search: bool) -> Any:
+        return usage.Metered(raw(search), ctx.connect, "check", kind, model, None)
+
+    report = aicheck.run(
+        conn,
+        kind,
+        chat,
+        lambda: chat(False),
+        ctx.scratch / "check",
+        kind == "codex" or bool(provider and provider.search),
+        [x for x in only or [] if x in aicheck.CHECKS] or None,
+        model,
+    )
+    out = report.view()
+    db.record_event(conn, "ai_checked", kind=kind, ok=report.ok, failed=[i.id for i in report.items if not i.ok])
+    return out
+
+
+def ai_check_start(ctx: Context, kind: str, only: list[str] | None = None) -> dict[str, Any]:
+    if kind not in cfgmod.BACKEND_KINDS:
+        raise NotFound(f"backend {kind}")
+
+    def work(c: sqlite3.Connection) -> None:
+        try:
+            _CHECKED[kind] = ai_check_now(ctx, c, kind, only)
+        except Exception as err:  # noqa: BLE001 - shown on the page as it is
+            _CHECKED[kind] = {"kind": kind, "ok": False, "items": [], "error": f"{type(err).__name__}: {err}"[:300]}
+
+    _CHECKED.pop(kind, None)
+    _once(ctx, f"check:{kind}", work)
+    return ai_check_state(kind)
+
+
+def ai_check_state(kind: str) -> dict[str, Any]:
+    return {"running": f"check:{kind}" in _BUSY, "report": _CHECKED.get(kind)}
 
 
 # ------------------------------------------------------------ relay flow

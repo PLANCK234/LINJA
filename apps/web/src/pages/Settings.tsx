@@ -1,3 +1,4 @@
+import { CheckUp } from "../components/CheckUp";
 import { LearningRules } from "../components/LearningRules";
 import { useEffect, useState } from "react";
 import { api, inShell, ROLES, type BackendInfo, type Role, type Settings } from "../api";
@@ -507,10 +508,17 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
 function ApiSection({ reload }: { reload: () => void }) {
   const backends = useData(api.backends, []);
   const list = (backends.data ?? []).filter((b) => b.api);
+  const programs = (backends.data ?? []).filter((b) => !b.api && b.installed && b.logged_in);
   return (
     <section className="section" aria-labelledby="ai-services">
       <h2 id="ai-services">{t("ai.title")}</h2>
       <p className="muted">{t("ai.intro")}</p>
+      {programs.map((b) => (
+        <div key={b.name} className="card stack stack-tight">
+          <strong>{b.name}</strong>
+          <CheckUp kind={b.name} />
+        </div>
+      ))}
       <div className="group">
         {list.map((b) => (
           <ApiRow key={b.name} b={b} reload={() => {
@@ -590,6 +598,7 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
               )}
             </div>
             {note && <p role="status">{note}</p>}
+            {b.logged_in && <CheckUp kind={b.name} />}
           </div>
         )}
       </div>

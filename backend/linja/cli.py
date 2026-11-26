@@ -370,6 +370,23 @@ def _login_shell_path() -> None:
         os.environ["PATH"] = os.pathsep.join(dict.fromkeys(p for p in parts if p))
 
 
+def cmd_ai_check(args: argparse.Namespace) -> int:
+    """REQUIREMENTS §7 模型体检: LINJA's own tasks on one AI, printed item by item."""
+    from linja.services import ai_check_now, default_context
+
+    ctx = default_context()
+    conn = ctx.connect()
+    try:
+        report = ai_check_now(ctx, conn, args.kind, [x for x in args.only.split(",") if x] or None)
+    finally:
+        conn.close()
+    _out(t("cli.check_head", kind=report["kind"], model=report["model"] or "-"))
+    for item in report["items"]:
+        mark = "OK  " if item["ok"] else "FAIL"
+        _out(f"{mark} {item['id']:<10} {item['seconds']:>6.1f}s {item['tokens']:>7} tok  {item['detail']}")
+    return 0 if report["ok"] else 1
+
+
 def cmd_dashboard(args: argparse.Namespace) -> int:
     """Open the Dashboard of a running `linja serve` in the browser. The token goes in
     the URL fragment, which browsers never send to the server."""
@@ -434,6 +451,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("show", help=t("cli.help.show"))
     s.add_argument("assignment", type=int)
     s.set_defaults(fn=cmd_show)
+    s = sub.add_parser("ai-check", help=t("cli.help.ai_check"))
+    s.add_argument("kind", help="codex, deepseek, doubao, gemini, ...")
+    s.add_argument("--only", default="", help="reply,json,command,lessons,questions,search,solver")
+    s.set_defaults(fn=cmd_ai_check)
     s = sub.add_parser("todo", help=t("cli.help.todo"))
     s.add_argument("action", nargs="?", choices=["list", "done"], default="list")
     s.add_argument("id", nargs="?", type=int)

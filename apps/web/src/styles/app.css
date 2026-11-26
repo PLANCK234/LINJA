@@ -5721,3 +5721,26 @@ div.course-card.is-dragging {
   overflow: auto;
   padding: var(--space-3);
 }
+
+/* The model check-up (REQUIREMENTS §7 模型体检). */
+.check-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.check-items li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.check-detail {
+  grid-column: 2 / -1;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}

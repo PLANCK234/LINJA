@@ -1332,5 +1332,17 @@
   "rules.key.collect.max_mb": "收集的单个文件上限（MB）",
   "rules.key.collect.max_files": "一次最多收集几份",
   "role.searcher": "Searcher",
-  "roles.duty.searcher": "为自学课程在网上找公开的学习资料"
+  "roles.duty.searcher": "为自学课程在网上找公开的学习资料",
+  "check.start": "完整检查",
+  "check.running": "正在检查……",
+  "check.hint": "用 LINJA 自己的任务把这个 AI 各试一次；是真实调用，会花少量额度。",
+  "check.ok": "通过",
+  "check.failed": "没通过",
+  "check.item.reply": "回一句话",
+  "check.item.json": "固定格式输出",
+  "check.item.command": "拆解你说的话",
+  "check.item.lessons": "把书拆成课",
+  "check.item.questions": "出题",
+  "check.item.search": "联网找资料（Searcher）",
+  "check.item.solver": "读写文件（Solver）"
 }

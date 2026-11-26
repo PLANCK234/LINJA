@@ -186,6 +186,10 @@ class CollectBody(BaseModel):
     details: str = Field(default="", max_length=800)
 
 
+class CheckRunBody(BaseModel):
+    only: list[str] = Field(default_factory=list, max_length=10)
+
+
 class SkipBody(BaseModel):
     reason: str = Field(pattern=r"^(known|unimportant|outdated)$")
 
@@ -752,6 +756,15 @@ def create_app(
     @app.delete("/api/backends/{kind}/key", dependencies=[Auth])
     def delete_api_key(kind: str) -> dict[str, Any]:
         return _call(lambda: services.delete_api_key(kind))  # type: ignore[no-any-return]
+
+    # The model check-up (REQUIREMENTS §7 模型体检): LINJA's own tasks, once each, in the background.
+    @app.post("/api/backends/{kind}/check", status_code=202, dependencies=[Auth])
+    def ai_check(kind: str, body: CheckRunBody) -> dict[str, Any]:
+        return _call(lambda: services.ai_check_start(ctx, kind, body.only))  # type: ignore[no-any-return]
+
+    @app.get("/api/backends/{kind}/check", dependencies=[Auth])
+    def ai_check_state(kind: str) -> dict[str, Any]:
+        return services.ai_check_state(kind)
 
     @app.post("/api/backends/{kind}/test", dependencies=[Auth])
     def test_api(kind: str) -> dict[str, Any]:

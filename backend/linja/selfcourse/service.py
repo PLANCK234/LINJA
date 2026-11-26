@@ -9,6 +9,7 @@ import sqlite3
 from typing import Any
 
 from linja import command, params, services
+from linja.backends.openai_compat import SearchUnavailable
 from linja.core.db import record_event
 from linja.i18n import default_language, language_name, t
 from linja.learning import skips
@@ -228,7 +229,17 @@ def _collect(ctx: services.Context, conn: sqlite3.Connection, course_id: int, to
     course = _course(conn, course_id)
     kind, _ = cfg.backend.for_role("searcher")
     limit = int(params.get(conn, "collect.max_files"))
-    found = collect.find(ctx.backend(cfg, "searcher"), course, topic, details, _language(), kind == "codex", limit)
+    provider = cfg.backend.api.get(kind)
+    can_search = kind == "codex" or bool(provider and provider.search)
+    try:
+        found = collect.find(ctx.backend(cfg, "searcher"), course, topic, details, _language(), can_search, limit)
+    except SearchUnavailable as err:
+        # Not enabled for this account (Doubao's search must be turned on in its console), or not
+        # for this model: ask without searching, and say how to turn it on.
+        record_event(conn, "searcher_note", "course", course_id, note=t("self.search_off", why=str(err)[:200]))
+        found = collect.find(
+            ctx.backend(cfg, "searcher", search=False), course, topic, details, _language(), False, limit
+        )
     collect.save(conn, course_id, found["links"])
     record_event(conn, "searcher_note", "course", course_id, note=found["note"], missing=found["missing"])
     _refresh(ctx, conn, course_id, replan=False)

@@ -1332,5 +1332,17 @@
   "rules.key.collect.max_mb": "Largest file to collect (MB)",
   "rules.key.collect.max_files": "Files collected at a time",
   "role.searcher": "Searcher",
-  "roles.duty.searcher": "Finds public learning material on the web for courses of your own"
+  "roles.duty.searcher": "Finds public learning material on the web for courses of your own",
+  "check.start": "Full check",
+  "check.running": "Checking…",
+  "check.hint": "Tries LINJA's own tasks on this AI once each; real calls, a little quota.",
+  "check.ok": "passed",
+  "check.failed": "failed",
+  "check.item.reply": "Plain answer",
+  "check.item.json": "Fixed-format answer",
+  "check.item.command": "Understanding your words",
+  "check.item.lessons": "Cutting a book into lessons",
+  "check.item.questions": "Writing questions",
+  "check.item.search": "Searching the web (Searcher)",
+  "check.item.solver": "Writing a file (Solver)"
 }

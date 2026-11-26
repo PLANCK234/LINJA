@@ -277,6 +277,11 @@ export type TodayLesson = {
 };
 export type SkippedPoint = { point: number; title: string; chapter: string; course_id: number; course: string; reason: SkipReason; at: string; questions: number };
 export type SkipReason = "known" | "unimportant" | "outdated";
+/** The model check-up (REQUIREMENTS §7 模型体检). */
+export type AiCheck = {
+  running: boolean;
+  report: { kind: string; model?: string | null; ok: boolean; error?: string; items: { id: string; ok: boolean; seconds: number; tokens: number; detail: string }[] } | null;
+};
 export type Param = { key: string; group: string; value: unknown; default: unknown; kind: "int" | "intlist" | "langs"; min: number; max: number; by: "default" | "main" | "user"; why: string; at: string | null };
 export type ParamChange = { id: number; key: string; old: unknown; new: unknown; by: "main" | "user"; why: string; undone: boolean; at: string };
 export type SayResult = {
@@ -751,6 +756,8 @@ export const api = {
   backends: () => call<BackendInfo[]>("GET", "/api/backends"),
   setApiKey: (kind: string, key: string) => call<{ stored: boolean }>("PUT", `/api/backends/${kind}/key`, { key }),
   deleteApiKey: (kind: string) => call<{ stored: boolean }>("DELETE", `/api/backends/${kind}/key`),
+  aiCheck: (kind: string, only: string[] = []) => call<AiCheck>("POST", `/api/backends/${kind}/check`, { only }),
+  aiCheckState: (kind: string) => call<AiCheck>("GET", `/api/backends/${kind}/check`),
   testApi: (kind: string) =>
     call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
   pet: (focus = false, after = -1) => call<PetState>("GET", `/api/pet?focus=${focus}&after=${after}`),
@@ -839,6 +846,7 @@ const EVENT_TYPES = [
   "param_changed",
   "point_skipped",
   "searcher_note",
+  "ai_checked",
   "canvas_session_lost",
   "canvas_session_restored",
   "mistake_saved",

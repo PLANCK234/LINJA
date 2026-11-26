@@ -433,6 +433,41 @@ def by_rules(mats: list[Material], target: int) -> list[Lesson]:
 # ------------------------------------------------------------------ planning
 
 
+def ask_coach(
+    coach: ChatBackend,
+    name: str,
+    goal: str,
+    planned_stages: list[str],
+    mats: list[Material],
+    target: int,
+    language: str,
+) -> tuple[list[Lesson], list[str], list[str]]:
+    """The Coach's cut, checked; problems go back to it once. Returns lessons, problems, stages."""
+    sections = [
+        ("Course", f"{name}\nGoal: {goal}"),
+        ("Stages already planned", "\n".join(f"- {x}" for x in planned_stages) or "(none)"),
+        ("Material in study order", "\n\n".join(describe(m) for m in mats)),
+    ]
+    _, block = data_block(sections)
+    talk = f"{prompts.coach('lessons', language=language, minutes=str(target))}\n\n{block}\n"
+    lessons: list[Lesson] = []
+    problems: list[str] = []
+    stages: list[str] = []
+    for attempt in range(2):
+        try:
+            result = coach.complete(talk, SCHEMA)
+            answer = result.data if isinstance(result.data, dict) else json.loads(str(result.text))
+        except Exception as err:  # noqa: BLE001 - the caller cuts by rules instead; said in the result
+            return [], [f"{type(err).__name__}: {err}"[:300]], []
+        lessons, problems, stages = check(answer, mats, target)
+        if lessons and not problems:
+            break
+        if attempt == 0:
+            talk += "\n\n## Your previous answer had these problems; answer again, fixed\n\n"
+            talk += "\n".join(f"- {p}" for p in problems[:40])
+    return lessons, problems, stages
+
+
 def plan(
     conn: sqlite3.Connection,
     course_id: int,
@@ -452,32 +487,11 @@ def plan(
     problems: list[str] = []
     by = "cut"
     if coach is not None:
-        sections = [
-            ("Course", f"{course['name']}\nGoal: {course['goal'] or course_plan.get('goal', '')}"),
-            (
-                "Stages already planned",
-                "\n".join(f"- {s.get('title', '')}" for s in course_plan.get("stages", [])) or "(none)",
-            ),
-            ("Material in study order", "\n\n".join(describe(m) for m in mats)),
-        ]
-        _, block = data_block(sections)
-        task = prompts.coach("lessons", language=language, minutes=str(target))
-        talk = f"{task}\n\n{block}\n"
-        for attempt in range(2):
-            try:
-                result = coach.complete(talk, SCHEMA)
-                answer = result.data if isinstance(result.data, dict) else json.loads(str(result.text))
-            except Exception as err:  # noqa: BLE001 - the rules cut it instead; said in the result
-                problems = [f"{type(err).__name__}: {err}"[:300]]
-                break
-            lessons, problems, stages = check(answer, mats, target)
-            if not problems and lessons:
-                by = "coach"
-                break
-            if attempt == 0:
-                talk += "\n\n## Your previous answer had these problems; answer again, fixed\n\n" + "\n".join(
-                    f"- {p}" for p in problems[:40]
-                )
+        goal = course["goal"] or course_plan.get("goal", "")
+        planned_stages = [str(x.get("title", "")) for x in course_plan.get("stages", [])]
+        lessons, problems, stages = ask_coach(coach, course["name"], goal, planned_stages, mats, target, language)
+        if lessons and not problems:
+            by = "coach"
     if by != "coach":
         lessons, stages, by = by_rules(mats, target), [], "cut"
     made = store(conn, course_id, lessons, stages, by)

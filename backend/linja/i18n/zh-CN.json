@@ -234,5 +234,8 @@
   "todo.runtime.java": "有些代码题用的是 java，这台电脑还不能运行。请安装Java JDK 17 或更新版本（例如 Eclipse Temurin）（https://adoptium.net/），装好后在终端运行 `javac -version` 确认。在那之前，LINJA 只读代码判分，不运行。",
   "todo.runtime.javascript": "有些代码题用的是 javascript，这台电脑还不能运行。请安装Node.js（LTS 版本）（https://nodejs.org/），装好后在终端运行 `node --version` 确认。在那之前，LINJA 只读代码判分，不运行。",
   "self.collect_off": "设置里关掉了联网找资料。",
-  "agents.task.searching": "在为 {course} 找资料"
+  "agents.task.searching": "在为 {course} 找资料",
+  "self.search_off": "这个 AI 的联网搜索用不了（{why}）。这次改为不搜索直接给地址；要联网搜索，请在服务商那里开通（豆包：方舟控制台 > 应用组件库 > 豆包搜索）。",
+  "cli.help.ai_check": "用 LINJA 自己的任务试一个 AI（会花少量额度）",
+  "cli.check_head": "{kind} 的体检（模型 {model}）"
 }
