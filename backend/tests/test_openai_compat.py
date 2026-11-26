@@ -144,7 +144,7 @@ def test_api_keys_go_to_the_keychain_and_roles_can_use_them(client: Any, ctx: An
 
 
 def test_prompt_mode_never_sends_response_format() -> None:
-    """Claude's compatibility layer answers 400 to json_object (docs/spikes/openai-compat.md)."""
+    """Claude's compatibility layer answers 400 to json_object (docs/spikes/openai-compat.local.md)."""
     api = FakeAPI([answer('{"answer": "ok"}')])
     r = backend(api, json_mode="prompt").complete("Q", SCHEMA)
     assert r.data == {"answer": "ok"} and "response_format" not in api.requests[0]

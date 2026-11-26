@@ -1,5 +1,5 @@
 """Each provider's own way of searching the web, and the model check-up (REQUIREMENTS §7,
-docs/spikes/openai-compat.md 2026-11-26). Fake transports only: no real AI service is called."""
+docs/spikes/openai-compat.local.md 2026-11-26). Fake transports only: no real AI service is called."""
 
 import json
 import sqlite3

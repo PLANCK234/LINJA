@@ -1,6 +1,6 @@
 """OpenAI-compatible chat API backend: DeepSeek, Doubao (Volcengine Ark) and any other
 OpenAI-compatible endpoint (ARCHITECTURE §8; interfaces checked in
-docs/spikes/openai-compat.md).
+docs/spikes/openai-compat.local.md).
 
 Chat: one request; structured output via ``response_format: json_object`` with the
 JSON Schema spelled out in the prompt, then validated by LINJA (both providers
@@ -56,7 +56,7 @@ class Provider:
     max_tokens: int = 16_384
     json_mode: str = "prompt"  # "json_object" only where the provider documents it
     token_param: str = "max_tokens"
-    # How this provider searches the web, for the Searcher only (docs/spikes/openai-compat.md,
+    # How this provider searches the web, for the Searcher only (docs/spikes/openai-compat.local.md,
     # 2026-11-26): "web_search_options" (Doubao), "deepseek_tools" (DeepSeek), "gemini_native"
     # (Gemini's own generateContent with google_search), "" (cannot).
     search: str = ""

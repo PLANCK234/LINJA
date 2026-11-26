@@ -206,7 +206,7 @@ def parse_windows(result: dict[str, Any]) -> Windows:
 
 
 def read_codex_windows(timeout_s: int = READ_TIMEOUT_S) -> Windows:
-    """Ask the installed Codex for its limits (docs/spikes/codex-limits.md). Uses no
+    """Ask the installed Codex for its limits (docs/spikes/codex-limits.local.md). Uses no
     quota: no prompt is sent."""
     exe = shutil.which("codex")
     if exe is None:

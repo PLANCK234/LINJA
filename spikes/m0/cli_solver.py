@@ -14,7 +14,7 @@ deliverable exists, downgrading DONE to PARTIAL otherwise.
 The prompt here is a spike-only stand-in. Real prompts belong to human-written
 Prompt Packs under ``packs/``.
 
-Standard library only. Throwaway code: see docs/spikes/m0-cli-agent.md.
+Standard library only. Throwaway code: see docs/spikes/m0-cli-agent.local.md.
 """
 
 from __future__ import annotations

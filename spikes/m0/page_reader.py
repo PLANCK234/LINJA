@@ -14,7 +14,7 @@ matched so a wrong guess is visible instead of silently producing garbage.
 Assignment HTML is untrusted input. This module only parses it; nothing in it is
 executed or followed.
 
-Standard library only. Throwaway code: see docs/spikes/m0-canvas.md.
+Standard library only. Throwaway code: see docs/spikes/m0-canvas.local.md.
 """
 
 from __future__ import annotations

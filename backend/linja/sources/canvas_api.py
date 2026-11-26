@@ -4,7 +4,7 @@ ARCHITECTURE §6: both levels share this code; only the auth header differs.
 This module only ever sends GET. Submitting belongs to the submission service
 (AGENTS.md rule 2) and is not implemented here.
 
-Facts used (docs/spikes/m0-canvas.md): Link-header pagination; cookie-authenticated
+Facts used (docs/spikes/m0-canvas.local.md): Link-header pagination; cookie-authenticated
 JSON may carry a ``while(1);`` prefix (not observed at the test school, still
 stripped); unauthenticated API calls return 401 JSON rather than a login redirect;
 file downloads redirect to signed URLs on other hosts, which must not receive our

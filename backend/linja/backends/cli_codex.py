@@ -3,7 +3,7 @@ prompt on stdin, read the ``--json`` event stream as it arrives, enforce a timeo
 collect usage.
 
 Flags verified in M0 against ``codex exec --help`` (codex-cli 0.155.1) and the
-official docs (docs/spikes/m0-cli-agent.md):
+official docs (docs/spikes/m0-cli-agent.local.md):
 
 * ``--sandbox read-only`` for Main/Coach/Translator, ``workspace-write`` for the Solver.
 * ``-c sandbox_workspace_write.network_access=false`` always. On Windows the
@@ -12,7 +12,7 @@ official docs (docs/spikes/m0-cli-agent.md):
 * ``--output-schema`` for structured output; LINJA validates the result again.
 * Usage comes from ``turn.completed.usage`` in the ``--json`` event stream.
 
-2026-11-19 (docs/spikes/codex-calls.md): every call switches off what the user added
+2026-11-19 (docs/spikes/codex-calls.local.md): every call switches off what the user added
 to their own Codex setup (connected apps, plugins, MCP servers, computer use, browser,
 web search, the ``notify`` program) while keeping their model, reasoning effort and
 sandbox settings. Chat calls also lose the shell: they only read the prompt. A chat
@@ -50,7 +50,7 @@ MAX_PROMPT_CHARS = 900_000  # Codex rejects inputs over 1,048,576 characters (se
 # Chat calls run concurrently (course chat, assignment chat, Main and Coach of parallel
 # runs, the Coach's batch). Enough folders that a chat never waits for one in practice.
 CHAT_SLOTS = 8
-# docs/spikes/codex-calls.md. Written as config overrides, not --disable: an unknown key
+# docs/spikes/codex-calls.local.md. Written as config overrides, not --disable: an unknown key
 # is ignored, so a CLI that renames or drops a feature does not break every call.
 OFF_ALWAYS = (
     "apps",

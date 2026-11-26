@@ -1,6 +1,6 @@
 """Stands in for `codex exec` in the adapter tests: reads the prompt, prints a scripted
 JSONL stream, writes the -o file, and can linger after the turn like the real CLI
-does for 1-3 s (docs/spikes/codex-calls.md). The plan is a JSON file named by
+does for 1-3 s (docs/spikes/codex-calls.local.md). The plan is a JSON file named by
 FAKE_CODEX_PLAN; each call's arguments are appended to <plan>.argv.jsonl."""
 
 import json

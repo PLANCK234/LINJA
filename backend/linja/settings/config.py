@@ -38,7 +38,7 @@ class CanvasSettings:
 
 ROLES = ("main", "solver", "coach", "translator", "searcher")  # REQUIREMENTS §4.1 (searcher: 2026-11-26)
 BackendKind = str  # "codex" or one of API_KINDS
-# docs/spikes/openai-compat.md: every one checked against its provider's docs (OpenAI's page refused us).
+# docs/spikes/openai-compat.local.md: every one checked against its provider's docs (OpenAI's page refused us).
 API_KINDS: tuple[str, ...] = (
     "deepseek",
     "doubao",
@@ -64,7 +64,7 @@ class ApiProvider:
     # "prompt" (schema in the prompt, LINJA validates). Claude rejects json_object.
     json_mode: str = "prompt"
     token_param: str = "max_tokens"
-    # How the Searcher's calls search the web (docs/spikes/openai-compat.md, 2026-11-26).
+    # How the Searcher's calls search the web (docs/spikes/openai-compat.local.md, 2026-11-26).
     search: str = ""
 
 
@@ -230,7 +230,7 @@ class UsageSettings:
     # Background work stops when the GPT plan's window is used this far; 0 = never.
     background_5h_pct: int = 70
     background_week_pct: int = 85
-    cny_per_usd: float = 6.67  # for prices given in yuan; docs/spikes/codex-limits.md
+    cny_per_usd: float = 6.67  # for prices given in yuan; docs/spikes/codex-limits.local.md
 
 
 @dataclass

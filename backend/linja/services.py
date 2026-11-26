@@ -145,7 +145,7 @@ def api_key_name(kind: str) -> str:
 
 
 def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None, search: bool = False) -> Any:
-    """DeepSeek, Doubao or another OpenAI-compatible API (docs/spikes/openai-compat.md).
+    """DeepSeek, Doubao or another OpenAI-compatible API (docs/spikes/openai-compat.local.md).
     The key is read from the keychain when a call is made."""
     from linja.backends.openai_compat import OpenAICompatBackend, Provider
 

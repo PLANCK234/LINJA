@@ -290,7 +290,7 @@ def test_codex_chat_command_and_validation(tmp_path: Path, monkeypatch: pytest.M
 
 def test_calls_switch_off_the_users_own_codex_extras(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """ARCHITECTURE §8, §15: untrusted course text never reaches the user's mail, drive,
-    deploy, browser or computer-use tools (docs/spikes/codex-calls.md)."""
+    deploy, browser or computer-use tools (docs/spikes/codex-calls.local.md)."""
     plan = fake_codex(monkeypatch, tmp_path, events=answer("ok"))
     home = tmp_path / "codex-home"
     home.mkdir()

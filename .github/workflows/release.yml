@@ -2,7 +2,7 @@
 # (ARCHITECTURE §14.1). Nobody sees it, and no LINJA updates to it, until the owner has
 # looked at the draft and published it.
 #
-# Needs one repository secret, TAURI_SIGNING_PRIVATE_KEY (see docs/RELEASING.md).
+# Needs one repository secret, TAURI_SIGNING_PRIVATE_KEY (see docs/RELEASING.local.md).
 name: release
 
 on:

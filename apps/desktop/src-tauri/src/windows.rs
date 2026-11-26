@@ -396,7 +396,7 @@ pub fn reload_pet(app: &AppHandle) {
 // ---------------------------------------------------------------- canvas
 
 /// "Logged in" is judged by the API answering JSON, not by the cookie existing:
-/// Canvas issues an anonymous session before login (docs/spikes/m0-window.md).
+/// Canvas issues an anonymous session before login (docs/spikes/m0-window.local.md).
 const LOGIN_PROBE: &str = r##"(() => {
   try {
     const x = new XMLHttpRequest();
