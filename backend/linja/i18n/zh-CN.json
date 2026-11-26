@@ -218,5 +218,21 @@
   "phone.page.get": "下载 LINJA 安卓版",
   "phone.page.counts": "{courses} 门课，{n} 道题，带答案和解析。",
   "phone.page.order": "还没装的话先下载安装，再回来点导入。",
-  "phone.page.wechat": "微信和 QQ 里打不开下载：点右上角，选“在浏览器打开”。"
+  "phone.page.wechat": "微信和 QQ 里打不开下载：点右上角，选“在浏览器打开”。",
+  "self.root": "自学",
+  "self.materials": "资料",
+  "self.collected": "收集",
+  "self.view": "课程",
+  "self.stage": "第 {n} 阶段",
+  "self.read": "要读的",
+  "self.brief_file": "要点.md",
+  "todo.material": "请为这门课准备这份资料，放进课程的“资料”文件夹：{what}。{why}",
+  "command.refused": "这个我做不了，不过学习上的事随时找我。",
+  "todo.runtime.python": "有些代码题用的是 python，这台电脑还不能运行。请安装Python（https://www.python.org/downloads/），装好后在终端运行 `python --version` 确认。在那之前，LINJA 只读代码判分，不运行。",
+  "todo.runtime.cpp": "有些代码题用的是 cpp，这台电脑还不能运行。请安装C++ 编译器（g++ 或 clang++）：Windows 上装 MSYS2 或 WinLibs MinGW-w64，macOS 上装 Xcode 命令行工具（xcode-select --install），Linux 上装 build-essential（https://www.msys2.org/），装好后在终端运行 `g++ --version` 确认。在那之前，LINJA 只读代码判分，不运行。",
+  "todo.runtime.c": "有些代码题用的是 c，这台电脑还不能运行。请安装C 编译器（gcc 或 clang）：Windows 上装 MSYS2 或 WinLibs MinGW-w64，macOS 上装 Xcode 命令行工具，Linux 上装 build-essential（https://www.msys2.org/），装好后在终端运行 `gcc --version` 确认。在那之前，LINJA 只读代码判分，不运行。",
+  "todo.runtime.java": "有些代码题用的是 java，这台电脑还不能运行。请安装Java JDK 17 或更新版本（例如 Eclipse Temurin）（https://adoptium.net/），装好后在终端运行 `javac -version` 确认。在那之前，LINJA 只读代码判分，不运行。",
+  "todo.runtime.javascript": "有些代码题用的是 javascript，这台电脑还不能运行。请安装Node.js（LTS 版本）（https://nodejs.org/），装好后在终端运行 `node --version` 确认。在那之前，LINJA 只读代码判分，不运行。",
+  "self.collect_off": "设置里关掉了联网找资料。",
+  "agents.task.searching": "在为 {course} 找资料"
 }

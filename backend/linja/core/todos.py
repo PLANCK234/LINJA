@@ -34,6 +34,8 @@ class Kind(StrEnum):
     SUBMIT_MANUALLY = "submit_manually"
     SUBMISSION_UNCONFIRMED = "submission_unconfirmed"
     FALLBACK = "fallback"
+    RUNTIME = "runtime"  # a language for code questions is not installed (REQUIREMENTS §4.10)
+    MATERIAL = "material"  # material for a course of one's own the student is asked to find (§4.15)
 
 
 RUN_KINDS = frozenset({Kind.SOLVER_UNFINISHED, Kind.NEEDS_USER, Kind.HUMAN_ONLY, Kind.AI_POLICY, Kind.BLOCKED})

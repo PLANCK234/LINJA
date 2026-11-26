@@ -66,6 +66,9 @@ def effective_policy(conn: sqlite3.Connection, aid: int) -> tuple[str, int]:
     return (row["mode"], int(row["minutes"])) if row else ("off", 0)
 
 
+SELF_SCAN_MINUTES = 5
+
+
 class Scheduler:
     def __init__(
         self,
@@ -102,6 +105,7 @@ class Scheduler:
             done += self._watch_drafts(conn, now)
             done += self._weekly(conn, now)
             done += self._tidy_libraries(conn, now)
+            done += self._own_courses(conn, now)
             services.refresh_term(self.ctx, conn, now)
         finally:
             conn.close()
@@ -131,6 +135,20 @@ class Scheduler:
             if n:
                 done.append(f"tidy:{course['id']}:{n}")
         return done
+
+    def _own_courses(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
+        """REQUIREMENTS §4.15: what the student put into a course's folder is found within minutes."""
+        last = marked(conn, "self-scan")
+        if last and now - _parse(last) < timedelta(minutes=SELF_SCAN_MINUTES):
+            return []
+        mark(conn, "self-scan", now)
+        from linja.selfcourse import self_courses
+        from linja.selfcourse import service as self_service
+
+        ids = [int(c["id"]) for c in self_courses(conn)]
+        for cid in ids:
+            self_service.refresh(self.ctx, cid)
+        return [f"self-scan:{len(ids)}"] if ids else []
 
     def _session(self, conn: sqlite3.Connection, now: datetime) -> list[str]:
         """One login that lasts (ARCHITECTURE §6 会话续期)."""

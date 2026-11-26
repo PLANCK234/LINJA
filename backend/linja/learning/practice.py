@@ -24,6 +24,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from linja import params as rules
 from linja import pet_growth
 from linja.core.db import record_event
 from linja.i18n import relocalize
@@ -165,7 +166,10 @@ def question_view(row: sqlite3.Row, reveal: bool = False) -> dict[str, Any]:
         "options": json.loads(row["options_json"]),
         "difficulty": row["difficulty"],
         "point": row["source_hint"],
+        "point_id": row["knowledge_point_id"],
         "origin": row["origin"],
+        # The student skipped its knowledge point (REQUIREMENTS §4.10.2): shown greyed, not counted.
+        "skipped": row["retired"] == 2,
     }
     if row["kind"] == "code":
         q["code"] = {
@@ -620,8 +624,9 @@ def _settle(conn: sqlite3.Connection, attempt_id: int, now: datetime) -> None:
             valid = True
         if valid:
             pet_growth.record_study(conn, a, kind, item, now)
-    last = len(INTERVAL_DAYS) - 1
-    tomorrow = _iso(now + timedelta(days=INTERVAL_DAYS[0]))
+    days = rules.get(conn, "review.days")  # INTERVAL_DAYS unless Main or the student changed them
+    last = len(days) - 1
+    tomorrow = _iso(now + timedelta(days=days[0]))
     if a["correct"]:
         if item is None or item["graduated"]:
             return  # right the first time: not a mistake
@@ -630,7 +635,7 @@ def _settle(conn: sqlite3.Connection, attempt_id: int, now: datetime) -> None:
         conn.execute(
             "UPDATE review_item SET stage = ?, streak = ?, graduated = ?, due_at = ?, updated_at = ? "
             "WHERE question_id = ?",
-            (stage, streak, int(graduated), _iso(now + timedelta(days=INTERVAL_DAYS[stage])), _iso(now), qid),
+            (stage, streak, int(graduated), _iso(now + timedelta(days=days[stage])), _iso(now), qid),
         )
         return
     cause = a["error_type"] or "misconception"
@@ -659,7 +664,14 @@ def _refresh_score(conn: sqlite3.Connection, pid: int) -> None:
     p = conn.execute("SELECT * FROM practice WHERE id = ?", (pid,)).fetchone()
     if p is None or p["finished_at"] is None:
         return
-    n = len(json.loads(p["question_ids_json"]))
+    ids = json.loads(p["question_ids_json"])
+    # Questions on points skipped before they were answered do not count (REQUIREMENTS §4.10.2).
+    unanswered_skips = conn.execute(
+        f"SELECT COUNT(*) FROM question q WHERE q.id IN ({','.join('?' for _ in ids) or 'NULL'}) AND q.retired = 2 "
+        "AND NOT EXISTS (SELECT 1 FROM attempt a WHERE a.question_id = q.id AND a.practice_id = ?)",
+        (*ids, pid),
+    ).fetchone()[0]
+    n = len(ids) - unanswered_skips
     total = conn.execute(
         "SELECT COALESCE(SUM(score), 0) FROM attempt WHERE practice_id = ? AND score IS NOT NULL", (pid,)
     ).fetchone()[0]

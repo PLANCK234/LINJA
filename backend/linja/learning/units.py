@@ -218,7 +218,12 @@ def propose(conn: sqlite3.Connection, course_id: int) -> list[Proposed]:
 
 def apply_proposal(conn: sqlite3.Connection, course_id: int) -> int:
     """Replace the units the student has not edited by a fresh proposal. Files (or page
-    ranges) already in an edited unit are left out. Returns how many units were made."""
+    ranges) already in an edited unit are left out. Returns how many units were made. A course
+    cut into lessons (selfcourse/lessons.py) keeps its lessons: they are re-cut there."""
+    if conn.execute(
+        "SELECT 1 FROM learning_unit WHERE course_id = ? AND planned_by IN ('coach', 'cut') LIMIT 1", (course_id,)
+    ).fetchone():
+        return 0
     now = utcnow()
     conn.execute("BEGIN IMMEDIATE")
     try:

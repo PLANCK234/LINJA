@@ -27,11 +27,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from linja import __version__, pet_growth, pet_spirits, phone, services, updates
+from linja import params as rules
 from linja.core.db import record_event
 from linja.i18n import set_default_language, set_language, t
+from linja.learning import skips
 from linja.scheduler.executor import Executor
 from linja.scheduler.scheduler import Scheduler
 from linja.scheduler.sync import SyncAuthError
+from linja.selfcourse import service as self_service
 from linja.sources import local
 from linja.sources.canvas_api import CanvasError
 
@@ -168,6 +171,33 @@ class CheckBody(BaseModel):
     answers: list[AnswerBody] = Field(default_factory=list, max_length=200)
 
 
+class NewCourseBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    goal: str = Field(default="", max_length=500)
+
+
+class SayBody(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    course_id: int | None = None
+
+
+class CollectBody(BaseModel):
+    topic: str = Field(min_length=1, max_length=500)
+    details: str = Field(default="", max_length=800)
+
+
+class SkipBody(BaseModel):
+    reason: str = Field(pattern=r"^(known|unimportant|outdated)$")
+
+
+class DoneBody(BaseModel):
+    done: bool = True
+
+
+class ParamBody(BaseModel):
+    value: Any
+
+
 class ExamBody(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -217,7 +247,7 @@ def create_app(
     Conn = Depends(conn)
 
     def translate(err: Exception) -> HTTPException:
-        if isinstance(err, services.NotFound):
+        if isinstance(err, (services.NotFound, LookupError)):
             return HTTPException(404, str(err))
         if isinstance(err, services.Conflict):
             return HTTPException(409, str(err))
@@ -234,6 +264,80 @@ def create_app(
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {"ok": True, "version": __version__}
+
+    # ------------------------------------------------------------ courses of one's own (§4.15)
+
+    @app.post("/api/self-courses", dependencies=[Auth])
+    def self_new(body: NewCourseBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.new_course(ctx, c, body.name, body.goal))  # type: ignore[no-any-return]
+
+    @app.get("/api/self-courses/{course_id}", dependencies=[Auth])
+    def self_details(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.details(c, course_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/self-courses/{course_id}/scan", status_code=202, dependencies=[Auth])
+    def self_scan(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        _call(lambda: self_service.details(c, course_id))
+        self_service.refresh(ctx, course_id)
+        return {"started": True}
+
+    @app.post("/api/self-courses/{course_id}/replan", status_code=202, dependencies=[Auth])
+    def self_replan(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        _call(lambda: self_service.replan(ctx, c, course_id))
+        return {"started": True}
+
+    @app.post("/api/self-courses/{course_id}/plan", dependencies=[Auth])
+    def self_plan(course_id: int, body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.plan_say(ctx, c, course_id, body.text))  # type: ignore[no-any-return]
+
+    @app.post("/api/self-courses/{course_id}/collect", status_code=202, dependencies=[Auth])
+    def self_collect(course_id: int, body: CollectBody, c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        _call(lambda: self_service.collect_now(ctx, c, course_id, body.topic, body.details))
+        return {"started": True}
+
+    @app.get("/api/lessons/today", dependencies=[Auth])
+    def lessons_today(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return self_service.today(c)
+
+    @app.get("/api/units/{unit_id}/brief", dependencies=[Auth])
+    def unit_brief(unit_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.lesson_brief(ctx, c, unit_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/units/{unit_id}/done", dependencies=[Auth])
+    def unit_done(unit_id: int, body: DoneBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.lesson_done(ctx, c, unit_id, body.done))  # type: ignore[no-any-return]
+
+    @app.post("/api/say", dependencies=[Auth])
+    def say(body: SayBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.say(ctx, c, body.text, body.course_id))  # type: ignore[no-any-return]
+
+    # Skipped knowledge points (REQUIREMENTS §4.10.2).
+    @app.post("/api/points/{point_id}/skip", dependencies=[Auth])
+    def point_skip(point_id: int, body: SkipBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: skips.skip(c, point_id, body.reason))  # type: ignore[no-any-return]
+
+    @app.delete("/api/points/{point_id}/skip", dependencies=[Auth])
+    def point_restore(point_id: int, c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        _call(lambda: skips.restore(c, point_id))
+        return {"restored": True}
+
+    @app.get("/api/skips", dependencies=[Auth])
+    def skipped(course: int | None = None, q: str = "", c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
+        return skips.listing(c, course, q)
+
+    # The learning rules Main and the student may tune (REQUIREMENTS §4.1 Main 能调控软件).
+    @app.get("/api/params", dependencies=[Auth])
+    def params_list(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return rules.listing(c)
+
+    @app.put("/api/params/{key}", dependencies=[Auth])
+    def params_set(key: str, body: ParamBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: rules.set_value(c, key, body.value, "user", "set in Settings"))  # type: ignore[no-any-return]
+
+    @app.post("/api/params/changes/{change_id}/undo", dependencies=[Auth])
+    def params_undo(change_id: int, c: sqlite3.Connection = Conn) -> dict[str, bool]:
+        _call(lambda: rules.undo(c, change_id))
+        return {"undone": True}
 
     @app.get("/api/today", dependencies=[Auth])
     def today(c: sqlite3.Connection = Conn) -> dict[str, Any]:

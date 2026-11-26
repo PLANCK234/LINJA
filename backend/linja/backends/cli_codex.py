@@ -129,9 +129,11 @@ def user_mcp_servers(home: Path | None = None) -> list[str] | None:
     return names if all(_BARE_KEY.match(n) for n in names) else None
 
 
-def trim_args(chat: bool, home: Path | None = None) -> list[str]:
-    """What a LINJA call must not inherit from the user's own Codex setup (ARCHITECTURE §8, §15)."""
-    args = ["-c", "notify=[]", "-c", 'web_search="disabled"']
+def trim_args(chat: bool, home: Path | None = None, search: bool = False) -> list[str]:
+    """What a LINJA call must not inherit from the user's own Codex setup (ARCHITECTURE §8, §15).
+    ``search``: only the Searcher's calls search the web (REQUIREMENTS §4.1; the official values of
+    ``web_search`` are disabled, cached, indexed and live)."""
+    args = ["-c", "notify=[]", "-c", 'web_search="live"' if search else 'web_search="disabled"']
     for name in OFF_ALWAYS + (OFF_CHAT if chat else ()):
         args += ["-c", f"features.{name}=false"]
     servers = user_mcp_servers(home)
@@ -332,9 +334,15 @@ class CodexBackend:
     name = "codex"
 
     def __init__(
-        self, scratch_root: Path, model: str | None = None, chat_timeout_s: int = 600, executable: str = "codex"
+        self,
+        scratch_root: Path,
+        model: str | None = None,
+        chat_timeout_s: int = 600,
+        executable: str = "codex",
+        search: bool = False,
     ) -> None:
         self.model = model
+        self.search = search  # the Searcher's backend: web search on, everything else as for the others
         self.scratch_root = scratch_root
         self.chat_timeout_s = chat_timeout_s
         self.executable = executable
@@ -347,7 +355,7 @@ class CodexBackend:
 
     def _base(self, workdir: Path, sandbox: str, chat: bool) -> list[str]:
         cmd = [*self._launcher(), "exec", "--skip-git-repo-check", "--ephemeral", "--json", "--sandbox", sandbox]
-        cmd += ["-c", NETWORK_OFF, *trim_args(chat), "-C", str(workdir)]
+        cmd += ["-c", NETWORK_OFF, *trim_args(chat, search=self.search and chat), "-C", str(workdir)]
         if self.model:
             cmd += ["-m", self.model]
         return cmd

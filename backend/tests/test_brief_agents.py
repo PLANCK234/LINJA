@@ -109,7 +109,7 @@ def test_open_folder_only_inside_the_workspace_and_only_locally(ctx: services.Co
 
 def test_workbench_follows_the_run(client: TestClient, ctx: services.Context) -> None:
     state = client.get("/api/agents", headers=H).json()
-    assert [a["role"] for a in state["agents"]] == ["main", "solver", "coach", "translator"]
+    assert [a["role"] for a in state["agents"]] == ["main", "solver", "coach", "translator", "searcher"]
     assert {a["state"] for a in state["agents"]} == {"sleeping"}
     assert not any(e["active"] for e in state["edges"])
 

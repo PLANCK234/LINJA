@@ -675,10 +675,69 @@ CREATE TABLE pet_chat (
 CREATE INDEX pet_chat_pet ON pet_chat(pet, id)
 """
 
+# v20: courses of one's own, lessons, skipped points, collected material, the rules Main tunes
+# (REQUIREMENTS §4.15, §4.10.2, §4.1; ARCHITECTURE §4, §7). A skipped point's questions are
+# retired = 2, so every query for active questions (retired = 0) leaves them out.
+SCHEMA_V20 = """
+ALTER TABLE learning_unit ADD COLUMN minutes INTEGER;
+ALTER TABLE learning_unit ADD COLUMN goals TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE learning_unit ADD COLUMN stage INTEGER;
+ALTER TABLE learning_unit ADD COLUMN stage_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE learning_unit ADD COLUMN brief TEXT NOT NULL DEFAULT '';
+ALTER TABLE learning_unit ADD COLUMN planned_by TEXT NOT NULL DEFAULT 'rules';
+ALTER TABLE learning_unit ADD COLUMN done_at TEXT;
+ALTER TABLE learning_unit ADD COLUMN learned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE course ADD COLUMN goal TEXT NOT NULL DEFAULT '';
+ALTER TABLE course ADD COLUMN folder TEXT;
+CREATE TABLE course_plan (
+    course_id INTEGER PRIMARY KEY REFERENCES course(id),
+    plan TEXT NOT NULL DEFAULT '{}',
+    talk TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'asking' CHECK (status IN ('asking', 'planned', 'failed')),
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE point_skip (
+    knowledge_point_id INTEGER PRIMARY KEY REFERENCES knowledge_point(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN ('known', 'unimportant', 'outdated')),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE collected (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    url TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'page',
+    lecture INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'saved', 'failed')),
+    reason TEXT NOT NULL DEFAULT '',
+    path TEXT,
+    content_hash TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (course_id, url)
+);
+CREATE TABLE param (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    set_by TEXT NOT NULL CHECK (set_by IN ('main', 'user')),
+    why TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE param_change (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL,
+    old TEXT,
+    new TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    why TEXT NOT NULL DEFAULT '',
+    undone INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+)
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18, SCHEMA_V19,
+    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20,
 ]  # fmt: skip
 
 

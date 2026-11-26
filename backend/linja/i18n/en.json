@@ -218,5 +218,21 @@
   "phone.page.get": "Download LINJA for Android",
   "phone.page.counts": "{n} questions from {courses} courses, with answers and explanations.",
   "phone.page.order": "Not installed yet? Download and install it, then come back and import.",
-  "phone.page.wechat": "Downloads do not work inside WeChat and QQ: use the menu at the top right to open this page in a browser."
+  "phone.page.wechat": "Downloads do not work inside WeChat and QQ: use the menu at the top right to open this page in a browser.",
+  "self.root": "Self-study",
+  "self.materials": "Materials",
+  "self.collected": "Collected",
+  "self.view": "Course",
+  "self.stage": "Stage {n}",
+  "self.read": "Read",
+  "self.brief_file": "Lesson.md",
+  "todo.material": "Find this for your course and put it in the course's Materials folder: {what}. {why}",
+  "command.refused": "I can't do that one, but I'm happy to help with your studies.",
+  "todo.runtime.python": "Some code questions are in python, which this computer cannot run yet. Install Python (https://www.python.org/downloads/), then check in a terminal with `python --version`. Until then LINJA reads the code instead of running it.",
+  "todo.runtime.cpp": "Some code questions are in cpp, which this computer cannot run yet. Install a C++ compiler (g++ or clang++): on Windows MSYS2 or WinLibs MinGW-w64, on macOS the Xcode command line tools (xcode-select --install), on Linux the build-essential package (https://www.msys2.org/), then check in a terminal with `g++ --version`. Until then LINJA reads the code instead of running it.",
+  "todo.runtime.c": "Some code questions are in c, which this computer cannot run yet. Install a C compiler (gcc or clang): on Windows MSYS2 or WinLibs MinGW-w64, on macOS the Xcode command line tools, on Linux build-essential (https://www.msys2.org/), then check in a terminal with `gcc --version`. Until then LINJA reads the code instead of running it.",
+  "todo.runtime.java": "Some code questions are in java, which this computer cannot run yet. Install a Java JDK 17 or newer (for example Eclipse Temurin) (https://adoptium.net/), then check in a terminal with `javac -version`. Until then LINJA reads the code instead of running it.",
+  "todo.runtime.javascript": "Some code questions are in javascript, which this computer cannot run yet. Install Node.js (the LTS version) (https://nodejs.org/), then check in a terminal with `node --version`. Until then LINJA reads the code instead of running it.",
+  "self.collect_off": "Looking for material on the web is turned off in Settings.",
+  "agents.task.searching": "Looking for material for {course}"
 }

@@ -36,7 +36,7 @@ class CanvasSettings:
     auth: AuthKind = "cookie"
 
 
-ROLES = ("main", "solver", "coach", "translator")  # REQUIREMENTS §4.1
+ROLES = ("main", "solver", "coach", "translator", "searcher")  # REQUIREMENTS §4.1 (searcher: 2026-11-26)
 BackendKind = str  # "codex" or one of API_KINDS
 # docs/spikes/openai-compat.md: every one checked against its provider's docs (OpenAI's page refused us).
 API_KINDS: tuple[str, ...] = (
@@ -172,6 +172,8 @@ class LearningSettings:
     # this machine; public-course pages may supplement the course. Both can be turned off.
     run_code: bool = True
     external: bool = True
+    # REQUIREMENTS §4.15 (owner, 2026-11-26): the Searcher may look for public material on the web.
+    collect: bool = True
 
 
 @dataclass

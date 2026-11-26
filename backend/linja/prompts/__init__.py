@@ -46,6 +46,11 @@ def main(task: str, **values: str) -> str:
     return fill(_read(f"main/{task}.md"), values)
 
 
+def searcher(task: str, **values: str) -> str:
+    """One of the Searcher's prompts (``searcher/<task>.md``, REQUIREMENTS §4.1)."""
+    return fill(_read(f"searcher/{task}.md"), values)
+
+
 # ---------------------------------------------------------------- the subject library
 
 

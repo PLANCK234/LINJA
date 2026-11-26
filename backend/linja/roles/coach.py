@@ -160,6 +160,7 @@ def make_questions(
     language: str,
     low_friction: list[str] | None = None,
     subject: str = "",
+    code_languages: str = "python, cpp",
 ) -> tuple[list[dict[str, Any]], Usage]:
     """``points``: dicts with title, body and count (the adaptive target).
     ``low_friction``: titles of points the student skipped long answers on; asked
@@ -175,7 +176,7 @@ def make_questions(
             f"\nThe student skipped or barely answered long questions on these points: {names}. For these "
             "points write mostly true_false and fill questions.\n"
         )
-    task = prompts.coach("questions", subject=subject, language=language, friction=note)
+    task = prompts.coach("questions", subject=subject, language=language, friction=note, code_languages=code_languages)
     data, usage = _structured(chat, f"{task}\n\n{block}\n", QUESTIONS_SCHEMA)
     return list(data["questions"]), usage
 

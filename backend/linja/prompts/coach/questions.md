@@ -29,7 +29,8 @@ Every question must:
 - not repeat or reword anything listed under "Existing questions".
 
 Code questions (kind "code"):
-- language: python, javascript, c, cpp or java. Use the course's language; python when unsure.
+- language: by default one of: {code_languages} (the first when unsure). Use another of python, javascript,
+  c, cpp or java only when the material is clearly taught in it; LINJA then asks the student to install it.
 - variant: "write" (write the function described), or "read_then_write": "example" holds a short, clean,
   correct solution to a related problem for the student to study first, and the stem asks for a different
   function that needs the same idea. Never ask the student to copy the example.

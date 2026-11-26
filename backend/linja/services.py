@@ -134,7 +134,7 @@ class Context:
             return api_backend(cfg, kind, model)
         if kind != "codex":
             raise ValueError(f"backend '{kind}' is not available")
-        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s)
+        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s, search=role == "searcher")
 
 
 def api_key_name(kind: str) -> str:
@@ -621,6 +621,7 @@ EDITABLE = {
     "learning.auto": ("learning.auto", bool),
     "learning.run_code": ("learning.run_code", bool),
     "learning.external": ("learning.external", bool),
+    "learning.collect": ("learning.collect", bool),
     "pet.talk": ("pet.talk", {"off", "sometimes", "often"}),
     "pet.quiz": ("pet.quiz", bool),
     "pet.character": ("pet.character", set(cfgmod.PET_CHARACTERS)),  # DESIGN 五只桌宠
@@ -1861,7 +1862,7 @@ def pet_line(ctx: Context, conn: sqlite3.Connection, focus: bool) -> dict[str, A
     cfg = ctx.load_config()
     line = pet.next_line(conn, cfg.pet.talk, cfg.pet.quiz, focus, said=lambda: pet_talk.take_remark(conn))
     if cfg.pet.talk != "off" and not focus and pet_talk.remarks_due(conn):
-        _in_background(ctx, "pet-remark", lambda c: _prepare_remark(ctx, c))
+        _once(ctx, "pet-remark", lambda c: _prepare_remark(ctx, c))
     return line
 
 
@@ -1882,7 +1883,7 @@ _BUSY: set[str] = set()
 _BUSY_LOCK = threading.Lock()
 
 
-def _in_background(ctx: Context, name: str, work: Callable[[sqlite3.Connection], None]) -> None:
+def _once(ctx: Context, name: str, work: Callable[[sqlite3.Connection], None]) -> None:
     """One at a time per name, on its own connection; at once in tests."""
     with _BUSY_LOCK:
         if name in _BUSY:
@@ -1893,6 +1894,9 @@ def _in_background(ctx: Context, name: str, work: Callable[[sqlite3.Connection],
         conn = ctx.connect()
         try:
             work(conn)
+        except Exception as err:
+            log.exception("%s failed", name)
+            db.record_event(conn, "background_failed", work=name, error=f"{type(err).__name__}: {err}"[:300])
         finally:
             conn.close()
             with _BUSY_LOCK:
@@ -1924,7 +1928,7 @@ def pet_chat_post(ctx: Context, conn: sqlite3.Connection, text: str) -> dict[str
     cfg = ctx.load_config()
     pet = pet_growth.active(conn)
     reply_id = pet_talk.post(conn, text, pet=pet)
-    _in_background(
+    _once(
         ctx, f"pet-chat-{reply_id}", lambda c: pet_talk.answer(c, reply_id, lambda: ctx.backend(cfg, "main"), pet=pet)
     )
     return {"reply_id": reply_id}

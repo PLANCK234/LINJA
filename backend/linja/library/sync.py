@@ -445,7 +445,9 @@ def set_category(conn: sqlite3.Connection, file_id: int, category: str, lib: Pat
     path = r["path"]
     src = Path(path) if path else None
     unchanged = src is not None and src.is_file() and _hash_bytes(src.read_bytes()) == r["content_hash"]
-    if category != r["category"] and src is not None and unchanged:
+    # A course of one's own lists the student's files where they are: never moved (AGENTS rule 10).
+    theirs = str(r["external_id"]).startswith("self:")
+    if category != r["category"] and src is not None and unchanged and not theirs:
         path = str(_place(lib, category, src, subfolder(category, r["kind"], r["location"])))
         try:
             src.parent.rmdir()  # only if empty
@@ -491,6 +493,8 @@ def _drop_empty(dirs: set[Path]) -> None:
 def tidy_library(conn: sqlite3.Connection, course: sqlite3.Row) -> int:
     """Old categories into the current three, the name rules, then each file into its
     category's folder; no Canvas needed."""
+    if course["source"] == "self":
+        return 0  # the student's own folder: LINJA never rearranges it (REQUIREMENTS §4.15)
     cdir = Path(course["dir"])
     lib = library_root(cdir)
     cid = int(course["id"])

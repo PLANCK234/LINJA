@@ -13,7 +13,7 @@ from linja.i18n import t
 from linja.settings.config import ROLES
 
 AWAKE_FOR = timedelta(minutes=10)  # after this long without work an agent dozes off
-EDGES = [("main", "solver"), ("solver", "coach"), ("coach", "translator"), ("main", "coach")]
+EDGES = [("main", "solver"), ("solver", "coach"), ("coach", "translator"), ("main", "coach"), ("main", "searcher")]
 STEP_ROLE = {"QUEUED": "main", "ANALYZING": "main", "SOLVING": "solver", "REVIEWING": "main", "DISTILLING": "coach"}
 # Events that show a role did something, by role (the latest one counts).
 ACTIVITY = {
@@ -21,6 +21,7 @@ ACTIVITY = {
     "solver": ("revision_failed",),
     "coach": ("learning_finished",),
     "translator": ("translation_ready",),
+    "searcher": ("material_collected",),
 }
 
 
@@ -94,6 +95,16 @@ def state(
     if translating and agents["translator"]["state"] != "working":
         work("translator", t("agents.task.translating", course=translating))
         flow("coach", "translator")
+
+    # The Searcher collecting material for a course of one's own (REQUIREMENTS §4.15).
+    from linja import services
+
+    collecting = sorted(n for n in services._BUSY if n.startswith("collect:"))
+    if collecting:
+        cid = int(collecting[0].split(":")[1])
+        row = conn.execute("SELECT name FROM course WHERE id = ?", (cid,)).fetchone()
+        work("searcher", t("agents.task.searching", course=row["name"] if row else ""), course_id=cid)
+        flow("main", "searcher")
 
     if sync_running and agents["main"]["state"] != "working":
         work("main", t("agents.task.sync"))

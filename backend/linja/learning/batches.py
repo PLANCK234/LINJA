@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from linja import prompts
+from linja import params, prompts
 from linja.backends import ChatBackend, Usage
 from linja.core.db import record_event, utcnow
 from linja.i18n import default_language, disk, language_name
@@ -110,14 +110,53 @@ def recover_interrupted(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE learning_batch SET status = 'pending' WHERE status = 'running'")
 
 
-def question_target(importance: int, wrong_rate: float, in_assignments: bool, scale: float = 1.0) -> int:
+def caps(conn: sqlite3.Connection) -> tuple[int, int, int]:
+    """Points per file, questions per file, questions per point: parameters Main and the student
+    may tune (linja/params.py); the constants above are their defaults."""
+    return (
+        int(params.get(conn, "points.per_file")),
+        int(params.get(conn, "questions.per_file")),
+        int(params.get(conn, "questions.per_point")),
+    )
+
+
+def lessons_in(conn: sqlite3.Connection, file_id: int) -> int:
+    """How many lessons the Coach cut this file into (REQUIREMENTS §4.15): a book of twenty
+    lessons gets twenty lessons' worth of points and questions, not one deck's."""
+    n = conn.execute(
+        "SELECT COUNT(DISTINCT p.unit_id) FROM unit_part p JOIN learning_unit u ON u.id = p.unit_id "
+        "WHERE p.course_file_id = ? AND u.planned_by IN ('coach', 'cut')",
+        (file_id,),
+    ).fetchone()[0]
+    return max(1, int(n))
+
+
+def skipped_points(conn: sqlite3.Connection, course_id: int) -> set[int]:
+    """Points the student skipped (REQUIREMENTS §4.10.2): no more questions on them."""
+    return {
+        int(r[0])
+        for r in conn.execute(
+            "SELECT s.knowledge_point_id FROM point_skip s JOIN knowledge_point k ON k.id = s.knowledge_point_id "
+            "WHERE k.course_id = ?",
+            (course_id,),
+        )
+    }
+
+
+def question_target(
+    importance: int,
+    wrong_rate: float,
+    in_assignments: bool,
+    scale: float = 1.0,
+    per_point: int = MAX_QUESTIONS_PER_POINT,
+) -> int:
     """Adaptive count per knowledge point (ARCHITECTURE §7, 2026-11-21): 2 or 3 questions,
     one more for points the student gets wrong or assignments use, times Main's volume
     factor; never more than MAX_QUESTIONS_PER_POINT (earlier batches count against it)."""
     n = 2 if importance <= 2 else 3
     if wrong_rate >= 0.4 or in_assignments:
         n += 1
-    return max(1, min(round(n * scale), MAX_QUESTIONS_PER_POINT))
+    return max(1, min(round(n * scale), per_point))
 
 
 class _Budget:
@@ -140,6 +179,7 @@ class _Piece:
     ext_id: int | None = None  # external_source id
     focus: str = ""
     order: int = 0
+    unit: int | None = None  # the lesson these pages belong to
 
     @property
     def origin(self) -> str:
@@ -158,6 +198,11 @@ def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -
         ):
             if r["kind"] in SKIP_KINDS or r["category"] not in LEARN_CATEGORIES:
                 continue
+            lessons = _lesson_pieces(conn, cdir, r)
+            if lessons:
+                # A book cut into lessons is read lesson by lesson, page numbers marked.
+                out += [x for x in lessons if x.text]
+                continue
             text = text_of(cdir, int(r["id"])).strip()
             if text:
                 out.append(
@@ -171,6 +216,44 @@ def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -
             if p.is_file():
                 out.append(_Piece(disk("learning.study_source", name=p.parent.parent.name), p.read_text("utf-8")))
     out.sort(key=lambda x: x.order)
+    return out
+
+
+def _lesson_pieces(conn: sqlite3.Connection, cdir: Path, f: sqlite3.Row) -> list[_Piece]:
+    """The pages of a file in the lessons cut from it (REQUIREMENTS §4.15), in lesson order: the
+    next ``lessons.ahead`` lessons not prepared yet, so a whole book is not done in one go."""
+    from linja.selfcourse import lessons
+
+    course_id = int(f["course_id"])
+    ahead = {
+        int(r[0])
+        for r in conn.execute(
+            "SELECT id FROM learning_unit WHERE course_id = ? AND planned_by IN ('coach', 'cut') AND learned = 0 "
+            "ORDER BY position, id LIMIT ?",
+            (course_id, int(params.get(conn, "lessons.ahead"))),
+        )
+    }
+    any_lessons = conn.execute(
+        "SELECT 1 FROM unit_part p JOIN learning_unit u ON u.id = p.unit_id WHERE p.course_file_id = ? "
+        "AND p.page_from IS NOT NULL AND u.planned_by IN ('coach', 'cut') LIMIT 1",
+        (f["id"],),
+    ).fetchone()
+    if any_lessons is None:
+        return []
+    out = [_Piece("", "", fid=int(f["id"]))]  # a marker: this file is in lessons (dropped below)
+    for p in conn.execute(
+        "SELECT p.page_from, p.page_to, u.id AS unit, u.title, u.position FROM unit_part p "
+        "JOIN learning_unit u ON u.id = p.unit_id WHERE p.course_file_id = ? AND p.page_from IS NOT NULL "
+        "AND u.planned_by IN ('coach', 'cut') ORDER BY u.position, p.position",
+        (f["id"],),
+    ):
+        if int(p["unit"]) not in ahead:
+            continue
+        text = lessons.page_text(cdir, int(f["id"]), int(p["page_from"]), int(p["page_to"])).strip()
+        if text:
+            title = f"{p['title']} ({f['title']}, p. {p['page_from']}-{p['page_to']})"
+            order = _CATEGORY_ORDER.get(f["category"], len(CATEGORIES))
+            out.append(_Piece(title, text, fid=int(f["id"]), order=order, unit=int(p["unit"])))
     return out
 
 
@@ -204,7 +287,7 @@ def _chunks(material: list[_Piece]) -> list[list[_Piece]]:
                 chunks.append(cur)
                 cur, size = [], 0
             title = piece.title if start == 0 else f"{piece.title} ({start // CHUNK_CHARS + 1})"
-            cur.append(_Piece(title, text, piece.fid, piece.ext_id, piece.focus, piece.order))
+            cur.append(_Piece(title, text, piece.fid, piece.ext_id, piece.focus, piece.order, piece.unit))
             size += len(text)
     if cur:
         chunks.append(cur)
@@ -381,6 +464,7 @@ def run_batch(
                 pieces_left[ref] = pieces_left.get(ref, 0) + 1
     try:
         per_file: dict[int, int] = {}
+        points_cap, _, _ = caps(conn)
         for chunk in chunks:
             if budget.spent:
                 status = "partial"
@@ -416,7 +500,7 @@ def run_batch(
                         per_file[fid] = conn.execute(
                             "SELECT COUNT(*) FROM knowledge_point WHERE source_file_id = ?", (fid,)
                         ).fetchone()[0]
-                    if per_file[fid] >= MAX_POINTS_PER_FILE:
+                    if per_file[fid] >= points_cap * lessons_in(conn, fid):
                         continue  # one lecture must not take the whole batch
                     per_file[fid] += 1
                 source = pt["source"] if origin == "course" else f"{chunk[0].title} · {pt['source']}"
@@ -443,6 +527,9 @@ def run_batch(
                 for ref in _refs(p):
                     pieces_left[ref] -= 1
                     if pieces_left[ref] == 0:
+                        if ref[0] == "u":
+                            conn.execute("UPDATE learning_unit SET learned = 1 WHERE id = ?", (ref[1],))
+                            continue
                         table = "course_file" if ref[0] == "f" else "external_source"
                         conn.execute(f"UPDATE {table} SET learned_hash = content_hash WHERE id = ?", (ref[1],))
             conn.execute(
@@ -475,6 +562,8 @@ def run_batch(
 
 
 def _refs(p: _Piece) -> list[tuple[str, int]]:
+    if p.unit is not None:
+        return [("u", p.unit)]  # the lesson is prepared; the file as a whole is never "learned"
     if p.fid is not None:
         return [("f", p.fid)]
     if p.ext_id is not None:
@@ -572,12 +661,17 @@ def _questions_for(
         key=lambda pid: -conn.execute("SELECT importance FROM knowledge_point WHERE id = ?", (pid,)).fetchone()[0],
     )
     friction = practice.friction_points(conn)
+    skipped = skipped_points(conn, course_id)
+    _, per_file_cap, per_point_cap = caps(conn)
+    used: set[str] = set()  # languages of the code questions written now
     added = 0
     for start in range(0, len(order), POINTS_PER_QUESTION_CALL):
         if budget.spent:
             break
         group = []
         for pid in order[start : start + POINTS_PER_QUESTION_CALL]:
+            if pid in skipped:
+                continue  # the student said: no more of these (REQUIREMENTS §4.10.2)
             kp = conn.execute("SELECT * FROM knowledge_point WHERE id = ?", (pid,)).fetchone()
             in_assign = bool(assignment_terms and kp["title"].lower() in assignment_terms(course_id).lower())
             have = conn.execute(
@@ -596,16 +690,16 @@ def _questions_for(
                     ).fetchone()[0]
                 point_room = ASKED_PER_POINT
             else:
-                file_room = MAX_QUESTIONS_PER_FILE - in_group
+                file_room = per_file_cap * (lessons_in(conn, fid) if fid is not None else 1) - in_group
                 if fid is not None:
                     file_room -= conn.execute(
                         "SELECT COUNT(*) FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
                         "WHERE k.source_file_id = ? AND q.retired = 0",
                         (fid,),
                     ).fetchone()[0]
-                point_room = MAX_QUESTIONS_PER_POINT - have
+                point_room = per_point_cap - have
             count = min(
-                question_target(kp["importance"], _wrong_rate(conn, pid), in_assign, scale),
+                question_target(kp["importance"], _wrong_rate(conn, pid), in_assign, scale, per_point_cap),
                 point_room,
                 file_room,
             )
@@ -631,7 +725,8 @@ def _questions_for(
             )
         ]
         low = [g["title"] for g in group if g["id"] in friction]
-        questions, usage = coach.make_questions(chat, group, existing, language, low, subject)
+        langs = ", ".join(params.get(conn, "code.languages"))
+        questions, usage = coach.make_questions(chat, group, existing, language, low, subject, langs)
         budget.add(usage)
         by_title = {g["title"]: g for g in group}
         per_point: dict[int, int] = {}
@@ -674,6 +769,10 @@ def _questions_for(
                 ),
             )
             added += 1
+            if q["kind"] == "code" and extra.get("language"):
+                used.add(extra["language"])
+    if used:
+        runner.ask_for_missing(conn, used)
     return added
 
 
@@ -710,6 +809,7 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
     files that are not slides, on points past a file's cap, and over the per-point cap. A question in the
     student's open mistake book stays; attempts and history are untouched. Returns how many."""
     keep_open = "NOT EXISTS (SELECT 1 FROM review_item ri WHERE ri.question_id = q.id AND ri.graduated = 0)"
+    points_cap, per_file_cap, per_point_cap = caps(conn)
     retired = conn.execute(
         "UPDATE question SET retired = 1 WHERE course_id = ? AND retired = 0 AND "
         + keep_open.replace("q.id", "question.id")
@@ -720,17 +820,20 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
         (course_id, course_id, *sorted(LEARN_CATEGORIES)),
     ).rowcount
     # Points past the per-file cap (by importance): their questions retire, the points stay.
-    for (fid,) in conn.execute(
-        "SELECT source_file_id FROM knowledge_point WHERE course_id = ? AND source_file_id IS NOT NULL "
-        "GROUP BY source_file_id HAVING COUNT(*) > ?",
-        (course_id, MAX_POINTS_PER_FILE),
+    for fid, n in conn.execute(
+        "SELECT source_file_id, COUNT(*) FROM knowledge_point WHERE course_id = ? AND source_file_id IS NOT NULL "
+        "GROUP BY source_file_id",
+        (course_id,),
     ).fetchall():
+        cap = points_cap * lessons_in(conn, fid)
+        if n <= cap:
+            continue
         beyond = [
             int(r[0])
             for r in conn.execute(
                 "SELECT id FROM knowledge_point WHERE source_file_id = ? ORDER BY importance DESC, id",
                 (fid,),
-            ).fetchall()[MAX_POINTS_PER_FILE:]
+            ).fetchall()[cap:]
         ]
         retired += conn.execute(
             "UPDATE question SET retired = 1 WHERE retired = 0 AND "
@@ -742,7 +845,7 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
         "SELECT knowledge_point_id FROM question q WHERE course_id = ? AND retired = 0 AND "
         + _NOT_ASKED
         + " GROUP BY knowledge_point_id HAVING COUNT(*) > ?",
-        (course_id, MAX_QUESTIONS_PER_POINT),
+        (course_id, per_point_cap),
     ).fetchall():
         # Keep the ones the student has worked on, then the oldest.
         ids = [
@@ -755,20 +858,23 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
                 (pid,),
             )
         ]
-        for qid in ids[MAX_QUESTIONS_PER_POINT:]:
+        for qid in ids[per_point_cap:]:
             retired += conn.execute(
                 "UPDATE question SET retired = 1 WHERE id = ? AND " + keep_open.replace("q.id", "question.id"),
                 (qid,),
             ).rowcount
     # At most MAX_QUESTIONS_PER_FILE per file: questions on its least important points, and
     # ones never answered, go first.
-    for (fid,) in conn.execute(
-        "SELECT k.source_file_id FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
+    for fid, n in conn.execute(
+        "SELECT k.source_file_id, COUNT(*) FROM question q JOIN knowledge_point k ON k.id = q.knowledge_point_id "
         "WHERE q.course_id = ? AND q.retired = 0 AND k.source_file_id IS NOT NULL AND "
         + _NOT_ASKED
-        + " GROUP BY k.source_file_id HAVING COUNT(*) > ?",
-        (course_id, MAX_QUESTIONS_PER_FILE),
+        + " GROUP BY k.source_file_id",
+        (course_id,),
     ).fetchall():
+        cap = per_file_cap * lessons_in(conn, fid)
+        if n <= cap:
+            continue
         ranked = [
             int(r[0])
             for r in conn.execute(
@@ -779,7 +885,7 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
                 (fid,),
             )
         ]
-        for qid in ranked[MAX_QUESTIONS_PER_FILE:]:
+        for qid in ranked[cap:]:
             retired += conn.execute(
                 "UPDATE question SET retired = 1 WHERE id = ? AND " + keep_open.replace("q.id", "question.id"),
                 (qid,),

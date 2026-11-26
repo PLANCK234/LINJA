@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import uuid
@@ -21,6 +22,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+from linja.i18n import t
 
 LANGUAGES = ("python", "javascript", "c", "cpp", "java")
 COMPILE_TIMEOUT_S = 30
@@ -80,7 +83,7 @@ def toolchain(language: str) -> _Toolchain | None:
         node = _which("node")
         return _Toolchain("main.js", None, lambda d: [node, "main.js"]) if node else None
     if language in ("c", "cpp"):
-        cc = _which("gcc") if language == "c" else _which("g++")
+        cc = _which("gcc", "clang") if language == "c" else _which("g++", "clang++")
         if not cc:
             return None
         src = "main.c" if language == "c" else "main.cpp"
@@ -98,6 +101,24 @@ def toolchain(language: str) -> _Toolchain | None:
 
 def available() -> dict[str, bool]:
     return {lang: toolchain(lang) is not None for lang in LANGUAGES}
+
+
+def ask_for_missing(conn: sqlite3.Connection, languages: set[str]) -> list[str]:
+    """Code questions in a language this computer cannot run: tell the student what to install
+    (REQUIREMENTS §4.10 代码题的运行环境), once; a to-do whose language is now there is done."""
+    from linja.core import todos
+
+    missing = []
+    for lang in sorted(languages & set(LANGUAGES)):
+        ref = f"runtime:{lang}"
+        if toolchain(lang) is not None:
+            for r in conn.execute("SELECT id FROM todo WHERE status = 'open' AND source_ref = ?", (ref,)).fetchall():
+                todos.resolve(conn, int(r["id"]))
+            continue
+        missing.append(lang)
+        if conn.execute("SELECT 1 FROM todo WHERE status = 'open' AND source_ref = ?", (ref,)).fetchone() is None:
+            todos.add(conn, todos.NewTodo(todos.Kind.RUNTIME, "info", t(f"todo.runtime.{lang}"), source_ref=ref))
+    return missing
 
 
 def _env(d: Path) -> dict[str, str]:
