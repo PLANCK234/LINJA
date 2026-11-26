@@ -1,0 +1,171 @@
+name: macos-internal
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Source commit matching the internal pre-release
+        required: true
+        default: 72664089bdad40577fc06c0ba977fe83ee057d74
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      UV_PYTHON: "3.12"
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.17"
+
+      - name: Backend checks
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run pytest -q
+
+      - name: Web checks and production build
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Bundle both Python runtimes
+        run: uv run --no-project --python 3.12 tools/build_runtime.py macos-aarch64 macos-x86_64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Desktop shell tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+
+      - name: Build the internal DMG without automatic updates
+        working-directory: apps/desktop
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          config = json.loads(Path("src-tauri/tauri.release.conf.json").read_text())
+          config["bundle"]["createUpdaterArtifacts"] = False
+          Path("src-tauri/tauri.internal.conf.json").write_text(json.dumps(config))
+          PY
+          npx --yes @tauri-apps/cli@2.12.6 build --ci --target universal-apple-darwin \
+            --bundles app,dmg --config src-tauri/tauri.internal.conf.json
+
+      - name: Verify the packaged application and native backend
+        run: |
+          set -euo pipefail
+          app=apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/LINJA.app
+          mkdir -p out
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/linja-desktop"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          APP_PATH="$app" uv run --no-project --python 3.12 - <<'PY'
+          import json
+          import os
+          import platform
+          import socket
+          import subprocess
+          import tarfile
+          import tempfile
+          import time
+          import urllib.request
+          from pathlib import Path
+
+          app = Path(os.environ["APP_PATH"]).resolve()
+          native = "aarch64" if platform.machine() == "arm64" else "x86_64"
+          with tempfile.TemporaryDirectory(prefix="linja-macos-verify-") as scratch:
+              scratch = Path(scratch)
+              roots = {}
+              for arch in ("aarch64", "x86_64"):
+                  archive = app / "Contents/Resources/runtime" / f"linja-runtime-macos-{arch}.tar.gz"
+                  root = scratch / arch
+                  root.mkdir()
+                  with tarfile.open(archive) as package:
+                      package.extractall(root, filter="data")
+                  python = root / "python/bin/python3"
+                  assert python.is_file() and os.access(python, os.X_OK)
+                  assert (root / "apps/web/dist/index.html").is_file()
+                  assert (root / "packs/general").is_dir()
+                  subprocess.run(["file", str(python.resolve())], check=True)
+                  roots[arch] = root
+              with socket.socket() as listener:
+                  listener.bind(("127.0.0.1", 0))
+                  port = listener.getsockname()[1]
+              root = roots[native]
+              env = dict(os.environ, LINJA_HOME=str(scratch / "data"), LINJA_PACKAGED="1")
+              with (scratch / "backend.log").open("w") as log:
+                  process = subprocess.Popen(
+                      [str(root / "python/bin/python3"), "-m", "linja", "serve", "--port", str(port)],
+                      cwd=root / "backend", env=env, stdout=log, stderr=log,
+                  )
+                  try:
+                      for _ in range(120):
+                          if process.poll() is not None:
+                              raise RuntimeError((scratch / "backend.log").read_text())
+                          try:
+                              with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1) as response:
+                                  health = json.load(response)
+                              with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1) as response:
+                                  assert response.status == 200 and b"assets/" in response.read()
+                              assert health["ok"] is True
+                              break
+                          except OSError:
+                              time.sleep(0.25)
+                      else:
+                          raise RuntimeError("Packaged backend did not become healthy")
+                  finally:
+                      process.terminate()
+                      process.wait(timeout=10)
+          report = {
+              "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "shell_architectures": ["arm64", "x86_64"],
+              "runtime_archives": ["aarch64", "x86_64"],
+              "signature": "ad-hoc; codesign verification passed; not notarized",
+              "native_backend_architecture": native,
+              "backend_health": health,
+              "dashboard_http": 200,
+              "not_verified": ["clean-machine installation", "interactive desktop flows", "non-native backend execution"],
+          }
+          Path("out/macos-verification.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          PY
+
+      - name: Collect and checksum the DMG
+        run: |
+          set -euo pipefail
+          dmg=(apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          test "${#dmg[@]}" -eq 1
+          hdiutil verify "${dmg[0]}"
+          cp "${dmg[0]}" out/LINJA-0.1.0-macOS-Universal-Internal-Test.dmg
+          cd out
+          shasum -a 256 LINJA-0.1.0-macOS-Universal-Internal-Test.dmg > SHA256SUMS-macOS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LINJA-macOS-Internal-Test
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
