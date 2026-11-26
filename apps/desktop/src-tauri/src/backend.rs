@@ -3,7 +3,8 @@
 //! its own (runtime.rs) and restarts it if it dies.
 
 use std::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -19,8 +20,8 @@ use crate::{
     runtime::{Launch, hide_console},
 };
 
-pub const PORT: u16 = 8765;
 const MAX_RESTARTS: u32 = 5;
+const READY_WITHIN: Duration = Duration::from_secs(90);
 
 #[derive(Default)]
 pub struct Supervisor {
@@ -70,8 +71,10 @@ impl Supervisor {
             .open(run_dir.join("backend.log"))
             .map_err(|e| e.to_string())?;
         let mut cmd = Command::new(&launch.program);
+        // No port: the backend takes 8765 if it is free and any free port if not, and says which
+        // in run/api.json (ARCHITECTURE §13; another program held 8765 on a Mac, 2026-11-26).
         cmd.args(&launch.args)
-            .args(["serve", "--port", &PORT.to_string()])
+            .arg("serve")
             .current_dir(&launch.dir)
             .stdin(Stdio::null())
             .stdout(Stdio::from(log.try_clone().map_err(|e| e.to_string())?))
@@ -92,15 +95,35 @@ impl Supervisor {
         })
     }
 
-    fn wait_ready(&self, data_dir: &Path, timeout: Duration) -> Option<Endpoint> {
+    /// Until the backend we started answers. A backend that ends before that is not waited
+    /// for: it either found one already serving this data folder (attach to that one) or failed,
+    /// and the reason is the end of its log.
+    fn wait_ready(&self, data_dir: &Path, timeout: Duration) -> Result<Endpoint, String> {
         let start = Instant::now();
         while start.elapsed() < timeout {
             if let Some(ep) = Self::discover(data_dir) {
-                return Some(ep);
+                return Ok(ep);
             }
-            thread::sleep(Duration::from_millis(500));
+            let ended = match self.child.lock().unwrap().as_mut() {
+                Some(child) => child.try_wait().ok().flatten(),
+                None => None,
+            };
+            if let Some(status) = ended {
+                if let Some(ep) = Self::discover(data_dir) {
+                    *self.child.lock().unwrap() = None; // someone else's: not ours to restart
+                    return Ok(ep);
+                }
+                return Err(format!(
+                    "the backend stopped before it was ready ({status}): {}",
+                    log_tail(&data_dir.join("run").join("backend.log"), 600)
+                ));
+            }
+            thread::sleep(Duration::from_millis(300));
         }
-        None
+        Err(format!(
+            "the backend did not become ready within {} s",
+            timeout.as_secs()
+        ))
     }
 
     /// Attach or start. Blocks until the backend answers (or fails).
@@ -112,9 +135,7 @@ impl Supervisor {
         }
         let child = Self::spawn(data_dir, launch)?;
         *self.child.lock().unwrap() = Some(child);
-        let ep = self
-            .wait_ready(data_dir, Duration::from_secs(90))
-            .ok_or_else(|| "the backend did not become ready within 90 s".to_string())?;
+        let ep = self.wait_ready(data_dir, READY_WITHIN)?;
         *self.endpoint.write().unwrap() = Some(ep.clone());
         Ok(ep)
     }
@@ -154,10 +175,13 @@ impl Supervisor {
                 match Self::spawn(&data_dir, &launch) {
                     Ok(child) => {
                         *me.child.lock().unwrap() = Some(child);
-                        if let Some(ep) = me.wait_ready(&data_dir, Duration::from_secs(90)) {
-                            *me.endpoint.write().unwrap() = Some(ep);
-                            failures = 0;
-                            on_change(true);
+                        match me.wait_ready(&data_dir, READY_WITHIN) {
+                            Ok(ep) => {
+                                *me.endpoint.write().unwrap() = Some(ep);
+                                failures = 0;
+                                on_change(true);
+                            }
+                            Err(err) => eprintln!("[linja] backend: {err}"),
                         }
                     }
                     Err(_) => continue,
@@ -187,6 +211,21 @@ impl Supervisor {
     }
 }
 
+/// The last lines of a log, at most `bytes` long: why a backend stopped.
+fn log_tail(path: &Path, bytes: u64) -> String {
+    let Ok(mut file) = File::open(path) else {
+        return "no log".to_string();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = file.seek(SeekFrom::Start(len.saturating_sub(bytes)));
+    let mut raw = Vec::new();
+    let _ = file.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let keep = &lines[lines.len().saturating_sub(4)..];
+    keep.join(" | ")
+}
+
 /// SIGKILL would end `uv run` alone and leave Python behind, so it is asked first: uv forwards
 /// SIGTERM to the program it runs, though not SIGKILL (docs.astral.sh/uv, Signal handling), and
 /// ends with it. std has no call for SIGTERM; the kill program is part of POSIX.
@@ -206,6 +245,26 @@ fn stop_gently(child: &mut Child, patience: Duration) {
             return;
         }
         thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn the_end_of_the_log_says_why() {
+        let dir = std::env::temp_dir().join(format!("linja-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("backend.log");
+        let mut text = "earlier line\n".repeat(200);
+        text.push_str("\nPort 8765 cannot be used (address in use).\n");
+        std::fs::write(&log, text).unwrap();
+        let tail = log_tail(&log, 200);
+        assert!(tail.ends_with("Port 8765 cannot be used (address in use)."));
+        assert!(tail.len() < 200);
+        assert_eq!(log_tail(&dir.join("missing.log"), 200), "no log");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

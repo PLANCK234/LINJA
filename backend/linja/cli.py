@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
+import socket
 import sqlite3
 import sys
 from datetime import datetime
@@ -335,19 +336,103 @@ def cmd_serve(args: argparse.Namespace) -> int:
     run_dir = ctx.data_dir / "run"
     run_dir.mkdir(parents=True, exist_ok=True)
     info = run_dir / "api.json"
-    info.write_text(json.dumps({"url": f"http://{args.host}:{args.port}", "token": token}), encoding="utf-8")
+    running = _running_backend(info)
+    if running:
+        _out(t("cli.serve_running", url=running))
+        return 0
+    try:
+        sock = listen(args.host, args.port)
+    except PortBusy as err:
+        _err(t("cli.serve_port_busy", port=err.port, reason=err.reason))
+        return 2
+    port = sock.getsockname()[1]
+    if args.port is None and port != DEFAULT_PORT:
+        _out(t("cli.serve_port_moved", wanted=DEFAULT_PORT, port=port))
+    host = f"[{args.host}]" if ":" in args.host else args.host
+    url = f"http://{host}:{port}"
+    # Written only once the port is ours, so api.json never points at a port someone else holds.
+    info.write_text(json.dumps({"url": url, "token": token}), encoding="utf-8")
     try:
         info.chmod(0o600)  # owner-only where the platform supports it
     except OSError:
         pass
-    _out(t("cli.serve_start", url=f"http://{args.host}:{args.port}", info=info))
+    _out(t("cli.serve_start", url=url, info=info))
     try:
         web = Path(__file__).resolve().parents[2] / "apps" / "web" / "dist"
         app = create_app(ctx, token, dashboard_dir=web if web.is_dir() else None)
-        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+        # uvicorn serves the socket it is given (Server.run(sockets=...), uvicorn 0.54 source).
+        config = uvicorn.Config(app, host=args.host, port=port, log_level="warning")
+        uvicorn.Server(config).run(sockets=[sock])
     finally:
+        sock.close()
         info.unlink(missing_ok=True)
     return 0
+
+
+DEFAULT_PORT = 8765
+
+
+class PortBusy(Exception):
+    def __init__(self, port: int, reason: str) -> None:
+        super().__init__(f"port {port}: {reason}")
+        self.port, self.reason = port, reason
+
+
+def listen(host: str, port: int | None) -> socket.socket:
+    """Take the port before telling anyone about it (ARCHITECTURE §13). With no port asked for,
+    8765 is the first choice and any free port the next: another program holding 8765 left
+    LINJA unable to start on a friend's Mac (2026-11-26). Windows also refuses ports it has
+    reserved for itself (WSAEACCES), which is treated the same way."""
+    wanted = DEFAULT_PORT if port is None else port
+    try:
+        return _bind(host, wanted)
+    except OSError as err:
+        if port is not None:
+            raise PortBusy(port, err.strerror or str(err)) from err
+    try:
+        return _bind(host, 0)  # the system picks a free one
+    except OSError as err:
+        raise PortBusy(0, err.strerror or str(err)) from err
+
+
+def _bind(host: str, port: int) -> socket.socket:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":
+            # Without it Windows lets another program bind the same port over us.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)  # type: ignore[attr-defined]
+        elif sys.platform.startswith("linux"):
+            # Linux never lets two listeners share an address with it; it only allows a quick restart.
+            # macOS would let us bind 127.0.0.1 under another program's wildcard listener, so not there.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(2048)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def _running_backend(info: Path) -> str | None:
+    """The address of a backend already serving this data folder, if its token still works."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    try:
+        data = json.loads(info.read_text(encoding="utf-8"))
+        url, token = str(data["url"]), str(data["token"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not url.startswith(("http://127.0.0.1:", "http://localhost:", "http://[::1]:")):
+        return None
+    request = urllib.request.Request(f"{url}/api/todos", headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:  # loopback only, checked above
+            return url if response.status == 200 else None
+    except (OSError, urllib.error.URLError, ValueError):
+        return None
 
 
 def _login_shell_path() -> None:
@@ -443,7 +528,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_run)
     s = sub.add_parser("serve", help=t("cli.help.serve"))
     s.add_argument("--host", default="127.0.0.1")
-    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--port", type=int, default=None, help=t("cli.help.port"))
     s.set_defaults(fn=cmd_serve)
     s = sub.add_parser("dashboard", help=t("cli.help.dashboard"))
     s.add_argument("--print-url", action="store_true")
