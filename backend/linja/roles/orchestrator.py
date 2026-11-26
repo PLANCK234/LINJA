@@ -185,20 +185,32 @@ def deliverable_sections(vdir: Path, budget: int = DELIVERABLE_BUDGET_CHARS) -> 
         if not p.is_file():
             continue
         name = f"Deliverable: {p.relative_to(vdir).as_posix()}"
-        if p.suffix.lower() == ".ipynb":
-            sections.append((name, notebook_text(p)))
-        elif p.suffix.lower() in TEXT_DELIVERABLE_SUFFIXES:
-            sections.append((name, p.read_text("utf-8", errors="replace")))
-        elif p.suffix.lower() in (".pdf", ".docx"):
-            sections.append((name, extract_text(p).text))
+        # One file LINJA cannot read (another encoding, a broken notebook) is said as such;
+        # it never stops the run (found 2026-11-26: a notebook in GBK failed every distillation).
+        try:
+            if p.suffix.lower() == ".ipynb":
+                sections.append((name, notebook_text(p)))
+            elif p.suffix.lower() in TEXT_DELIVERABLE_SUFFIXES:
+                sections.append((name, p.read_text("utf-8", errors="replace")))
+            elif p.suffix.lower() in (".pdf", ".docx"):
+                sections.append((name, extract_text(p).text))
+        except Exception as err:  # noqa: BLE001 - recorded in the text the model sees
+            sections.append((name, f"(LINJA could not read this file: {type(err).__name__})"))
     return _bounded(sections, budget)
 
 
 def notebook_text(path: Path) -> str:
     """Cells and text outputs of a notebook, without the JSON and image noise."""
     try:
-        nb = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        raw = path.read_bytes()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", errors="replace")  # saved in another encoding: mostly still readable
+        nb = json.loads(text)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(nb, dict):
         return ""
     out = []
     for cell in nb.get("cells", []):
@@ -691,8 +703,11 @@ class Orchestrator:
             if reread is not None:
                 return self._reread(run_id, a, adir, rdir, reread)
             return self._run(run_id, a, adir, rdir)
-        except (BackendError, loader.PackError, OSError) as err:
-            # LINJA's own failure, distinct from "the assignment cannot be done".
+        except Exception as err:
+            # LINJA's own failure, distinct from "the assignment cannot be done". Any kind of it:
+            # an unexpected one used to escape and leave only "interrupted" behind.
+            if not isinstance(err, (BackendError, loader.PackError, OSError)):
+                log.exception("run %s of assignment %s", run_id, assignment_id)
             state = State(
                 self.conn.execute("SELECT state FROM assignment WHERE id = ?", (assignment_id,)).fetchone()[0]
             )
@@ -1068,15 +1083,21 @@ class Orchestrator:
         version: int | None,
         vdir: Path | None,
     ) -> RunOutcome:
-        prompt = self._compile_distill(run_id, aid, adir, assignment_text, pack, review, vdir)
-        text, usage = coach_role.distill(self.coach, prompt)
-        self.usage.add(usage)
-        learn = adir / "learn"
-        learn.mkdir(exist_ok=True)
-        study = paths.unique_path(learn / f"study-v{version or 0}.md")
-        study.write_text(text, encoding="utf-8")
-        if self.on_distilled is not None:
-            self.on_distilled(aid, study)
+        try:
+            prompt = self._compile_distill(run_id, aid, adir, assignment_text, pack, review, vdir)
+            text, usage = coach_role.distill(self.coach, prompt)
+            self.usage.add(usage)
+            learn = adir / "learn"
+            learn.mkdir(exist_ok=True)
+            study = paths.unique_path(learn / f"study-v{version or 0}.md")
+            study.write_text(text, encoding="utf-8")
+            if self.on_distilled is not None:
+                self.on_distilled(aid, study)
+        except Exception as err:
+            # The assignment must not show as failed because its study notes could not be
+            # written (owner, 2026-11-26: never leave the student in an error that is not real).
+            log.exception("study notes for assignment %s", aid)
+            record_event(self.conn, "distill_failed", "run", run_id, error=f"{type(err).__name__}: {err}"[:300])
 
         final_state = State.READY if review.final == "DONE" else State.READY_PARTIAL
         self._step(run_id, aid, final_state)

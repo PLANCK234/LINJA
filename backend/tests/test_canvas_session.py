@@ -247,3 +247,10 @@ def test_settings_and_status_say_the_same(client: TestClient, ctx: services.Cont
         canvas_session.lost(conn)
     assert client.get("/api/settings", headers=H).json()["canvas"]["lost"] is True
     assert client.get("/api/sync/status", headers=H).json()["lost"] is True
+
+
+def test_an_old_blocking_login_item_steps_aside(conn: sqlite3.Connection) -> None:
+    """Earlier versions raised a blocking item at the first 401; it stayed for days (2026-11-26)."""
+    old = todos.add(conn, todos.NewTodo(todos.Kind.CONNECTION, "blocking", "Canvas login expired"))
+    canvas_session.tell(conn, datetime.now(UTC))
+    assert conn.execute("SELECT status FROM todo WHERE id = ?", (old,)).fetchone()[0] == "superseded"

@@ -2392,6 +2392,18 @@ def chat_reply(ctx: Context, aid: int, reply_id: int) -> None:
             sections.append(
                 ("Open to-do items (id: text)", "\n".join(f"{t['id']}: [{t['level']}] {t['body']}" for t in open_items))
             )
+        last = conn.execute(
+            "SELECT status, step, error FROM run WHERE assignment_id = ? ORDER BY id DESC LIMIT 1", (aid,)
+        ).fetchone()
+        state_line = f"The assignment's state: {a['state']}."
+        if last is not None:
+            state_line += f" Last run: {last['status']} at step {last['step']}"
+            state_line += f" ({last['error']})." if last["error"] else "."
+            if last["status"] == "failed" and last["step"] == "DISTILLING":
+                state_line += (
+                    " The Solver had finished and Main had accepted the work; LINJA stopped while writing study notes."
+                )
+        sections.append(("State", state_line))
         sections.append(("What happened recently (runs, problems)", activity_digest(conn, aid)))
         history = [(r["speaker"], r["body"]) for r in conn.execute(
             "SELECT speaker, body FROM chat_message WHERE assignment_id = ? AND status = 'done' ORDER BY id", (aid,)
@@ -2427,7 +2439,18 @@ def _act_on_chat(ctx: Context, conn: sqlite3.Connection, aid: int, answer: dict[
     todos.write_todo_md(conn, aid)
     if answer.get("continue_now"):
         try:
-            request_revision(ctx, conn, aid)
+            orch = make_orchestrator(ctx, conn)
+            row = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+            if (
+                not str(answer.get("solver_instructions") or "").strip()
+                and row is not None
+                and State(row["state"]) in STARTABLE
+                and orch.resumable(aid) is not None
+            ):
+                # Stopped by LINJA after the Solver had finished: pick up there, do not redo the work.
+                orch.enqueue(aid)
+            else:
+                request_revision(ctx, conn, aid)
             db.record_event(conn, "chat_continue", "assignment", aid)
         except (Conflict, NotFound) as err:
             # Already running, or nothing to continue from: the reply still stands.

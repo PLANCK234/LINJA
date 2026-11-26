@@ -848,6 +848,7 @@ const EVENT_TYPES = [
   "point_skipped",
   "searcher_note",
   "ai_checked",
+  "distill_failed",
   "canvas_session_lost",
   "canvas_session_restored",
   "mistake_saved",

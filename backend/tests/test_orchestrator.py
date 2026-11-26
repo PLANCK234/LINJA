@@ -187,7 +187,7 @@ def test_distill_failure_keeps_answer_and_todos(conn, tmp_path, packs_dir) -> No
     status = {**DONE, "needs_user": [{"item": "upload", "reason": "student account"}]}
     chat = FakeChat(distill_text="")  # empty study material is treated as a backend failure
     out = orch(conn, tmp_path, chat, FakeSolver(status, {"out/essay.md": "x"}), packs_dir).run(aid)
-    assert out.state is State.FAILED
+    assert out.state is State.READY, "the notes are extra: the work stays finished (owner, 2026-11-26)"
     assert (adir / "ai" / "v1" / "essay.md").exists()
     assert open_kinds(conn, aid) == ["needs_user"]
 
@@ -428,7 +428,14 @@ def test_failed_distillation_resumes_without_rerunning_the_solver(conn, tmp_path
     status = {**DONE, "needs_user": [{"item": "upload", "reason": "student account"}]}
     solver = FakeSolver(status, {"out/essay.md": "answer"})
     first = orch(conn, tmp_path, FakeChat(distill_text=""), solver, packs_dir).run(aid)
-    assert first.state is State.FAILED
+    # The study notes could not be written: the work is still finished (owner, 2026-11-26).
+    assert first.state is State.READY
+    assert conn.execute("SELECT 1 FROM event WHERE type = 'distill_failed'").fetchone()
+    # A process killed while writing the notes leaves the run failed at that step.
+    conn.execute(
+        "UPDATE run SET status = 'failed', step = 'DISTILLING', error = 'interrupted' WHERE id = ?", (first.run_id,)
+    )
+    conn.execute("UPDATE assignment SET state = 'FAILED' WHERE id = ?", (aid,))
     o = orch(conn, tmp_path, FakeChat(), FakeSolver(DONE), packs_dir)
     assert o.resumable(aid) is not None
     second = o.run(aid)
@@ -443,7 +450,9 @@ def test_failed_distillation_resumes_without_rerunning_the_solver(conn, tmp_path
 
 def test_fresh_or_non_distill_failures_do_not_resume(conn, tmp_path, packs_dir) -> None:
     aid, _ = setup(conn, tmp_path)
-    orch(conn, tmp_path, FakeChat(distill_text=""), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    first = orch(conn, tmp_path, FakeChat(), FakeSolver(DONE, {"out/essay.md": "x"}), packs_dir).run(aid)
+    conn.execute("UPDATE run SET status = 'failed', step = 'DISTILLING' WHERE id = ?", (first.run_id,))
+    conn.execute("UPDATE assignment SET state = 'FAILED' WHERE id = ?", (aid,))
     solver = FakeSolver(DONE, {"out/essay.md": "y"})
     out = orch(conn, tmp_path, FakeChat(), solver, packs_dir).run(aid, fresh=True)
     assert out.version == 1 and len(solver.prompts) == 1
@@ -587,3 +596,28 @@ def test_cli_show_reports_versions(conn, tmp_path, packs_dir, monkeypatch, capsy
     out = capsys.readouterr().out
     assert "ai v1" in out
     assert cli.main(["show", "999"]) == 2
+
+
+def test_a_deliverable_in_another_encoding_never_stops_a_run(tmp_path) -> None:
+    """Found 2026-11-26: a notebook saved in GBK made every distillation fail."""
+    from linja.roles.orchestrator import deliverable_sections
+
+    nb = {"cells": [{"cell_type": "markdown", "source": ["# 作业三"], "outputs": []}]}
+    (tmp_path / "a.ipynb").write_bytes(json.dumps(nb, ensure_ascii=False).encode("gbk"))
+    (tmp_path / "b.ipynb").write_bytes(bytes([0xF5, 0]) + b" not a notebook")
+    (tmp_path / "c.md").write_bytes("中文".encode("gbk"))
+    got = dict(deliverable_sections(tmp_path))
+    assert {"Deliverable: a.ipynb", "Deliverable: c.md"} <= set(got)  # b.ipynb has nothing to show
+    assert "[markdown]" in got["Deliverable: a.ipynb"]
+
+
+def test_an_unexpected_error_fails_the_run_with_its_real_reason(conn, tmp_path, packs_dir) -> None:
+    aid, _ = setup(conn, tmp_path)
+
+    class Broken(FakeSolver):
+        def run(self, workdir, prompt, timeout_s, log_dir, on_activity=None):  # type: ignore[no-untyped-def]
+            raise UnicodeDecodeError("utf-8", bytes([0xF5]), 0, 1, "invalid start byte")
+
+    out = orch(conn, tmp_path, FakeChat(), Broken(DONE), packs_dir).run(aid)
+    assert out.state is State.FAILED and "0xf5" in out.message
+    assert "UnicodeDecodeError" in conn.execute("SELECT error FROM run WHERE id = ?", (out.run_id,)).fetchone()[0]

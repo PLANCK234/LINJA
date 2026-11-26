@@ -683,3 +683,26 @@ def test_out_of_bounds_choices_and_a_silent_main_fall_back_to_defaults(
     assert isinstance(d, main_role.Decision) and d.action == "distill" and not d.by_main
     last = client.get(f"/api/assignments/{aid}/chat", headers=H).json()[-1]["body"]
     assert "Main 这次没能做出判断" in last and "Main is offline" in last
+
+
+def test_go_on_after_linja_stopped_picks_up_where_it_stopped(client: TestClient, ctx: services.Context) -> None:
+    """Owner, 2026-11-26: an assignment must not stay in an error that is no longer true. The
+    work was finished when LINJA stopped writing the study notes; "go on" resumes there."""
+    aid = _local(client)
+    client.post(f"/api/assignments/{aid}/start", json={}, headers=H)
+    Executor(ctx).tick()
+    conn = ctx.connect()
+    run = conn.execute("SELECT id FROM run WHERE assignment_id = ? ORDER BY id DESC", (aid,)).fetchone()[0]
+    conn.execute("UPDATE run SET status = 'failed', step = 'DISTILLING', error = 'interrupted' WHERE id = ?", (run,))
+    conn.execute("UPDATE assignment SET state = 'FAILED' WHERE id = ?", (aid,))
+    backend = ctx.extra["backend"]
+    solved_before = len(backend.solver.prompts)
+    backend.chat.chat_reply = {"reply": "Carrying on.", "continue_now": True, "resolved_todos": []}
+    client.post(f"/api/assignments/{aid}/chat", json={"text": "fixed, go on"}, headers=H)
+    queued = conn.execute(
+        "SELECT payload FROM event WHERE type = 'run_queued' AND entity_id = ? ORDER BY id DESC", (aid,)
+    ).fetchone()[0]
+    assert '"revise": true' not in queued, "resumed, not revised"
+    Executor(ctx).tick()
+    assert conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()[0] == "READY"
+    assert len(backend.solver.prompts) == solved_before, "the Solver did not redo the work"

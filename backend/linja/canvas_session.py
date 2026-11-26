@@ -88,6 +88,14 @@ def keep(conn: sqlite3.Connection, client: Any, now: datetime) -> str:
 def tell(conn: sqlite3.Connection, now: datetime) -> bool:
     """One item for the student, once nothing else has helped. Dismissed, it stays away until
     the next time the session is lost."""
+    # Earlier versions raised a blocking item at the first 401 and only a good sync closed it:
+    # it could stay for days, blocking submissions, after the login was long back or gone.
+    # The session's own record decides now; those old items step aside.
+    conn.execute(
+        "UPDATE todo SET status = 'superseded', resolved_at = ? "
+        "WHERE kind = ? AND level = 'blocking' AND status = 'open'",
+        (utcnow(), todos.Kind.CONNECTION),
+    )
     since = lost_since(conn)
     if since is None or now - since < TELL_AFTER:
         return False
