@@ -3,6 +3,11 @@
 Each version has one section. It becomes the release's text on GitHub, and LINJA shows it
 together with the update, so write it for the people who use LINJA.
 
+## 0.1.1
+
+- Fix startup after upgrading an existing database that already contains companion unlock choices. Existing choices and progress are preserved.
+- 修复已有伙伴解锁记录的旧数据库升级后无法启动的问题，保留原有选择与养成进度。
+
 ## 0.1.0
 
 - First release: Canvas sync, course library, four AI roles, learning units and practice, weekly packs, the desk pets, English and Chinese.
