@@ -734,10 +734,19 @@ CREATE TABLE param_change (
 )
 """
 
+# v21: before 2026-11-26 every pet was open; the ones with progress stay open. Decided once, here:
+# later, the pet window greeting the default pet must not count as having chosen it.
+# Some v20 builds already saved the user's choices; those take precedence over inferred progress.
+SCHEMA_V21 = """
+INSERT OR IGNORE INTO pet_state (key, value)
+    SELECT 'unlocked', json_group_array(pet) FROM (SELECT DISTINCT pet FROM pet_ledger ORDER BY pet)
+    HAVING COUNT(*) > 0
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20,
+    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21,
 ]  # fmt: skip
 
 
@@ -795,7 +804,14 @@ def _backup(conn: sqlite3.Connection, version: int) -> None:
         conn.backup(copy)
     finally:
         copy.close()
-    tmp.replace(dest)
+    try:
+        tmp.replace(dest)
+    except OSError:
+        # Windows refuses to replace a file another thread has just made (found 2026-11-26: the
+        # first pages after an update failed with "access denied"). That thread's copy will do.
+        tmp.unlink(missing_ok=True)
+        if not dest.exists():
+            raise
 
 
 def migrate(conn: sqlite3.Connection) -> None:

@@ -125,14 +125,8 @@ class PetLocked(ValueError):
 
 def unlocked(conn: sqlite3.Connection) -> list[str]:
     row = conn.execute("SELECT value FROM pet_state WHERE key = 'unlocked'").fetchone()
-    if row is not None:
-        return [p for p in json.loads(row[0]) if p in PETS]
-    # Before 2026-11-26 every pet was open: the ones with progress stay open.
-    had = {r[0] for r in conn.execute("SELECT DISTINCT pet FROM pet_ledger")}
-    out = [p for p in PETS if p in had]
-    if out:
-        _set_unlocked(conn, out)
-    return out
+    # Pets with progress from before 2026-11-26 were opened by the v21 migration.
+    return [p for p in json.loads(row[0]) if p in PETS] if row is not None else []
 
 
 def _set_unlocked(conn: sqlite3.Connection, pets: list[str]) -> None:

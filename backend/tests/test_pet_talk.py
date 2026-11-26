@@ -74,6 +74,28 @@ def test_forms_come_with_levels_and_evolving_is_a_moment(conn: sqlite3.Connectio
     assert set(roster) == set(pet_growth.PETS) and roster["clock"]["form"] == 2 and roster["berry"]["active"]
 
 
+@pytest.mark.parametrize("chosen", [["cream", "clock"], []])
+def test_v20_existing_unlock_choices_survive_upgrade(tmp_path: Path, chosen: list[str]) -> None:
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path, isolation_level=None)
+    for version in db.MIGRATIONS[:20]:
+        for statement in version.split(";"):
+            if statement.strip():
+                conn.execute(statement)
+    conn.execute("PRAGMA user_version = 20")
+    stored = json.dumps(chosen)
+    conn.execute("INSERT INTO pet_state VALUES ('unlocked', ?)", (stored,))
+    conn.execute("INSERT INTO pet_ledger (pet, key, at, kind, xp) VALUES ('tide', 'study:1', 't', 'study', 10)")
+    conn.close()
+
+    for _ in range(2):
+        with db.connect(path) as upgraded:
+            assert upgraded.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+            assert upgraded.execute("SELECT value FROM pet_state WHERE key = 'unlocked'").fetchone()[0] == stored
+            assert pet_growth.unlocked(upgraded) == chosen
+            assert upgraded.execute("SELECT xp FROM pet_ledger WHERE pet = 'tide'").fetchone()[0] == 10
+
+
 def test_v18_progress_is_berrys(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     conn = sqlite3.connect(path, isolation_level=None)
@@ -89,7 +111,8 @@ def test_v18_progress_is_berrys(tmp_path: Path) -> None:
     with db.connect(path) as new:
         assert tuple(new.execute("SELECT pet, xp FROM pet_ledger").fetchone()) == ("berry", 10)
         assert new.execute("SELECT pet FROM pet_item").fetchone()[0] == "berry"
-        assert {r[0] for r in new.execute("SELECT key FROM pet_state")} == {"berry:needs", "seed"}
+        assert {r[0] for r in new.execute("SELECT key FROM pet_state")} == {"berry:needs", "seed", "unlocked"}
+        assert pet_growth.unlocked(new) == ["berry"], "progress from before keeps 莓莓 open (v21)"
 
 
 # ----------------------------------------------------------------------------- talking
@@ -196,9 +219,24 @@ def test_one_pet_to_begin_with_more_as_the_levels_add_up(conn: sqlite3.Connectio
     assert roster == {"berry": False, "tide": False, "cream": True, "clock": True, "cube": False}
 
 
-def test_progress_from_before_keeps_a_pet_open(conn: sqlite3.Connection) -> None:
-    pet_growth.add(conn, "old", "quest", NOW, xp=10, pet="tide")
-    assert pet_growth.unlocked(conn) == ["tide"]
+def test_progress_from_before_keeps_a_pet_open(tmp_path: Path) -> None:
+    path = tmp_path / "v20.db"
+    old = sqlite3.connect(path, isolation_level=None)
+    for version in db.MIGRATIONS[:20]:
+        for statement in version.split(";"):
+            if statement.strip():
+                old.execute(statement)
+    old.execute("PRAGMA user_version = 20")
+    old.execute("INSERT INTO pet_ledger (pet, key, at, kind, xp) VALUES ('tide', 'q', 't', 'quest', 10)")
+    old.close()
+    with db.connect(path) as conn:
+        assert pet_growth.unlocked(conn) == ["tide"]
+
+
+def test_greeting_the_default_pet_is_not_choosing_it(conn: sqlite3.Connection) -> None:
+    """The pet window says hello to the default pet before the student has chosen one."""
+    pet_growth.interact(conn, "meet", NOW)
+    assert pet_growth.unlock_state(conn)["first"] is True
 
 
 def test_choosing_through_the_api(client: TestClient) -> None:

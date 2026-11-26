@@ -36,7 +36,6 @@ const NAV = [
   { href: "#/", key: "nav.today", match: (r: string) => r === "/" },
   { href: "#/courses", key: "nav.courses", match: (r: string) => r.startsWith("/courses") || r.startsWith("/practice") },
   { href: "#/companion", key: "nav.companion", match: (r: string) => r === "/companion" },
-  { href: "#/viewer", key: "nav.viewer", match: (r: string) => r === "/viewer" },
   { href: "#/files", key: "nav.files", match: (r: string) => r === "/files" },
   { href: "#/assignments", key: "nav.assignments", match: (r: string) => r.startsWith("/assignments") },
   { href: "#/usage", key: "nav.usage", match: (r: string) => r === "/usage" },

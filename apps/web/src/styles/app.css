@@ -1536,6 +1536,7 @@ a.row:hover {
 
 .group.section {
   gap: 0; /* rows are divided by hairlines, not gaps */
+  margin-top: var(--space-6); /* .group's margin: 0 would otherwise glue the list to the title */
 }
 
 /* ---- relay flow: Main -> Solver -> Coach (DESIGN 作业详情) ---- */
@@ -5870,8 +5871,12 @@ div.course-card.is-dragging {
 
 .main-face-critter {
   display: block;
-  width: 150%;
-  margin: -15% 0 0 -25%;
+  width: 100%;
+  height: 100%;
+}
+
+.main-face-critter .critter {
+  aspect-ratio: 1;
 }
 
 .main-face.face-working {
@@ -5888,4 +5893,24 @@ div.course-card.is-dragging {
   opacity: 0.45;
   cursor: not-allowed;
   transform: none;
+}
+
+/* The workspace header (QA 2026-11-26): the view tabs never break into two lines; the course's
+   long name gives way first. */
+.ws-top > .segmented {
+  flex: none;
+}
+
+.ws-top > .segmented button,
+.ws-title strong,
+.subject-pick,
+.ws-title .link-button {
+  white-space: nowrap;
+}
+
+.ws-title > .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

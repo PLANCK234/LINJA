@@ -170,7 +170,7 @@
   "flow.rounds": "{n} 轮",
   "detail.inactive": "这份作业已过截止时间或不需要在线提交，LINJA 不再处理。",
   "assignments.filter": "显示范围",
-  "assignments.active": "需要处理的",
+  "assignments.active": "当前的",
   "assignments.all": "全部",
   "assignments.inactive": "不再处理",
   "today.practice": "今天的练习",
@@ -318,7 +318,7 @@
   "learning.external_hint": "例如计算机视觉课补充 Stanford CS231n 的公开讲义。LINJA 只取公开网页的文字，标明“外部补充”，不发送你的任何信息。",
   "learning.none": "没有",
   "roles.title": "AI 分工",
-  "roles.intro": "四个角色接力完成作业和学习。每个角色用哪个 AI 由你决定；模型留空时使用默认模型。",
+  "roles.intro": "五个角色接力完成学习和作业。每个角色用哪个 AI 由你决定；模型留空时使用默认模型。",
   "roles.duty.main": "整理课程资料、分析作业、调度",
   "roles.duty.solver": "完成作业",
   "roles.duty.coach": "学习材料、知识库、出题和判分",
@@ -326,7 +326,7 @@
   "roles.backend": "{role} 使用的 AI",
   "roles.model": "{role} 使用的模型",
   "roles.defaultModel": "默认模型",
-  "stage.label": "四个 agent 的工作台",
+  "stage.label": "五个 agent 的工作台",
   "stage.notYet": "还没轮到",
   "stage.step.active": "正在{step}",
   "stage.step.done": "{step}完成",
@@ -1369,5 +1369,6 @@
   "home.choose.more": "可以再请一位伙伴了",
   "home.choose.moreHint": "伙伴们的等级加起来够了，再挑一位加入吧。",
   "home.choose.this": "就选它",
-  "companion.pets.lockedHint": "还没解锁：伙伴们一起升级后，就能请更多伙伴加入（在首页挑选）。"
+  "companion.pets.lockedHint": "还没解锁：伙伴们一起升级后，就能请更多伙伴加入（在首页挑选）。",
+  "role.check": "模型体检"
 }

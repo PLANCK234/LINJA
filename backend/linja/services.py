@@ -684,6 +684,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "auto": cfg.learning.auto,
             "run_code": cfg.learning.run_code,
             "external": cfg.learning.external,
+            "collect": cfg.learning.collect,
             "runtimes": _runtimes(),
         },
         "pet": {

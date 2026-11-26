@@ -594,11 +594,13 @@ export type CritterProps = {
   badge?: "sound-on" | "sound-off" | null;
   /** One frame, no animation: a face in a list (MainFace). */
   still?: boolean;
+  /** Only the face and what is around it (MainFace). */
+  crop?: boolean;
 };
 
 const NONE: Record<string, string> = {};
 
-export function Critter({ pet, form, motion, side = 1, take = 0, blink = false, live, wearing = NONE, onZone, badge = null, still = false }: CritterProps) {
+export function Critter({ pet, form, motion, side = 1, take = 0, blink = false, live, wearing = NONE, onZone, badge = null, still = false, crop = false }: CritterProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const d = DESIGNS[`${pet}-${form}`]!;
   const refs = {
@@ -744,7 +746,7 @@ export function Critter({ pet, form, motion, side = 1, take = 0, blink = false, 
 
   return (
     <div className={`critter critter-${pet} critter-form-${form}${motion ? ` does-${motion}` : ""}`} aria-hidden="true">
-      <svg className="girl-layer" viewBox="0 0 200 220">
+      <svg className="girl-layer" viewBox={crop ? `${d.face.at[0] - 62} ${d.face.at[1] - 70} 124 124` : "0 0 200 220"}>
         <defs>
           {grads.map(([name, a, b, c]) => (
             <radialGradient key={name} id={`${uid}-${name}`} cx="0.35" cy="0.28" r="0.85">

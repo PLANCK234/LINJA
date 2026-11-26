@@ -94,7 +94,8 @@ export function AgentFace({ role, mood, size = 72 }: { role: Role; mood: "workin
   // Main is the student's pet (owner, 2026-11-26); too small to recognise, it stays a pixel face.
   if (role === "main" && size >= 24) return <MainFace size={size} mood={mood} />;
   const cells: ReactElement[] = [];
-  FACES[role].forEach((row, y) =>
+  // Rows of the usage table can name things that are not agents (the model check-up): a blank face.
+  (FACES[role] ?? []).forEach((row, y) =>
     [...row].forEach((c, x) => {
       if (c === ".") return;
       // Eyes close (a thin line at the bottom of the cell) while dozing; they blink otherwise.

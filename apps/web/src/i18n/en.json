@@ -170,7 +170,7 @@
   "flow.rounds": "{n} rounds",
   "detail.inactive": "This assignment is past its deadline or needs no online submission. LINJA no longer handles it.",
   "assignments.filter": "Show",
-  "assignments.active": "To handle",
+  "assignments.active": "Current",
   "assignments.all": "All",
   "assignments.inactive": "No longer handled",
   "today.practice": "Today's practice",
@@ -318,7 +318,7 @@
   "learning.external_hint": "For example Stanford CS231n's public notes for a vision course. LINJA takes only the text of public pages, marks it as external, and sends nothing about you.",
   "learning.none": "none",
   "roles.title": "Who uses which AI",
-  "roles.intro": "Four roles share the work and the learning. You decide which AI each one uses; leave the model empty for the default.",
+  "roles.intro": "Five roles share the work and the learning. You decide which AI each one uses; leave the model empty for the default.",
   "roles.duty.main": "Organises material, analyses assignments, coordinates",
   "roles.duty.solver": "Does the assignments",
   "roles.duty.coach": "Study material, knowledge base, questions and grading",
@@ -326,7 +326,7 @@
   "roles.backend": "AI for {role}",
   "roles.model": "Model for {role}",
   "roles.defaultModel": "Default model",
-  "stage.label": "The four agents at work",
+  "stage.label": "The five agents at work",
   "stage.notYet": "Not yet",
   "stage.step.active": "{step}: in progress",
   "stage.step.done": "{step}: done",
@@ -1369,5 +1369,6 @@
   "home.choose.more": "You can invite another friend",
   "home.choose.moreHint": "Your friends' levels have added up: pick one more to join you.",
   "home.choose.this": "This one",
-  "companion.pets.lockedHint": "Not unlocked yet: as your friends level up together, more can join (choose on the home page)."
+  "companion.pets.lockedHint": "Not unlocked yet: as your friends level up together, more can join (choose on the home page).",
+  "role.check": "Model check"
 }

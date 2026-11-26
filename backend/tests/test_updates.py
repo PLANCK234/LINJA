@@ -93,6 +93,31 @@ def test_a_database_being_created_is_not_copied(tmp_path: Path, monkeypatch: pyt
     assert list(tmp_path.glob("*.bak")) == []
 
 
+def test_pages_opening_together_share_one_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows refuses to replace a copy another page's thread has just made; that copy is kept."""
+    path = tmp_path / "linja.db"
+    conn = db.connect(path)
+    db.record_event(conn, "kept")
+    conn.close()
+    version = len(db.MIGRATIONS)
+    dest = tmp_path / f"linja.db.v{version}.bak"
+    real = Path.replace
+
+    def other_thread_first(self: Path, target: Any) -> Path:
+        if Path(target) == dest:
+            real(self, self.with_suffix(".other"))  # the other thread's copy lands first
+            Path(self.with_suffix(".other")).rename(dest)
+            sqlite3.connect(self).close()  # and this thread still holds its own
+            raise PermissionError(5, "Access is denied")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", other_thread_first)
+    monkeypatch.setattr(db, "MIGRATIONS", [*db.MIGRATIONS, "CREATE TABLE later (id INTEGER)"])
+    db.connect(path).close()
+    assert dest.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
 def test_path_comes_from_the_login_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHELL", "/bin/zsh")
     monkeypatch.setenv("PATH", os.pathsep.join(["/usr/bin", "/bin"]))

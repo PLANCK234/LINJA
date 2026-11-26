@@ -42,7 +42,7 @@ export function MainFace({ size, mood }: { size: number; mood: string }) {
         <GirlHead pet={pet as "berry" | "tide"} />
       ) : (
         <span className="main-face-critter">
-          <Critter pet={pet} form={hasDrawing(pet, data.form) ? data.form : 1} motion={null} still />
+          <Critter pet={pet} form={hasDrawing(pet, data.form) ? data.form : 1} motion={null} still crop />
         </span>
       )}
     </span>
