@@ -463,7 +463,7 @@ def cmd_survey(client: CanvasClient, out: Path, max_courses: int) -> None:
                     candidate = (
                         lk["api_endpoint"]
                         if lk["api_endpoint"] and client.is_own_origin(lk["api_endpoint"])
-                        else lk["file_id"]+
+                        else lk["file_id"]
                     )
     if candidate:
         print()
