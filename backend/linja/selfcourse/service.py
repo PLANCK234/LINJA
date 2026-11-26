@@ -247,6 +247,51 @@ def _collect(ctx: services.Context, conn: sqlite3.Connection, course_id: int, to
     _refresh(ctx, conn, course_id, replan=False)
 
 
+# ------------------------------------------------------------------ the home page
+
+
+def home_say(ctx: services.Context, conn: sqlite3.Connection, text: str) -> dict[str, Any]:
+    """REQUIREMENTS §8.1 首页: the student talks to Main, who looks like their pet. What can be done at
+    once is done (a course, collecting, skipping, the rules) and the pet says so; anything else the
+    pet answers in its own voice from what LINJA knows (pet_talk)."""
+    from linja import pet_growth, pet_talk
+
+    text = text.strip()
+    if not text:
+        raise services.Conflict("empty message")
+    out = say(ctx, conn, text)
+    req = out["request"]
+    pet = pet_growth.active(conn)
+    done = ""
+    if out.get("reply"):
+        done = out["reply"]
+    elif out.get("course_id"):
+        course = _course(conn, int(out["course_id"]))
+        key = "home.did.collect" if req["intent"] == "collect" else "home.did.course"
+        done = t(key, name=course["name"])
+    elif out.get("adjusted") or out.get("refused"):
+        done = t(
+            "home.did.adjust", what="; ".join(f"{a['key']} = {a['value']}" for a in out.get("adjusted", [])) or "-"
+        )
+        if out.get("refused"):
+            done += " " + t("home.did.refused", why="; ".join(out["refused"])[:300])
+    elif out.get("skipped") is not None:
+        names = ", ".join(s["title"] for s in out["skipped"])
+        done = t("home.did.skip", names=names) if names else t("home.did.skip_none")
+    if done:
+        # Said at once, in the conversation, with a link to where it happened.
+        pet_talk.say_now(conn, text, done, pet=pet, page="courses" if out.get("course_id") else "none")
+        return out | {"answered": True}
+    reply_id = pet_talk.post(conn, text, pet=pet)
+    cfg = ctx.load_config()
+    services._once(
+        ctx,
+        f"pet-chat-{reply_id}",
+        lambda c: pet_talk.answer(c, reply_id, lambda: ctx.backend(cfg, "main"), pet=pet),
+    )
+    return out | {"reply_id": reply_id}
+
+
 # ------------------------------------------------------------------ the student's words
 
 

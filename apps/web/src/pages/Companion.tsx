@@ -623,6 +623,8 @@ function PetStory({ entry, onOut }: { entry: PetRosterEntry; onOut: () => void }
         </h2>
         {entry.active ? (
           <span className="muted small">{t("companion.pets.isOut", { name })}</span>
+        ) : !entry.unlocked ? (
+          <span className="muted small">{t("companion.pets.lockedHint")}</span>
         ) : (
           <button className="button button-primary" type="button" onClick={onOut}>
             {t("companion.pets.takeOut", { name })}

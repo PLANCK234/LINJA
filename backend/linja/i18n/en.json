@@ -238,5 +238,12 @@
   "self.search_off": "The web search of this AI is not available ({why}). LINJA asked without searching; to search, turn it on with the provider (for Doubao: in the Ark console, under the component library, enable Doubao Search).",
   "cli.help.ai_check": "Try one AI on LINJA's own tasks (costs a little quota)",
   "cli.check_head": "Check-up of {kind} (model {model})",
-  "command.unavailable": "Main could not be asked ({why}). Check the AI in Settings; meanwhile your words were taken as they are."
+  "command.unavailable": "Main could not be asked ({why}). Check the AI in Settings; meanwhile your words were taken as they are.",
+  "pet.locked": "That friend is not unlocked yet: keep studying with the ones you have.",
+  "home.did.course": "Done: I made the course “{name}”. The Coach is asking you a few questions there; open it from Courses.",
+  "home.did.collect": "On it: the course “{name}” is made and the Searcher is collecting the material. It appears in the course as it arrives.",
+  "home.did.adjust": "Changed: {what}. You can undo it in Settings > Learning rules.",
+  "home.did.refused": "Not changed: {why}.",
+  "home.did.skip": "Skipped, no more questions on: {names}. They are listed under skipped points.",
+  "home.did.skip_none": "I could not find that knowledge point in this course."
 }

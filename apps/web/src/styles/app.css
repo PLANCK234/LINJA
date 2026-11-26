@@ -765,11 +765,6 @@ a.button {
 }
 
 
-.pet-young {
-  transform: scale(0.84);
-  transform-origin: 50% 94%;
-}
-
 @keyframes cr-wind {
   50% {
     transform: scaleY(0.25);
@@ -2024,7 +2019,7 @@ div.course-card::after,
 .stage {
   position: relative;
   margin: var(--space-5) 0 var(--space-2);
-  padding: var(--space-4) 0 var(--space-3);
+  padding: var(--space-6) 0 var(--space-3); /* room for the arcs over the row */
   border-radius: var(--radius-card);
   border: 1px solid var(--color-border);
   background: var(--gradient-card);
@@ -2035,7 +2030,7 @@ div.course-card::after,
 .stage-lines {
   position: absolute;
   left: 0;
-  top: var(--space-4);
+  top: var(--space-6);
   width: 100%;
   height: var(--stage-row);
   overflow: visible;
@@ -5755,4 +5750,142 @@ div.course-card.is-dragging {
 .companion > .segmented button {
   flex: none;
   white-space: nowrap;
+}
+
+/* A page that failed (PageGuard): the message, and ways out. */
+.page-guard-detail {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- The home page: Main is the student's pet (DESIGN 首页, 2026-11-26) ---- */
+.main-desk {
+  display: grid;
+  grid-template-columns: minmax(var(--dex-item), 0.8fr) minmax(0, 1.4fr);
+  align-items: end;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+
+.main-desk-pet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  text-align: center;
+}
+
+.main-desk-figure {
+  width: min(100%, var(--pet-stage));
+}
+
+.main-desk-bubble {
+  width: 100%;
+  max-height: calc(var(--pet-stage) * 0.6);
+  overflow-y: auto;
+}
+
+.main-desk-bubble p {
+  margin: 0;
+}
+
+.main-desk-name {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.main-desk-talk .chat-lines {
+  max-height: calc(var(--pet-stage) * 1.2);
+}
+
+.home-starters {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.choose-pet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--dex-item) * 1.4), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.choose-pet-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 100%;
+  font: inherit;
+  text-align: center;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: transform var(--duration-ui) var(--ease), box-shadow var(--duration-ui) var(--ease);
+}
+
+.choose-pet-item:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card);
+}
+
+.choose-pet-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.choose-pet-figure {
+  width: 100%;
+  max-width: var(--dex-item);
+}
+
+@media (max-width: 860px) {
+  .main-desk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Main's face: the student's pet, round (MainFace.tsx). */
+.main-face {
+  display: inline-block;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+}
+
+.main-face-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.main-face-critter {
+  display: block;
+  width: 150%;
+  margin: -15% 0 0 -25%;
+}
+
+.main-face.face-working {
+  animation: bob calc(var(--duration-loop) / 4) var(--ease) infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-face.face-working {
+    animation: none;
+  }
+}
+
+.pet-pick-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
 }

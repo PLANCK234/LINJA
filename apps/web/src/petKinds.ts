@@ -11,6 +11,15 @@ export type Form = 1 | 2 | 3 | 4;
 export const FORM_AT: Record<Form, number> = { 1: 1, 2: 5, 3: 15, 4: 30 };
 export const formOf = (level: number): Form => (level >= 30 ? 4 : level >= 15 ? 3 : level >= 5 ? 2 : 1);
 
+/** The girls growing up (owner, 2026-11-26: a very little girl, a girl, a young teen, then as drawn):
+ * their own pictures, smaller, with a shorter body and a head big for it. */
+export const GROWTH: Record<Form, { size: number; tall: number; head: number }> = {
+  1: { size: 0.58, tall: 0.8, head: 1.42 },
+  2: { size: 0.7, tall: 0.88, head: 1.24 },
+  3: { size: 0.86, tall: 0.96, head: 1.08 },
+  4: { size: 1, tall: 1, head: 1 },
+};
+
 export type Temper = {
   /** How fast motions play (1 as written). */
   tempo: number;

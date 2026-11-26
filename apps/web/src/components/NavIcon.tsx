@@ -8,6 +8,8 @@ const PATHS: Record<string, string> = {
   "nav.assignments": "M6 2.5h6l4 4v10a1.5 1.5 0 0 1-1.5 1.5h-8.5A1.5 1.5 0 0 1 4.5 16.5v-12.5A1.5 1.5 0 0 1 6 2.5z M12 2.5v4h4 M7.5 12l2 2 3.5-4",
   // Courses: an open book.
   "nav.courses": "M10 5.5C8.5 4.2 6 3.8 3 4v11c3-.2 5.5.2 7 1.5 1.5-1.3 4-1.7 7-1.5V4c-3-.2-5.5.2-7 1.5z M10 5.5v11",
+  // Companion: a small round face with two ears.
+  "nav.companion": "M10 17a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M5.2 7.2 4 3.5l3.6 1.6 M14.8 7.2 16 3.5l-3.6 1.6 M8 11.5h.01 M12 11.5h.01 M8.6 13.8c.8.6 2 .6 2.8 0",
   // Reading: browser-like tabs.
   "nav.viewer": "M3 7.5h14v8a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5z M3 7.5V5a1.5 1.5 0 0 1 1.5-1.5h3.5l1.5 4 M10 3.5h4.5l1 4",
   // Files: a folder.

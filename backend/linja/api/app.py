@@ -186,6 +186,10 @@ class CollectBody(BaseModel):
     details: str = Field(default="", max_length=800)
 
 
+class ChoosePetBody(BaseModel):
+    pet: str = Field(min_length=1, max_length=20)
+
+
 class CheckRunBody(BaseModel):
     only: list[str] = Field(default_factory=list, max_length=10)
 
@@ -310,6 +314,10 @@ def create_app(
     @app.post("/api/units/{unit_id}/done", dependencies=[Auth])
     def unit_done(unit_id: int, body: DoneBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: self_service.lesson_done(ctx, c, unit_id, body.done))  # type: ignore[no-any-return]
+
+    @app.post("/api/home/say", dependencies=[Auth])
+    def home_say(body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.home_say(ctx, c, body.text))  # type: ignore[no-any-return]
 
     @app.post("/api/say", dependencies=[Auth])
     def say(body: SayBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
@@ -830,6 +838,14 @@ def create_app(
     def pet(focus: bool = False, after: int = -1, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         """``after``: the last event the pet has reacted to; what happened since is in ``moments``."""
         return services.pet_view(ctx, c, focus, after)
+
+    @app.get("/api/pet/unlocks", dependencies=[Auth])
+    def pet_unlocks(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.pet_unlocks(ctx, c)
+
+    @app.post("/api/pet/choose", dependencies=[Auth])
+    def pet_choose(body: ChoosePetBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.pet_choose(ctx, c, body.pet))  # type: ignore[no-any-return]
 
     @app.get("/api/pet/roster", dependencies=[Auth])
     def pet_roster(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:

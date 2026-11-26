@@ -88,7 +88,9 @@ export type PetGrowth = {
   follow: { id: number; look: number } | null;
 };
 /** The five, side by side (REQUIREMENTS 五只桌宠): each grows by itself. */
-export type PetRosterEntry = { pet: PetId; level: number; form: Form; xp: number; xp_need: number; active: boolean; emotion: string };
+export type PetRosterEntry = { pet: PetId; level: number; form: Form; xp: number; xp_need: number; active: boolean; emotion: string; unlocked: boolean };
+/** Which pets are open (REQUIREMENTS 五只桌宠: one to begin with, more as the levels add up). */
+export type PetUnlocks = { unlocked: PetId[]; free: number; total_level: number; next_at: number | null; first: boolean };
 /** A conversation with the pet: Main answering in its voice (ARCHITECTURE §13.1 桌宠说话). */
 export type PetChatLine = { id: number; speaker: "user" | "pet"; body: string | null; motion: string; href: string; status: "pending" | "done" | "failed"; at: string };
 export type PetInteraction = "meet" | "pat" | "highfive" | "rps" | "play" | "dance" | "poke";
@@ -764,6 +766,9 @@ export const api = {
   pet: (focus = false, after = -1) => call<PetState>("GET", `/api/pet?focus=${focus}&after=${after}`),
   petGrowth: () => call<PetGrowth>("GET", "/api/pet/growth"),
   petRoster: () => call<PetRosterEntry[]>("GET", "/api/pet/roster"),
+  petUnlocks: () => call<PetUnlocks>("GET", "/api/pet/unlocks"),
+  petChoose: (pet: PetId) => call<PetUnlocks>("POST", "/api/pet/choose", { pet }),
+  homeSay: (text: string) => call<SayResult & { answered?: boolean; reply_id?: number }>("POST", "/api/home/say", { text }),
   petChat: () => call<PetChatLine[]>("GET", "/api/pet/chat"),
   petChatPost: (text: string) => call<{ reply_id: number }>("POST", "/api/pet/chat", { text }),
   petInteract: (action: PetInteraction) => call<PetGrowth>("POST", `/api/pet/growth/interactions/${action}`),

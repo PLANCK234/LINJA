@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { painter, VIEW } from "../petCanvas";
 import type { Fx, MotionId, Mouth as MouthShape, Prop } from "../petMotions";
-import { Puppet, RIGS, type Input, type Mat } from "../petRig";
+import { GROWN, Puppet, RIGS, type Growth, type Input, type Mat } from "../petRig";
 import { Wear, WEAR_AT, type WearId } from "./Wear";
 import { BodyProps, Effects, HandProps, Mouth, Speaker, UPRIGHT, Water } from "./PetEffects";
 
@@ -94,11 +94,13 @@ export type PetGirlProps = {
   badge?: "sound-on" | "sound-off" | null;
   /** What she has on, by slot. */
   wearing?: Record<string, string>;
+  /** How grown up she is (her younger forms). */
+  growth?: Growth;
 };
 
 const BARE: Record<string, string> = {};
 
-export function PetGirl({ character, motion, side = 1, take = 0, blink = false, live, onZone, badge = null, wearing = BARE }: PetGirlProps) {
+export function PetGirl({ character, motion, side = 1, take = 0, blink = false, live, onZone, badge = null, wearing = BARE, growth = GROWN }: PetGirlProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const L = LOOKS[character];
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -117,7 +119,7 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
     const el = canvas.current;
     const ctx = el?.getContext("2d");
     if (!el || !ctx) return undefined;
-    const puppet = new Puppet(character);
+    const puppet = new Puppet(character, growth);
     const calmer = window.matchMedia("(prefers-reduced-motion: reduce)");
     const start = performance.now();
     let before = start;
@@ -156,7 +158,7 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
       const r = RIGS[character];
       const k = 1 - Math.min(0.5, Math.max(0, -puppet.now.y) / 80);
       const gx = r.ground[0] * r.unit + r.x;
-      ground.current?.setAttribute("transform", `translate(${(gx + puppet.now.x * 0.8).toFixed(2)} 207) scale(${k.toFixed(3)}) translate(${(-gx).toFixed(2)} -207)`);
+      ground.current?.setAttribute("transform", `translate(${(gx + puppet.now.x * 0.8).toFixed(2)} 207) scale(${(k * puppet.growth.size).toFixed(3)}) translate(${(-gx).toFixed(2)} -207)`);
       const f = puppet.frame;
       const now: Shown = { fx: f.fx ?? [], mouth: f.mouth ?? "rest", props: f.prop ?? null };
       const key = `${now.fx.join()}|${now.mouth}|${now.props ?? ""}`;
@@ -214,7 +216,7 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
       listen(false);
       forget();
     };
-  }, [character]);
+  }, [character, growth.size, growth.tall, growth.head]);
 
   const things = Object.values(wearing).filter((id): id is WearId => id in WEAR_AT);
   const worn_ = (layer: "front" | "behind", id: WearId) => (
@@ -280,9 +282,11 @@ export function PetGirl({ character, motion, side = 1, take = 0, blink = false, 
         <Effects where="air" fx={shown.fx} character={character} mouth={L.mouth} eyes={L.eyes} />
         {badge && <Speaker on={badge === "sound-on"} />}
         {/* Places for the mouse (DESIGN §6 鼠标互动): drawn last, invisible. "head" is the hat. */}
-        {L.zones.map(([z, d]) => (
-          <path key={z} className="girl-zone" data-zone={z} d={d} onPointerEnter={() => onZone?.(z)} onPointerLeave={() => onZone?.(null)} />
-        ))}
+        <g transform={`translate(100 207) scale(${growth.size} ${growth.size * growth.tall}) translate(-100 -207)`}>
+          {L.zones.map(([z, d]) => (
+            <path key={z} className="girl-zone" data-zone={z} d={d} onPointerEnter={() => onZone?.(z)} onPointerLeave={() => onZone?.(null)} />
+          ))}
+        </g>
       </svg>
     </div>
   );

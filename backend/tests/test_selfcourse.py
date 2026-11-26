@@ -493,3 +493,28 @@ def test_a_canvas_course_is_cut_into_lessons_once_and_learned_whole(conn: sqlite
     course = conn.execute("SELECT * FROM course WHERE id = ?", (cid,)).fetchone()
     units = {p.unit for p in batches._material(conn, course, [fid])}
     assert len(units) >= 2, "a Canvas course is prepared whole"
+
+
+def test_talking_to_main_on_the_home_page(client: TestClient, ctx: services.Context) -> None:
+    """REQUIREMENTS §8.1: what can be done at once is done and said; the rest the pet answers."""
+
+    def answer(prompt: str) -> dict[str, Any]:
+        if "Turn what the student just said" in prompt or "## What the student said" in prompt:
+            if "并行" in prompt:
+                return {"intent": "create_course", "topic": "并行计算", "details": "", "adjust": [], "reason": ""}
+            return {"intent": "chat", "topic": "", "details": "", "adjust": [], "reason": ""}
+        if "plan a course of their own" in prompt:
+            return {"done": False, "reply": "你现在会什么？", "plan": {"goal": "", "level": "", "hours_per_week": 0, "deadline": "", "stages": [], "materials": {"have": [], "find": [], "ask_user": []}}}  # fmt: skip
+        assert "What LINJA can do" in prompt, "the pet knows what LINJA is for"
+        return {"reply": "我能帮你把资料变成一节一节的课。", "motion": "happy", "page": "none"}
+
+    coach = Coach(answer)
+    ctx.backend_factory = lambda cfg, scratch: coach  # type: ignore[assignment]
+    made = client.post("/api/home/say", headers=H, json={"text": "我想学并行计算"}).json()
+    assert made["answered"] and made["course_id"]
+    asked = client.post("/api/home/say", headers=H, json={"text": "LINJA 能做什么？"}).json()
+    assert asked["reply_id"]
+    said = client.get("/api/pet/chat", headers=H).json()
+    assert [m["speaker"] for m in said] == ["user", "pet", "user", "pet"]
+    assert "并行计算" in said[1]["body"] and said[1]["href"] == "#/courses"
+    assert said[3]["body"] == "我能帮你把资料变成一节一节的课。"

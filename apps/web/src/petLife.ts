@@ -40,7 +40,7 @@ export const CUES: Record<MotionId, string[]> = {
   encore: ["on:level_up", "on:spirit_master", "on:evolve"],
   // acts
   wave: ["on:new_day", "touch:enter"],
-  bigwave: ["on:hello", "on:reunion", "on:back"],
+  bigwave: ["on:hello", "on:reunion", "on:back", "on:unlock_ready", "on:unlocked"],
   bow: ["on:connected", "on:new_term", "on:dressed"],
   salute: ["on:run_started", "time:morning"],
   kiss: ["feel:touched", "touch:coax"],
@@ -82,7 +82,7 @@ export const CUES: Record<MotionId, string[]> = {
   tilt: ["feel:calm", "feel:hungry"],
   hum: ["feel:calm", "time:evening"],
   study_bow: ["on:practice_finished", "feel:proud"],
-  heart_spin: ["on:reunion", "feel:touched", "on:evolve"],
+  heart_spin: ["on:reunion", "feel:touched", "on:evolve", "on:unlocked"],
   // moods
   nod: ["on:explained", "on:learned", "on:right", "feel:focused", "feel:caring"],
   shake: ["feel:grumpy", "play:lose"],
@@ -245,7 +245,7 @@ function draw<T>(list: readonly T[], weigh: (x: T) => number, random: () => numb
 
 // Several things at once: the most important one is answered.
 const IMPORTANCE = [
-  "evolve", "level_up", "spirit_master", "spirit_friend", "reunion", "hello", "new_wear", "dressed", "fed", "battle_won", "battle_lost", "streak",
+  "evolve", "unlock_ready", "unlocked", "level_up", "spirit_master", "spirit_friend", "reunion", "hello", "new_wear", "dressed", "fed", "battle_won", "battle_lost", "streak",
   "quest_done", "run_done", "run_failed", "run_blocked", "run_partial", "weekly_pack", "practice_finished", "deadline", "new_assignment",
   "new_day", "encounter", "connected", "new_term", "learned", "explained", "new_material", "run_started", "update",
 ]; // prettier-ignore

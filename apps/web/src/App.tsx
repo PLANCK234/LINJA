@@ -1,3 +1,5 @@
+import { HomePage } from "./pages/Home";
+import { PageGuard } from "./components/PageGuard";
 import { useEffect, useState } from "react";
 import { CourseWorkspacePage } from "./pages/CourseWorkspace";
 import { PetGallery } from "./pages/PetGallery";
@@ -16,7 +18,6 @@ import { CompanionPage } from "./pages/Companion";
 import { SettingsPage } from "./pages/Settings";
 import { WelcomePage } from "./pages/Welcome";
 import { api } from "./api";
-import { TodayPage } from "./pages/Today";
 import { UsagePage } from "./pages/Usage";
 
 /** Hash routes keep the static build servable from any path without a router dependency. */
@@ -30,12 +31,14 @@ function useRoute(): string {
   return route;
 }
 
+// Learning first (owner, 2026-11-26): LINJA is a study system; the assignment helper is an extra.
 const NAV = [
   { href: "#/", key: "nav.today", match: (r: string) => r === "/" },
-  { href: "#/assignments", key: "nav.assignments", match: (r: string) => r.startsWith("/assignments") },
   { href: "#/courses", key: "nav.courses", match: (r: string) => r.startsWith("/courses") || r.startsWith("/practice") },
+  { href: "#/companion", key: "nav.companion", match: (r: string) => r === "/companion" },
   { href: "#/viewer", key: "nav.viewer", match: (r: string) => r === "/viewer" },
   { href: "#/files", key: "nav.files", match: (r: string) => r === "/files" },
+  { href: "#/assignments", key: "nav.assignments", match: (r: string) => r.startsWith("/assignments") },
   { href: "#/usage", key: "nav.usage", match: (r: string) => r === "/usage" },
   { href: "#/settings", key: "nav.settings", match: (r: string) => r === "/settings" },
 ];
@@ -89,7 +92,11 @@ export function App() {
   const workspace = study ?? route.match(/^\/courses\/(\d+)$/);
   if (workspace?.[1]) {
     rememberHome(`/study/${workspace[1]}`);
-    return <CourseWorkspacePage id={Number(workspace[1])} />;
+    return (
+      <PageGuard reset={route}>
+        <CourseWorkspacePage id={Number(workspace[1])} />
+      </PageGuard>
+    );
   }
   // A workspace window that was sent somewhere else (an old link, a stray back) returns to
   // its course instead of turning into a second Dashboard (owner, 2026-11-23).
@@ -117,7 +124,7 @@ export function App() {
   else if (route === "/files") page = <FilesPage />;
   else if (route === "/usage") page = <UsagePage />;
   else if (route === "/settings") page = <SettingsPage />;
-  else page = <TodayPage />;
+  else page = <HomePage />;
 
   return (
     <div className="shell">
@@ -133,7 +140,9 @@ export function App() {
           </a>
         ))}
       </nav>
-      <main className="content">{page}</main>
+      <main className="content">
+        <PageGuard reset={route}>{page}</PageGuard>
+      </main>
     </div>
   );
 }

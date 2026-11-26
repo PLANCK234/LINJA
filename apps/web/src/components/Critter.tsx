@@ -42,8 +42,6 @@ const PAL: Record<string, Pal> = {
   star: { base: "var(--cr-star-base)", light: "var(--cr-star-light)", shade: "var(--cr-star-shade)", ink: "var(--cr-star-ink)", belly: "var(--cr-star-belly)", blush: "var(--cr-star-blush)", horn: "var(--cr-star-horn)", hornShade: "var(--cr-star-horn-shade)", wing: "var(--cr-star-wing)", star: "var(--cr-star-star)", flame: "var(--cr-star-flame)" },
   clock: { base: "var(--cr-clock-base)", light: "var(--cr-clock-light)", shade: "var(--cr-clock-shade)", ink: "var(--cr-clock-ink)", stripe: "var(--cr-clock-stripe)", inner: "var(--cr-clock-inner)", brass: "var(--cr-clock-brass)", brassShade: "var(--cr-clock-brass-shade)", blush: "var(--cr-clock-blush)", ribbon: "var(--cr-clock-ribbon)" },
   cube: { base: "var(--cr-cube-base)", light: "var(--cr-cube-light)", shade: "var(--cr-cube-shade)", ink: "var(--cr-cube-ink)", edge: "var(--cr-cube-edge)", screen: "var(--cr-cube-screen)", screen2: "var(--cr-cube-screen2)", led: "var(--cr-cube-led)", accent: "var(--cr-cube-accent)", glow: "var(--cr-cube-glow)" },
-  berry: { base: "var(--cr-berry-base)", light: "var(--cr-berry-light)", shade: "var(--cr-berry-shade)", ink: "var(--cr-berry-ink)", seed: "var(--cr-berry-seed)", leaf: "var(--cr-berry-leaf)", leafShade: "var(--cr-berry-leaf-shade)", bow: "var(--cr-berry-bow)", beret: "var(--cr-berry-beret)", blush: "var(--cr-berry-blush)" },
-  tide: { base: "var(--cr-tide-base)", light: "var(--cr-tide-light)", shade: "var(--cr-tide-shade)", ink: "var(--cr-tide-ink)", cap: "var(--cr-tide-cap)", band: "var(--cr-tide-band)", blush: "var(--cr-tide-blush)", jelly: "var(--cr-tide-jelly)" },
 };
 
 // --------------------------------------------------------------------------------- shapes
@@ -493,105 +491,6 @@ const DESIGNS: Record<string, Design> = {
       ),
     },
   },
-  // ------------------------------------------------------------------ 莓莓, 汐汐: the first two forms
-  "berry-1": {
-    pal: PAL.berry!, neck: [100, 160], shadow: 40,
-    face: { at: [100, 152], gap: 24, eye: 7, kind: "gem", iris: "var(--cr-iris-berry)", mouth: 13, cheeks: true },
-    wear: W_HEAD([100, 96], [100, 150], [100, 194], [100, 160]),
-    draw: {
-      body: (g) => (
-        <>
-          {P("M100 204 C70 200 52 168 56 140 C60 116 80 108 100 116 C120 108 140 116 144 140 C148 168 130 200 100 204 Z", g)}
-          {[[76, 176], [90, 190], [112, 190], [126, 176], [100, 172], [70, 150], [132, 150]].map(([x, y], i) => <ellipse key={i} cx={x} cy={y} rx="2.4" ry="3.4" fill={g("seed")} />)}
-        </>
-      ),
-      head: (g) => (
-        <>
-          <path d="M100 118 C86 102 72 108 70 116 C82 118 92 120 100 118 C108 120 118 118 130 116 C128 108 114 102 100 118 Z" fill={g("leaf")} className="cr-ink" />
-          <path d="M100 116 L96 104" className="cr-ink-thick" />
-          <path d="M100 100 C88 88 76 92 78 102 C86 106 94 104 100 100 C106 104 114 106 122 102 C124 92 112 88 100 100 Z" fill={g("bow")} className="cr-ink" />
-          {[[86, 96], [114, 96]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="2.4" fill="var(--cr-white)" />)}
-        </>
-      ),
-    },
-  },
-  "berry-2": {
-    pal: PAL.berry!, neck: [100, 150], shadow: 42,
-    face: { at: [100, 136], gap: 28, eye: 9, kind: "gem", iris: "var(--cr-iris-berry)", mouth: 14, cheeks: true },
-    ears: { pivot: [[78, 100], [122, 100]], spread: 1.2 },
-    arms: { shoulder: [[66, 156], [134, 156]], rest: [[64, 174], [136, 174]], reach: 26, paw: 7 },
-    feet: [[86, 202], [114, 202]], tail: [120, 182],
-    wear: W_HEAD([104, 84], [100, 136], [100, 168], [100, 150]),
-    draw: {
-      tail: (g) => <path d="M0 0 C14 -4 26 -12 30 -26 C34 -14 30 0 20 6 C12 10 2 8 -2 4 Z" fill={g("shade")} className="cr-ink-thin" />,
-      body: (g) => (
-        <>
-          {P(blob(100, 150, 44, 52), g)}
-          <ellipse cx="100" cy="174" rx="22" ry="20" fill={g("light")} />
-          {[[80, 186], [120, 186], [100, 192]].map(([x, y], i) => <ellipse key={i} cx={x} cy={y} rx="2" ry="3" fill={g("seed")} />)}
-        </>
-      ),
-      earL: (g) => (
-        <>
-          <path d="M6 4 C-8 -18 -30 -12 -28 2 C-26 14 -8 12 6 4 Z" fill={g("bow")} className="cr-ink" />
-          <circle cx="-16" cy="-2" r="2.6" fill="var(--cr-white)" />
-          <circle cx="-8" cy="-8" r="2" fill="var(--cr-white)" />
-        </>
-      ),
-      earR: (g) => (
-        <>
-          <path d="M-6 4 C8 -18 30 -12 28 2 C26 14 8 12 -6 4 Z" fill={g("bow")} className="cr-ink" />
-          <circle cx="16" cy="-2" r="2.6" fill="var(--cr-white)" />
-          <circle cx="8" cy="-8" r="2" fill="var(--cr-white)" />
-        </>
-      ),
-      head: (g) => <path d="M70 108 C78 84 122 82 132 104 C124 102 110 96 100 98 C88 98 78 102 70 108 Z" fill={g("beret")} className="cr-ink" />,
-      feet: (g) => <ellipse rx="10" ry="6" fill={g("body")} className="cr-ink" />,
-    },
-  },
-  "tide-1": {
-    pal: PAL.tide!, neck: [100, 160], shadow: 40,
-    face: { at: [100, 160], gap: 24, eye: 7, kind: "gem", iris: "var(--cr-iris-tide)", mouth: 13, cheeks: true },
-    wear: W_HEAD([100, 110], [100, 158], [100, 198], [100, 160]),
-    draw: {
-      body: (g) => (
-        <>
-          {P("M100 112 C118 136 144 156 144 176 C144 198 124 206 100 206 C76 206 56 198 56 176 C56 156 82 136 100 112 Z", g)}
-          <path d="M72 168 C74 152 84 142 92 134" fill="none" stroke="var(--cr-white)" strokeWidth="5" strokeLinecap="round" opacity="0.8" />
-        </>
-      ),
-      head: (g) => (
-        <>
-          <path d="M80 122 C82 108 118 108 120 122 Z" fill={g("cap")} className="cr-ink" />
-          <path d="M78 122 L122 122 L126 128 L74 128 Z" fill={g("band")} className="cr-ink-thin" />
-        </>
-      ),
-    },
-  },
-  "tide-2": {
-    pal: PAL.tide!, neck: [100, 150], shadow: 40, hover: 8,
-    face: { at: [100, 132], gap: 28, eye: 8.5, kind: "gem", iris: "var(--cr-iris-tide)", mouth: 14, cheeks: true },
-    arms: { shoulder: [[70, 150], [130, 150]], rest: [[66, 166], [134, 166]], reach: 24, paw: 6, float: true },
-    wear: W_HEAD([100, 90], [100, 132], [100, 154], [100, 150]),
-    draw: {
-      body: (g) => (
-        <>
-          {[0, 1, 2, 3].map((i) => (
-            <path key={i} className="cr-tentacle" style={{ animationDelay: `${-i * 0.35}s` }} d={`M${78 + i * 15} 150 C${74 + i * 15} 166 ${86 + i * 15} 176 ${80 + i * 15} 192`} fill="none" stroke={g("jelly")} strokeWidth="6" strokeLinecap="round" />
-          ))}
-          {P("M56 150 C56 112 78 96 100 96 C122 96 144 112 144 150 C130 158 116 154 100 158 C84 154 70 158 56 150 Z", g)}
-          <path d="M70 120 C74 110 82 104 90 102" fill="none" stroke="var(--cr-white)" strokeWidth="5" strokeLinecap="round" opacity="0.85" />
-        </>
-      ),
-      head: (g) => (
-        <>
-          <path d="M74 100 C76 80 124 80 126 100 Z" fill={g("cap")} className="cr-ink" />
-          <path d="M70 100 L130 100 L136 108 L64 108 Z" fill={g("band")} className="cr-ink-thin" />
-          <circle cx="100" cy="92" r="3.5" fill="var(--cr-tide-badge)" />
-        </>
-      ),
-    },
-  },
 };
 
 export const CRITTER_FORMS = Object.keys(DESIGNS);
@@ -693,11 +592,13 @@ export type CritterProps = {
   wearing?: Record<string, string>;
   onZone?: (z: PetZone | null) => void;
   badge?: "sound-on" | "sound-off" | null;
+  /** One frame, no animation: a face in a list (MainFace). */
+  still?: boolean;
 };
 
 const NONE: Record<string, string> = {};
 
-export function Critter({ pet, form, motion, side = 1, take = 0, blink = false, live, wearing = NONE, onZone, badge = null }: CritterProps) {
+export function Critter({ pet, form, motion, side = 1, take = 0, blink = false, live, wearing = NONE, onZone, badge = null, still = false }: CritterProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const d = DESIGNS[`${pet}-${form}`]!;
   const refs = {
@@ -798,7 +699,7 @@ export function Critter({ pet, form, motion, side = 1, take = 0, blink = false, 
     };
     const go = () => {
       window.cancelAnimationFrame(frame);
-      if (calmer.matches) rest();
+      if (calmer.matches || still) rest();
       else {
         before = performance.now();
         frame = window.requestAnimationFrame(run);
@@ -810,7 +711,7 @@ export function Critter({ pet, form, motion, side = 1, take = 0, blink = false, 
       window.cancelAnimationFrame(frame);
       calmer.removeEventListener?.("change", go);
     };
-  }, [pet, form]);
+  }, [pet, form, still]);
 
   const shades = (base: string) => ({ light: `color-mix(in srgb, ${base} 45%, white)`, shade: `color-mix(in srgb, ${base} 75%, black)` });
   const grads: [string, string, string, string][] = [

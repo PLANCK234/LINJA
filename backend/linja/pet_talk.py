@@ -27,7 +27,10 @@ MOTIONS = {
     "comfort": "feel:caring", "sleepy": "feel:sleepy", "surprised": "on:new_assignment", "proud": "feel:proud",
     "shy": "feel:touched", "dance": "feel:playful", "hungry": "feel:hungry",
 }  # fmt: skip
-PAGES = {"today": "#/", "assignments": "#/assignments", "practice": "#/courses", "companion": "#/companion", "none": ""}
+PAGES = {
+    "today": "#/", "assignments": "#/assignments", "practice": "#/courses", "courses": "#/courses",
+    "companion": "#/companion", "none": "",
+}  # fmt: skip
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -39,6 +42,15 @@ SCHEMA: dict[str, Any] = {
     },
 }
 HISTORY = 12  # turns the pet remembers in a chat
+# What the pet tells someone who asks what LINJA is for (REQUIREMENTS §1, §8.1).
+ABOUT = (
+    "LINJA is a study system run by agents. Tell it what you want to learn, or put your material (books, slides, "
+    "notes) into a course's folder: Main organises it, the Coach cuts it into lessons of about 40 minutes with a "
+    "brief, knowledge points and exercises, the Searcher can collect free public material from the web, and the "
+    "Translator translates. You practise question by question; mistakes come back for review; knowledge points you "
+    "already know can be skipped. For Canvas students there is also an assignment helper (the Solver). The student "
+    "can start a course right here by saying what they want to learn."
+)
 REMARKS_EVERY = timedelta(hours=3)
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -58,7 +70,21 @@ def facts(conn: sqlite3.Connection, now: datetime | None = None) -> list[tuple[s
     now = now or datetime.now(UTC)
     now_s, soon = now.strftime(ISO), (now + timedelta(days=7)).strftime(ISO)
     local = now.astimezone()
-    out: list[tuple[str, str]] = [("Now", local.strftime("%A %Y-%m-%d %H:%M (local time)"))]
+    out: list[tuple[str, str]] = [
+        ("Now", local.strftime("%A %Y-%m-%d %H:%M (local time)")),
+        ("What LINJA can do", ABOUT),
+    ]
+    own = conn.execute(
+        "SELECT c.name, (SELECT COUNT(*) FROM learning_unit u WHERE u.course_id = c.id) AS lessons, "
+        "(SELECT COUNT(*) FROM learning_unit u WHERE u.course_id = c.id AND u.done_at IS NOT NULL) AS done "
+        "FROM course c WHERE c.hidden = 0 ORDER BY c.id DESC LIMIT 8"
+    ).fetchall()
+    out.append(
+        (
+            "The student's courses (lessons done / all)",
+            "\n".join(f"- {r['name']}: {r['done']}/{r['lessons']}" for r in own) or "(none yet)",
+        )
+    )
     open_items = todos.open_todos(conn, active_only=True)
     out.append(
         (
@@ -184,6 +210,21 @@ def post(conn: sqlite3.Connection, text: str) -> int:
     )
     record_event(conn, "pet_chat", pet=petctx.name())
     return int(cur.lastrowid or 0)
+
+
+@pet_growth.for_pet
+def say_now(conn: sqlite3.Connection, text: str, reply: str, page: str = "none") -> None:
+    """The student's line and an answer LINJA already has (what it just did), both into the chat."""
+    now = utcnow()
+    conn.execute(
+        "INSERT INTO pet_chat (pet, speaker, body, created_at) VALUES (cur_pet(), 'user', ?, ?)", (text[:2000], now)
+    )
+    conn.execute(
+        "INSERT INTO pet_chat (pet, speaker, body, motion, page, status, created_at) "
+        "VALUES (cur_pet(), 'pet', ?, 'cheer', ?, 'done', ?)",
+        (reply[:1000], page if page in PAGES else "none", now),
+    )
+    record_event(conn, "pet_chat", pet=petctx.name())
 
 
 @pet_growth.for_pet

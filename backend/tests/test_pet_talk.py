@@ -175,3 +175,34 @@ def test_api(client: TestClient, ctx: services.Context) -> None:
     assert "机器魔方" in talker.prompts[0]
     assert client.patch("/api/settings", headers=H, json={"pet.character": "unicorn"}).status_code == 422
     assert client.get("/api/pet", headers=H).json()["growth"]["pet"] == "cube"
+
+
+def test_one_pet_to_begin_with_more_as_the_levels_add_up(conn: sqlite3.Connection) -> None:
+    """Owner, 2026-11-26: choose one; the others unlock as the open pets' levels add up."""
+    st = pet_growth.unlock_state(conn)
+    assert st["first"] and st["free"] == 1 and st["unlocked"] == []
+    pet_growth.choose(conn, "cream")
+    assert pet_growth.active(conn) == "cream" and pet_growth.unlocked(conn) == ["cream"]
+    with pytest.raises(pet_growth.PetLocked):
+        pet_growth.choose(conn, "clock")
+    pet_growth.add(conn, "x", "quest", NOW, xp=400, pet="cream")  # level 5 and more
+    pet_growth.settle_levels(conn, NOW, pet="cream")
+    assert pet_growth.unlock_state(conn)["free"] == 1
+    moments = [json.loads(r[0])["moment"] for r in conn.execute("SELECT payload FROM event WHERE type = 'pet_moment'")]
+    assert moments.count("unlock_ready") == 1
+    pet_growth.choose(conn, "clock")
+    assert set(pet_growth.unlocked(conn)) == {"cream", "clock"} and pet_growth.unlock_state(conn)["free"] == 0
+    roster = {r["pet"]: r["unlocked"] for r in pet_growth.roster(conn, NOW)}
+    assert roster == {"berry": False, "tide": False, "cream": True, "clock": True, "cube": False}
+
+
+def test_progress_from_before_keeps_a_pet_open(conn: sqlite3.Connection) -> None:
+    pet_growth.add(conn, "old", "quest", NOW, xp=10, pet="tide")
+    assert pet_growth.unlocked(conn) == ["tide"]
+
+
+def test_choosing_through_the_api(client: TestClient) -> None:
+    assert client.get("/api/pet/unlocks", headers=H).json()["first"] is True
+    assert client.post("/api/pet/choose", headers=H, json={"pet": "cube"}).status_code == 200
+    assert client.patch("/api/settings", headers=H, json={"pet.character": "tide"}).status_code == 409
+    assert client.get("/api/settings", headers=H).json()["pet"]["character"] == "cube"

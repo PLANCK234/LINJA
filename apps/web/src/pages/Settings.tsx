@@ -453,6 +453,8 @@ function PetSection({ s, reload }: { s: Settings; reload: () => void }) {
               role="radio"
               className="pet-pick-item"
               aria-checked={s.pet.character === c}
+              disabled={roster.data?.find((r) => r.pet === c)?.unlocked === false}
+              title={roster.data?.find((r) => r.pet === c)?.unlocked === false ? t("companion.pets.lockedHint") : undefined}
               onClick={() => save({ "pet.character": c })}
             >
               <span className="pet-pick-figure" aria-hidden="true">

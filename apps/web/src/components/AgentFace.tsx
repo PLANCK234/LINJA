@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import type { Role } from "../api";
+import { MainFace } from "./MainFace";
 
 /* Five original pixel faces (DESIGN "工作台"). 12x12 grids:
  * H head (role colour), A accessory, W shine, Y gold, E eye, M mouth, . empty. */
@@ -90,6 +91,8 @@ const FILL: Record<string, string> = {
 };
 
 export function AgentFace({ role, mood, size = 72 }: { role: Role; mood: "working" | "idle" | "sleeping" | "stuck"; size?: number }) {
+  // Main is the student's pet (owner, 2026-11-26); too small to recognise, it stays a pixel face.
+  if (role === "main" && size >= 24) return <MainFace size={size} mood={mood} />;
   const cells: ReactElement[] = [];
   FACES[role].forEach((row, y) =>
     [...row].forEach((c, x) => {

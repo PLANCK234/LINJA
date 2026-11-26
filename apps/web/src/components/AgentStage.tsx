@@ -11,9 +11,14 @@ const X: Record<Role, number> = { main: 100, solver: 300, coach: 500, translator
 const Y = 70;
 
 function path(from: Role, to: Role): string {
-  if (Math.abs(X[from] - X[to]) > 200) {
-    // Not neighbours: the long way round, arching over the ones between.
-    return `M ${X[from]} ${Y - 30} C ${X[from] + 150} -40, ${X[to] - 150} -40, ${X[to]} ${Y - 30}`;
+  const span = Math.abs(X[from] - X[to]);
+  if (span > 200) {
+    // Not neighbours: the long way round, arching over the ones between. Longer reaches arch a
+    // little higher so two arcs do not lie on each other; both stay inside the card (owner,
+    // 2026-11-26: the dotted line went past the top edge).
+    const lift = span > 600 ? -22 : -4;
+    const dir = X[to] > X[from] ? 1 : -1;
+    return `M ${X[from]} ${Y - 30} C ${X[from] + dir * 150} ${lift}, ${X[to] - dir * 150} ${lift}, ${X[to]} ${Y - 30}`;
   }
   return `M ${X[from] + 55} ${Y} L ${X[to] - 55} ${Y}`;
 }

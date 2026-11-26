@@ -23,7 +23,7 @@ from linja import canvas_session, phone, updates, usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
-from linja.i18n import default_language, language_name, relocalize, set_default_language, set_language
+from linja.i18n import default_language, language_name, relocalize, set_default_language, set_language, t
 from linja.learning import translate
 from linja.packs import loader
 from linja.roles import main as main_role
@@ -707,6 +707,17 @@ def _runtimes() -> dict[str, bool]:
 
 def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
     cfg = ctx.load_config()
+    if "pet.character" in changes:
+        # Checked before anything is saved: a pet not unlocked yet stays out (REQUIREMENTS 五只桌宠).
+        from linja import pet_growth
+
+        conn = ctx.connect()
+        try:
+            open_ = pet_growth.unlocked(conn)
+        finally:
+            conn.close()
+        if open_ and changes["pet.character"] not in open_:
+            raise Conflict(t("pet.locked"))
     for key, value in changes.items():
         if key not in EDITABLE:
             raise ValueError(f"setting '{key}' cannot be changed here")
@@ -1972,6 +1983,26 @@ def _once(ctx: Context, name: str, work: Callable[[sqlite3.Connection], None]) -
         run()
     else:
         threading.Thread(target=run, name=f"linja-{name}", daemon=True).start()
+
+
+def pet_unlocks(ctx: Context, conn: sqlite3.Connection) -> dict[str, Any]:
+    from linja import pet_growth
+
+    return pet_growth.unlock_state(conn)
+
+
+def pet_choose(ctx: Context, conn: sqlite3.Connection, pet: str) -> dict[str, Any]:
+    """The student picks the first pet, or a new one when a place is free; it comes out at once."""
+    from linja import pet_growth
+
+    try:
+        out = pet_growth.choose(conn, pet)
+    except pet_growth.PetLocked as err:
+        raise Conflict(t("pet.locked")) from err
+    cfg = ctx.load_config()
+    cfg.pet.character = pet
+    ctx.save_config(cfg)
+    return out
 
 
 def pet_roster(ctx: Context, conn: sqlite3.Connection) -> list[dict[str, Any]]:

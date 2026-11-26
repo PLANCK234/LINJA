@@ -238,5 +238,12 @@
   "self.search_off": "这个 AI 的联网搜索用不了（{why}）。这次改为不搜索直接给地址；要联网搜索，请在服务商那里开通（豆包：方舟控制台 > 应用组件库 > 豆包搜索）。",
   "cli.help.ai_check": "用 LINJA 自己的任务试一个 AI（会花少量额度）",
   "cli.check_head": "{kind} 的体检（模型 {model}）",
-  "command.unavailable": "这次没能请 Main 理解你的话（{why}）。请到设置里检查 AI；这次先按原话处理。"
+  "command.unavailable": "这次没能请 Main 理解你的话（{why}）。请到设置里检查 AI；这次先按原话处理。",
+  "pet.locked": "这位伙伴还没解锁：和现在的伙伴一起继续学习吧。",
+  "home.did.course": "好了，我建好了课程「{name}」。Coach 在那里问你几个问题，去“课程”里打开它吧。",
+  "home.did.collect": "交给我了：课程「{name}」已经建好，Searcher 正在收集资料，收到的会陆续出现在课程里。",
+  "home.did.adjust": "改好了：{what}。想改回来，可以在设置的“学习规则”里撤销。",
+  "home.did.refused": "没改的：{why}。",
+  "home.did.skip": "跳过了，以后不再出这些题：{names}。在“已跳过的知识点”里能找到。",
+  "home.did.skip_none": "这门课里没找到这个知识点。"
 }

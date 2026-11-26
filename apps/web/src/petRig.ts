@@ -225,6 +225,11 @@ export const WAYS: Partial<Record<keyof Aim, [number, number, number]>> = {
 /** These are exact: a jump is a jump. */
 const EXACT = new Set<keyof Aim>(["y", "sx", "sy", "spin", "roll"]);
 
+/** How grown up she is (DESIGN 五只桌宠与形态, owner 2026-11-26: the girls are little girls when
+ * young): her whole size, how much shorter the body is, and how big the head is for that body. */
+export type Growth = { size: number; tall: number; head: number };
+export const GROWN: Growth = { size: 1, tall: 1, head: 1 };
+
 export class Puppet {
   now: Aim = { ...REST };
   frame: Aim & Frame = { ...REST };
@@ -251,7 +256,10 @@ export class Puppet {
   private key = "";
   private since = 0;
 
-  constructor(readonly character: Character) {}
+  constructor(
+    readonly character: Character,
+    readonly growth: Growth = GROWN,
+  ) {}
 
   /** Seconds into the motion that is running. */
   elapsed(t: number): number {
@@ -477,11 +485,16 @@ export class Puppet {
     const p = this.now;
     const px = 1 / r.unit;
     const hang: Pt = [r.middle[0], r.skull.c[1] - r.skull.ry * 0.6]; // held by the scruff
-    let root = mul(around(r.ground, p.lean, 1, 1, p.x * px, p.y * px), around(r.ground, 0, p.sx, p.sy));
+    const g = this.growth;
+    let root = mul(around(r.ground, p.lean, 1, 1, p.x * px, p.y * px), around(r.ground, 0, p.sx * g.size, p.sy * g.size * g.tall));
     if (Math.abs(this.springs.swing.v) > 1e-3) root = mul(around(hang, this.springs.swing.v), root);
     if (p.roll) root = mul(root, around(r.middle, p.roll));
     const chest = mul(root, around(r.waist, p.chest));
-    const head = mul(chest, around(r.neck, p.head, 1, 1, p.headX * px, p.headY * px));
+    // A child's head is big for her body: undo the body's shortening and make it bigger, at the neck.
+    const head = mul(
+      mul(chest, around(r.neck, p.head, 1, 1, p.headX * px, p.headY * px)),
+      around(r.neck, 0, g.head, g.head / g.tall),
+    );
     const leg = (hip: Pt, lift: number, kick: number, side: number): Mat =>
       mul(root, around(hip, -kick * 0.9 * side, 1, 1 - 0.12 * lift, 0, -lift * 40));
     const berry = this.character === "berry";

@@ -47,7 +47,7 @@ const SHOW_AGAIN_MS = 4 * 60_000;
 /** Moments with a word to go with them; the others are only answered with a motion. */
 const SAID = new Set([
   "hello", "reunion", "new_day", "level_up", "spirit_friend", "spirit_master", "quest_done", "streak", "fed", "new_wear", "battle_lost", "practice_finished",
-  "weekly_pack", "sitting", "back", "run_failed", "evolve",
+  "weekly_pack", "sitting", "back", "run_failed", "evolve", "unlock_ready",
 ]); // prettier-ignore
 /** How long growing into the next form takes on screen (DESIGN 五只桌宠与形态 进化). */
 const EVOLVE_MS = 2400;

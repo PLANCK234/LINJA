@@ -112,6 +112,76 @@ def set_active(conn: sqlite3.Connection, pet: str) -> None:
         record_event(conn, "pet_growth_changed")
 
 
+# ------------------------------------------------------------------ which pets are open
+
+# REQUIREMENTS 五只桌宠 (owner, 2026-11-26): one pet to begin with; when the levels of the open
+# pets add up to these, one more may be chosen.
+UNLOCK_AT = (5, 12, 20, 30)
+
+
+class PetLocked(ValueError):
+    pass
+
+
+def unlocked(conn: sqlite3.Connection) -> list[str]:
+    row = conn.execute("SELECT value FROM pet_state WHERE key = 'unlocked'").fetchone()
+    if row is not None:
+        return [p for p in json.loads(row[0]) if p in PETS]
+    # Before 2026-11-26 every pet was open: the ones with progress stay open.
+    had = {r[0] for r in conn.execute("SELECT DISTINCT pet FROM pet_ledger")}
+    out = [p for p in PETS if p in had]
+    if out:
+        _set_unlocked(conn, out)
+    return out
+
+
+def _set_unlocked(conn: sqlite3.Connection, pets: list[str]) -> None:
+    conn.execute(
+        "INSERT INTO pet_state (key, value) VALUES ('unlocked', ?) "
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        (json.dumps(pets),),
+    )
+
+
+def unlock_state(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Open pets, how many more may be chosen now, and the level total that opens the next."""
+    open_ = unlocked(conn)
+    total = sum(level_of(_xp(conn, pet=p))[0] for p in open_)
+    slots = 1 + sum(1 for x in UNLOCK_AT if total >= x)
+    nxt = next((x for x in UNLOCK_AT if total < x), None)
+    return {
+        "unlocked": open_,
+        "free": max(0, min(slots, len(PETS)) - len(open_)),
+        "total_level": total,
+        "next_at": nxt,
+        "first": not open_,
+    }
+
+
+def choose(conn: sqlite3.Connection, pet: str) -> dict[str, Any]:
+    """The student picks a pet: the first one, or a new one when a place is free. It comes out."""
+    if pet not in PETS:
+        raise ValueError(f"no such pet {pet!r}")
+    st = unlock_state(conn)
+    if pet not in st["unlocked"]:
+        if st["free"] <= 0:
+            raise PetLocked(f"{pet} is not unlocked yet")
+        _set_unlocked(conn, [*st["unlocked"], pet])
+        moment(conn, "unlocked", pet=pet)
+    set_active(conn, pet)
+    return unlock_state(conn)
+
+
+def _tell_unlock(conn: sqlite3.Connection) -> None:
+    """Once per new place: the pet window and the home page say a new friend may come."""
+    st = unlock_state(conn)
+    places = len(st["unlocked"]) + st["free"]
+    told = _stored(conn, "unlock_told", 1)
+    if st["unlocked"] and st["free"] > 0 and places > told:
+        _store(conn, "unlock_told", places)
+        moment(conn, "unlock_ready", free=st["free"])
+
+
 F = TypeVar("F", bound=Callable[..., Any])
 
 
@@ -201,6 +271,7 @@ def settle_levels(conn: sqlite3.Connection, now: datetime) -> None:
         if n % 2 == 0:
             give(conn, snack)
         moment(conn, "level_up", level=n, learned=LEARNED.get(n, ""), snack=snack if n % 2 == 0 else "")
+        _tell_unlock(conn)
 
 
 def _changed(conn: sqlite3.Connection) -> None:
@@ -269,7 +340,7 @@ def _run_of(values: list[int], value: int) -> int:
 # ---------------------------------------------------------------------------- needs
 
 
-GLOBAL = ("active", "seed")  # the rest belongs to one pet
+GLOBAL = ("active", "seed", "unlocked", "unlock_told")  # the rest belongs to one pet
 
 
 def _key(key: str) -> str:
@@ -790,10 +861,12 @@ def roster(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[s
     """The five, as far as each has come."""
     now = now or datetime.now(UTC)
     out = []
+    open_ = unlocked(conn)
     for p in PETS:
         level, inside, need = level_of(_xp(conn, pet=p))
         out.append({"pet": p, "level": level, "form": form_of(level), "xp": inside, "xp_need": need,
-                    "active": p == active(conn), "emotion": emotion(conn, now, pet=p)["id"]})  # fmt: skip
+                    "active": p == active(conn), "emotion": emotion(conn, now, pet=p)["id"],
+                    "unlocked": p in open_})  # fmt: skip
     return out
 
 
