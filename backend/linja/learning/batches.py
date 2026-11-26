@@ -225,12 +225,15 @@ def _lesson_pieces(conn: sqlite3.Connection, cdir: Path, f: sqlite3.Row) -> list
     from linja.selfcourse import lessons
 
     course_id = int(f["course_id"])
+    # A course of one's own is prepared a few lessons ahead of the student; a Canvas course
+    # follows the teacher's pace, so all of it (nobody marks its lessons done).
+    own = conn.execute("SELECT source FROM course WHERE id = ?", (course_id,)).fetchone()[0] == "self"
     ahead = {
         int(r[0])
         for r in conn.execute(
             "SELECT id FROM learning_unit WHERE course_id = ? AND planned_by IN ('coach', 'cut') AND learned = 0 "
             "ORDER BY position, id LIMIT ?",
-            (course_id, int(params.get(conn, "lessons.ahead"))),
+            (course_id, int(params.get(conn, "lessons.ahead")) if own else -1),
         )
     }
     any_lessons = conn.execute(

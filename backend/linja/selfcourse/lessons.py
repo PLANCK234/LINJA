@@ -175,6 +175,10 @@ def materials(conn: sqlite3.Connection, course_id: int) -> list[Material]:
     ):
         fid = int(r["id"])
         pages = pages_of(cdir, fid)
+        if not pages and Path(r["path"]).suffix.lower() in (".pdf", ".pptx") and Path(r["path"]).is_file():
+            # A Canvas deck has no page cache yet (only folders of one's own are read page by page).
+            cache_pages(cdir, fid, Path(r["path"]))
+            pages = pages_of(cdir, fid)
         if pages:
             out.append(Material(f"f{fid}", fid, r["title"], len(pages), page_minutes(pages), outline(Path(r["path"]))))
         else:
@@ -495,8 +499,37 @@ def plan(
     if by != "coach":
         lessons, stages, by = by_rules(mats, target), [], "cut"
     made = store(conn, course_id, lessons, stages, by)
+    # job_mark holds a time elsewhere; here it holds what the cut was made from.
+    conn.execute(
+        "INSERT INTO job_mark (key, fired_at) VALUES (?, ?) "
+        "ON CONFLICT (key) DO UPDATE SET fired_at = excluded.fired_at",
+        (f"lessons:{course_id}", signature(conn, course_id)),
+    )
     record_event(conn, "lessons_planned", "course", course_id, lessons=made, by=by)
     return {"lessons": made, "by": by, "problems": problems[:20]}
+
+
+def signature(conn: sqlite3.Connection, course_id: int) -> str:
+    """What the lessons were cut from: the learnable files and their contents."""
+    import hashlib
+
+    rows = conn.execute(
+        "SELECT id, content_hash FROM course_file WHERE course_id = ? AND path IS NOT NULL AND category = 'slides' "
+        "AND text_chars > 0 ORDER BY id",
+        (course_id,),
+    ).fetchall()
+    return hashlib.sha256(json.dumps([[r[0], r[1]] for r in rows]).encode()).hexdigest()
+
+
+def cut_if_changed(conn: sqlite3.Connection, course_id: int, coach: ChatBackend | None, language: str) -> bool:
+    """Cut again only when the material changed since the last cut (Canvas courses too,
+    REQUIREMENTS §4.15). True when it cut."""
+    now = signature(conn, course_id)
+    row = conn.execute("SELECT fired_at FROM job_mark WHERE key = ?", (f"lessons:{course_id}",)).fetchone()
+    if row is not None and row[0] == now:
+        return False
+    plan(conn, course_id, coach, language)
+    return True
 
 
 def store(conn: sqlite3.Connection, course_id: int, lessons: list[Lesson], stages: list[str], by: str) -> int:

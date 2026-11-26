@@ -467,3 +467,29 @@ def test_a_lesson_of_a_book_has_the_caps_of_one_deck(conn: sqlite3.Connection, b
     batches.run_batch(conn, bid, Coach(answer), language="English")
     assert conn.execute("SELECT COUNT(*) FROM knowledge_point WHERE course_id = ?", (cid,)).fetchone()[0] == 4
     assert conn.execute("SELECT COUNT(*) FROM question WHERE course_id = ?", (cid,)).fetchone()[0] == 6
+
+
+def test_a_canvas_course_is_cut_into_lessons_once_and_learned_whole(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """REQUIREMENTS §4.15: Canvas courses get lessons the same way; they follow the teacher, so
+    nothing is held back for lessons the student has not marked done."""
+    cdir = tmp_path / "canvas-course"
+    cid = int(conn.execute(
+        "INSERT INTO course (source, external_id, name, code, dir) VALUES ('canvas', '9', 'Systems', 'SYS101', ?)", (str(cdir),)
+    ).lastrowid or 0)  # fmt: skip
+    deck = text_pdf(cdir / "_library" / "lecture.pdf", [WORDS] * 120, [("1 Threads", 1, 1), ("2 Memory", 61, 1)])
+    from linja.library.sync import _write_text_cache
+
+    now = "2026-11-26T00:00:00Z"
+    fid = int(conn.execute(
+        "INSERT INTO course_file (course_id, kind, external_id, title, category, classified_by, path, content_hash, "
+        "created_at, updated_at) VALUES (?, 'file', '1', 'lecture.pdf', 'slides', 'rule', ?, 'h1', ?, ?)",
+        (cid, str(deck), now, now),
+    ).lastrowid or 0)  # fmt: skip
+    conn.execute("UPDATE course_file SET text_chars = ? WHERE id = ?", (_write_text_cache(cdir, fid, WORDS * 60), fid))
+    assert lessons.cut_if_changed(conn, cid, None, "English") is True
+    assert lessons.cut_if_changed(conn, cid, None, "English") is False, "nothing changed: no second cut"
+    assert conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (cid,)).fetchone()[0] >= 2
+    params.set_value(conn, "lessons.ahead", 1, "user")
+    course = conn.execute("SELECT * FROM course WHERE id = ?", (cid,)).fetchone()
+    units = {p.unit for p in batches._material(conn, course, [fid])}
+    assert len(units) >= 2, "a Canvas course is prepared whole"

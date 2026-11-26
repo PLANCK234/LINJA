@@ -76,21 +76,23 @@ def _refresh(ctx: services.Context, conn: sqlite3.Connection, course_id: int, re
     report = scan(conn, course_id)
     if not (report.touched or report.removed or replan):
         return
-    services.prepare_course(ctx, conn, course_id)
-    coach = None
-    if usage.blocked(conn, cfg, "background", "coach") is None:
-        try:
-            coach = ctx.backend(cfg, "coach")
-        except Exception as err:  # noqa: BLE001 - no model: the rules cut the lessons, said in the event
-            log.info("no Coach for the lessons: %s", err)
-    result = lessons.plan(conn, course_id, coach, _language())
+    services.prepare_course(ctx, conn, course_id)  # orders the material and cuts lessons if it changed
+    if replan:
+        coach = None
+        if usage.blocked(conn, cfg, "background", "coach") is None:
+            try:
+                coach = ctx.backend(cfg, "coach")
+            except Exception as err:  # noqa: BLE001 - no model: the rules cut the lessons, said in the event
+                log.info("no Coach for the lessons: %s", err)
+        lessons.plan(conn, course_id, coach, _language())
+    count = conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (course_id,)).fetchone()[0]
     view.rebuild(conn, course_id)
     if report.touched and plan.wanted(conn, course_id):
         try:
             plan.match_new(conn, course_id, report.touched, ctx.backend(cfg, "main"))
         except Exception as err:  # noqa: BLE001 - the to-do stays open; the student can tick it
             log.info("could not match new files: %s", err)
-    if cfg.learning.auto and result["lessons"]:
+    if cfg.learning.auto and count:
         ids = [
             int(r[0])
             for r in conn.execute(

@@ -3142,6 +3142,15 @@ def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force
     compiler.ensure_subject(conn, course_id, main, force=force)
     if force or compiler.needs_organizing(conn, course_id):
         compiler.organize(conn, course_id, main)
+    # Lessons of about 40 minutes for every course (REQUIREMENTS §4.15), cut again only when
+    # the material changed; without a usable Coach the rules cut them.
+    from linja.selfcourse import lessons
+
+    try:
+        coach = ctx.backend(cfg, "coach")
+    except Exception:  # noqa: BLE001 - no model: the rules cut the lessons
+        coach = None
+    lessons.cut_if_changed(conn, course_id, coach, language_name(default_language()))
     try:
         compiler.write_lab_briefs(conn, course_id, ctx.backend(cfg, "coach"), language_name(default_language()))
     except Exception as err:  # noqa: BLE001 - descriptions are extra; the batch goes on

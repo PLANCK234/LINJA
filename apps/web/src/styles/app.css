@@ -5744,3 +5744,15 @@ div.course-card.is-dragging {
   color: var(--color-text-muted);
   overflow-wrap: anywhere;
 }
+
+/* Six tabs do not fit a phone: they scroll sideways instead of breaking words (360 px). */
+.companion > .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.companion > .segmented button {
+  flex: none;
+  white-space: nowrap;
+}
