@@ -50,7 +50,8 @@ jobs:
           dmg = packages[0].resolve()
           expected = Path("installer/SHA256SUMS-macOS.txt").read_text().split()[0]
           assert hashlib.sha256(dmg.read_bytes()).hexdigest() == expected
-          with tempfile.TemporaryDirectory(prefix="linja-desktop-smoke-") as scratch:
+          # WebKit helpers can finish cache writes after the app exits; the disposable runner cleans this directory.
+          with tempfile.TemporaryDirectory(prefix="linja-desktop-smoke-", delete=False) as scratch:
               # Tauri rejects executable paths with symlink ancestors on macOS (/var -> /private/var).
               scratch = Path(scratch).resolve()
               mount = scratch / "mounted"
@@ -88,6 +89,7 @@ jobs:
                               assert health == {"ok": True, "version": "0.1.1"}
                               time.sleep(5)
                               assert process.poll() is None
+                              print("Desktop launch and authenticated packaged backend checks passed", flush=True)
                               break
                           except (OSError, ValueError):
                               time.sleep(1)
