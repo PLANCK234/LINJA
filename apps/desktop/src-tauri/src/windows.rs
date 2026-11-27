@@ -264,12 +264,28 @@ fn open_page_window(app: &AppHandle, label: String, route: String, title: &str, 
     let Ok(url) = page_url(&ep, &route, "") else {
         return;
     };
+    let intercept = intercept_open(app.clone());
+    let (closer, own) = (app.clone(), label.clone());
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .data_directory(webview_data_dir())
         .title(t(title))
         .inner_size(size.0, size.1)
         .min_inner_size(420.0, 420.0)
-        .on_navigation(intercept_open(app.clone()))
+        .on_navigation(move |url: &Url| {
+            // linja://close: the page's "Back to LINJA" (2026-11-27: a course window has no other
+            // way back). This window goes away and the main window comes forward on the courses.
+            if url.scheme() == "linja" && url.host_str() == Some("close") {
+                let (app, own) = (closer.clone(), own.clone());
+                thread::spawn(move || {
+                    show_dashboard(&app, "/courses");
+                    if let Some(window) = app.get_webview_window(&own) {
+                        let _ = window.destroy();
+                    }
+                });
+                return false;
+            }
+            intercept(url)
+        })
         .build();
     match built {
         Ok(window) => blend_new_window(&window),

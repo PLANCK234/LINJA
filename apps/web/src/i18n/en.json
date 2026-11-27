@@ -603,6 +603,7 @@
   "pet.chat.slow": "The answer is taking very long. It may still come; the companion page shows the whole conversation.",
   "pet.chat.open": "Open",
   "ws.views": "Views",
+  "ws.back": "Back to LINJA",
   "ws.view.learn": "Study",
   "ws.view.library": "Library",
   "ws.view.plan": "Plan",

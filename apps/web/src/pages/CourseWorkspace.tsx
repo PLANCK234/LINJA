@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type LibraryFile, type Slide, type Unit, type UnitPart, type UnitPartInput, type Units } from "../api";
+import { api, inShell, type LibraryFile, type Slide, type Unit, type UnitPart, type UnitPartInput, type Units } from "../api";
 import { Rich, RichInline } from "../components/Rich";
 import { MistakeCard } from "../components/MistakeCard";
 import { LangSwitch } from "../components/LangSwitch";
@@ -83,6 +83,17 @@ export function CourseWorkspacePage({ id }: { id: number }) {
     <div className="ws">
       <header className="ws-top">
         <div className="ws-title">
+          {/* The course window has no navigation of its own (2026-11-27: "no way out"): back to LINJA. */}
+          <button
+            className="button ws-back"
+            type="button"
+            onClick={() => {
+              if (inShell()) window.location.href = "linja://close";
+              else window.location.hash = "#/courses";
+            }}
+          >
+            ← {t("ws.back")}
+          </button>
           <strong>{lib.data.course.code}</strong>
           <span className="muted small">{lib.data.course.name}</span>
           <LangSwitch />

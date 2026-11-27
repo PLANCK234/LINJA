@@ -603,6 +603,7 @@
   "pet.chat.slow": "回答花的时间太长了。可能稍后会到，完整对话在伙伴页。",
   "pet.chat.open": "打开",
   "ws.views": "视图",
+  "ws.back": "返回 LINJA",
   "ws.view.learn": "学习",
   "ws.view.library": "资料库",
   "ws.view.plan": "学习计划",

@@ -44,7 +44,8 @@ Translator (translates ahead of time) and the Solver (helps with Canvas assignme
 
 - Open it: "Courses | 课程" → click the course (a course window opens). Right-click a course for "Open the
   workspace | 打开课程窗口", "Build knowledge and questions | 整理知识并出题" (organise only this course),
-  "Download all material | 下载全部资料", "Hide this course | 隐藏这门课".
+  "Download all material | 下载全部资料", "Hide this course | 隐藏这门课". In the course window, "Back to LINJA |
+  返回 LINJA" (top left) closes it and goes back to the main window.
 - Material: in the course, "Your material | 你的资料" → "Open the material folder | 打开资料文件夹", put files
   in (PDF, PPTX, DOCX, Markdown, code, photos). LINJA looks every few minutes; "Sort it now | 现在整理" looks
   at once. Scanned pages show the AI's reading progress next to the file; if it stopped, the reason and
