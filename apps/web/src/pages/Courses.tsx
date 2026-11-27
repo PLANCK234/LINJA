@@ -5,6 +5,7 @@ import { api, type Course, type Exam, type LabBrief, type Library, type WeeklyPa
 import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
 import { OpenFolder } from "../components/OpenFolder";
 import { PhoneButton } from "../components/PhoneLink";
+import { CoachDesk } from "../components/CoachDesk";
 import { NewCourse } from "../components/SelfCourse";
 import { openFile } from "../viewer";
 import { inLang, lang, localDate, localTime, t } from "../i18n";
@@ -43,6 +44,7 @@ export function CoursesPage() {
         </span>
       </div>
       <p className="summary">{t("courses.summary")}</p>
+      <CoachDesk onChanged={reload} />
       <NewCourse />
       {note && (
         <p className="notice" role="status">

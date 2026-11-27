@@ -753,10 +753,21 @@ ALTER TABLE assignment ADD COLUMN excused INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assignment ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 """
 
+# REQUIREMENTS §4.10 先问整理哪些课 (owner, 2026-11-27): NULL not asked yet, 1 organise, 0 not. Courses
+# of one's own and courses already organised before keep being organised. §4.6.2: Main's sorting of
+# each Canvas entry (assignment_sort.py) and the content it was made for.
+SCHEMA_V23 = """
+ALTER TABLE assignment ADD COLUMN sort_json TEXT;
+ALTER TABLE assignment ADD COLUMN sort_hash TEXT;
+ALTER TABLE course ADD COLUMN learn INTEGER;
+UPDATE course SET learn = 1 WHERE source = 'self'
+    OR EXISTS (SELECT 1 FROM knowledge_point k WHERE k.course_id = course.id);
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22,
+    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23,
 ]  # fmt: skip
 
 

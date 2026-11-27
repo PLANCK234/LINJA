@@ -325,7 +325,9 @@ def test_executor_runs_learning_after_runs_and_reviews(
     course_id, changed = _course_with_library(conn, tmp_path)
     bid = batches.request(conn, course_id, "materials_changed", changed)
     ctx.backend_factory = lambda cfg, scratch: FakeCoach()
-    assert Executor(ctx).tick() == -LEARNING_OFFSET - bid
+    assert Executor(ctx).tick() is None, "a course the student has not chosen waits (2026-11-27)"
+    services.choose_learning(conn, [course_id], [course_id])
+    assert Executor(ctx).tick() == -LEARNING_OFFSET - bid, "chosen: the waiting batch runs"
     assert conn.execute("SELECT status FROM learning_batch WHERE id = ?", (bid,)).fetchone()[0] == "done"
     assert Executor(ctx).tick() is None
     assert client.post(f"/api/courses/{course_id}/learn", headers=H).status_code == 202

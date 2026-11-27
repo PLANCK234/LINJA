@@ -360,6 +360,35 @@ def test_referenced_course_files_are_fetched_before_solving(conn, tmp_path, pack
     assert "handout.pdf" in missing["body"] and missing["level"] == "blocking"
 
 
+def test_a_named_file_is_found_elsewhere_in_the_library(conn, tmp_path, packs_dir) -> None:
+    """REQUIREMENTS §4.9.1 (2026-11-27): not under Files by that name, but in a module or another
+    assignment's attachments under a close name: fetched, no to-do."""
+    aid, adir = setup(conn, tmp_path)
+    (adir.parent / "_course").mkdir(exist_ok=True)
+    (adir.parent / "_course" / "files.json").write_text("[]", "utf-8")
+    cid = conn.execute("SELECT course_id FROM assignment WHERE id = ?", (aid,)).fetchone()[0]
+    conn.execute(
+        "INSERT INTO course_file (course_id, kind, external_id, title, category, classified_by, created_at, "
+        "updated_at) VALUES (?, 'assignment_file', 'x1', 'Starter Code (v2).zip', 'other', 'rule', 't', 't')",
+        (cid,),
+    )
+    fid = conn.execute("SELECT id FROM course_file WHERE external_id = 'x1'").fetchone()[0]
+    stored = tmp_path / "lib" / "Starter Code (v2).zip"
+
+    def fetch_library(file_id: int) -> None:
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_bytes(b"PK")
+        conn.execute("UPDATE course_file SET path = ? WHERE id = ?", (str(stored), file_id))
+
+    chat = FakeChat({"referenced_files": ["starter_code_v2.zip"]})
+    solver = FakeSolver(DONE, {"out/essay.md": "x"})
+    o = Orchestrator(conn, chat, solver, packs_dir, tmp_path / "scratch", 60, None, fetch_library=fetch_library)
+    o.run(aid)
+    assert (adir / "source" / "attachments" / "Starter Code (v2).zip").is_file()
+    assert not [r for r in todos.open_todos(conn, aid) if r["kind"] == "attachment_missing"]
+    assert fid
+
+
 def test_referenced_files_without_login_become_todos(conn, tmp_path, packs_dir) -> None:
     aid, adir = setup(conn, tmp_path)
     (adir.parent / "_course").mkdir(exist_ok=True)

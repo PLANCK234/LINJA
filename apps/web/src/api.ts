@@ -32,6 +32,10 @@ export type AssignmentSummary = {
   missing?: boolean;
   hidden?: boolean;
   submitted_at?: string | null;
+  /** REQUIREMENTS §4.6.2: Main's sorting; null before it has sorted (or without an AI). */
+  sort?: { work: boolean; group: string; due: string; due_quote: string; why: string } | null;
+  /** A due date the description states when Canvas has none (local time, YYYY-MM-DDTHH:MM). */
+  stated_due?: string | null;
 };
 
 export type Version = {
@@ -732,6 +736,9 @@ export const api = {
   rewriteLab: (courseId: number, folder: string) =>
     call<{ started: boolean }>("POST", `/api/courses/${courseId}/labs/brief`, { folder }),
   courseUnits: (courseId: number) => call<Units>("GET", `/api/courses/${courseId}/units`),
+  learnChoice: () => call<{ ask: { id: number; name: string; code: string; files: number }[] }>("GET", "/api/courses/learn-choice"),
+  chooseLearning: (chosen: number[], asked: number[]) =>
+    call<{ ask: { id: number; name: string; code: string; files: number }[] }>("POST", "/api/courses/learn-choice", { chosen, asked }),
   selfCourseNew: (name: string, goal = "") => call<SelfCourse>("POST", "/api/self-courses", { name, goal }),
   selfCourse: (id: number) => call<SelfCourse>("GET", `/api/self-courses/${id}`),
   selfScan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/scan`),
@@ -883,6 +890,9 @@ const EVENT_TYPES = [
   "searcher_note",
   "ai_checked",
   "roles_assigned",
+  "learning_chosen",
+  "assignments_sorted",
+  "learning_request_failed",
   "pet_visibility",
   "scan_reading",
   "distill_failed",

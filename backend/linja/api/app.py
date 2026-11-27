@@ -43,6 +43,11 @@ class HiddenBody(BaseModel):
     hidden: bool
 
 
+class LearnChoiceBody(BaseModel):
+    chosen: list[int]
+    asked: list[int]
+
+
 class StartBody(BaseModel):
     fresh: bool = False
 
@@ -542,6 +547,15 @@ def create_app(
     @app.get("/api/courses/history", dependencies=[Auth])
     def course_history(c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
         return services.courses(c, history=True)
+
+    # REQUIREMENTS §4.10 先问整理哪些课: the multiple-choice question on the Courses page.
+    @app.get("/api/courses/learn-choice", dependencies=[Auth])
+    def learn_choice(c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return services.learn_choice(c)
+
+    @app.post("/api/courses/learn-choice", dependencies=[Auth])
+    def choose_learning(body: LearnChoiceBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.choose_learning(c, body.chosen, body.asked))  # type: ignore[no-any-return]
 
     @app.post("/api/courses/order", dependencies=[Auth])
     def course_order(body: CourseOrderBody, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:

@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from linja import canvas_session, phone, prompts, updates, usage
+from linja import assignment_sort, canvas_session, phone, prompts, updates, usage
 from linja.backends.cli_codex import CodexBackend
 from linja.core import activity, db, todos
 from linja.core.states import STARTABLE, State
@@ -198,7 +198,7 @@ def list_assignments(
     """By default only assignments still worth handling (REQUIREMENTS §4.6.1)."""
     sql = (
         "SELECT a.id, a.title, a.due_at, a.lock_at, a.state, a.source, a.submission_types, "
-        "a.submission_state, a.submitted_at, a.missing, a.excused, a.hidden, "
+        "a.submission_state, a.submitted_at, a.missing, a.excused, a.hidden, a.sort_json, "
         "c.code AS course_code, c.id AS course_id, "
         "(SELECT COUNT(*) FROM todo t WHERE t.assignment_id = a.id AND t.status = 'open' AND t.level = 'blocking') "
         "AS blocking_todos FROM assignment a JOIN course c ON c.id = a.course_id WHERE 1 = 1"
@@ -214,14 +214,48 @@ def list_assignments(
     rows = []
     for r in conn.execute(sql, params):
         d = dict(r)
+        # REQUIREMENTS §4.6.2: what Main says it really is, and a due date its text gives.
+        sort = assignment_sort.verdict(r)
+        d.pop("sort_json")
+        d["sort"] = sort
+        stated = sort.get("due") if sort else ""
+        d["stated_due"] = stated or None
         # REQUIREMENTS §4.6.1: what it is now, and why it is not shown when it is not.
-        d["status"] = activity.status(r)
+        d["status"] = activity.status({**dict(r), "due_at": r["due_at"] or (_utc_of_local(stated) if stated else None)})
         d["active"] = d["status"] in activity.ACTIVE
         for k in ("lock_at", "submission_types", "submission_state", "excused"):
             d.pop(k)
         d["missing"], d["hidden"] = bool(d["missing"]) or d["status"] == "missing", bool(d["hidden"])
         rows.append(d)
     return rows
+
+
+def _utc_of_local(stamp: str) -> str | None:
+    """Main's "YYYY-MM-DDTHH:MM" in this computer's local time, as stored UTC."""
+    try:
+        local = datetime.strptime(stamp[:16], "%Y-%m-%dT%H:%M").astimezone()
+    except ValueError:
+        return None
+    return local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sort_assignments(ctx: Context) -> None:
+    """After a sync, Main sorts the new and changed Canvas entries in the background."""
+    from linja import usage
+    from linja.i18n import t
+
+    def work(conn: sqlite3.Connection) -> None:
+        if not assignment_sort.unsorted(conn, 1):
+            return
+        cfg = ctx.load_config()
+        if usage.blocked(conn, cfg, "background", "main") is not None:
+            return  # tried again after the next sync
+        try:
+            assignment_sort.sort_all(conn, ctx.backend(cfg, "main"), t("ai.output_language"))
+        except Exception as err:  # noqa: BLE001 - unsorted entries show as Canvas lists them
+            log.info("could not sort assignments: %s", err)
+
+    _once(ctx, "sort-assignments", work)
 
 
 def hide_assignment(conn: sqlite3.Connection, aid: int, hidden: bool) -> dict[str, Any]:
@@ -490,6 +524,7 @@ def _sync_locked(ctx: Context, conn: sqlite3.Connection, courses: set[str] | Non
 
         for course_id, file_ids in report.library_changed.items():
             batches.request(conn, course_id, "materials_changed", file_ids)
+    sort_assignments(ctx)  # REQUIREMENTS §4.6.2: Main sorts what arrived, in the background
     return report
 
 
@@ -532,6 +567,7 @@ def make_orchestrator(
         cfg.backend.max_run_minutes,
         coach=coach_backend,
         on_distilled=_on_distilled(conn) if cfg.learning.auto else None,
+        on_materials=_on_materials(conn) if cfg.learning.auto else None,
         student_context=lambda aid: student_context(ctx, conn, aid),
         fetch_library=_library_fetcher(canvas, conn),
         on_finished=lambda run_id, aid, status, error: main_after_run(ctx, conn, run_id, aid, status, error),
@@ -1493,7 +1529,7 @@ def courses(conn: sqlite3.Connection, history: bool = False) -> list[dict[str, A
     due. ``history``: the other courses, earlier terms and hidden ones."""
     where = f"NOT ({_CURRENT})" if history else _CURRENT
     rows = conn.execute(
-        "SELECT c.id, c.name, c.code, c.term, c.current, c.hidden, c.pinned, c.source, c.goal, "
+        "SELECT c.id, c.name, c.code, c.term, c.current, c.hidden, c.pinned, c.source, c.goal, c.learn, "
         "(SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id AND f.path IS NOT NULL) AS files, "
         "(SELECT COUNT(*) FROM knowledge_point k WHERE k.course_id = c.id) AS points, "
         "(SELECT COUNT(*) FROM question q WHERE q.course_id = c.id AND q.retired = 0) AS questions, "
@@ -1659,7 +1695,73 @@ def request_learning(conn: sqlite3.Connection, course_id: int) -> int:
     from linja.learning import batches
 
     _course(conn, course_id)
+    conn.execute("UPDATE course SET learn = 1 WHERE id = ?", (course_id,))  # asked for: from now on too
     return batches.request(conn, course_id, "user", [])
+
+
+def learn_choice(conn: sqlite3.Connection) -> dict[str, Any]:
+    """The Courses page asks once which courses to organise (REQUIREMENTS §4.10 先问整理哪些课): the
+    current Canvas courses not decided yet, with what each has, none ticked."""
+    rows = conn.execute(
+        "SELECT c.id, c.name, c.code, (SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id) AS files "
+        f"FROM course c WHERE {_CURRENT} AND c.source != 'self' AND c.learn IS NULL ORDER BY c.code"
+    ).fetchall()
+    return {"ask": [dict(r) for r in rows]}
+
+
+def choose_learning(conn: sqlite3.Connection, chosen: list[int], asked: list[int]) -> dict[str, Any]:
+    """The student's answer: the chosen courses are organised now and later; the others asked about
+    are left alone (right-click "Build knowledge and questions" changes that any time)."""
+    from linja.learning import batches
+
+    for cid in asked:
+        conn.execute("UPDATE course SET learn = ? WHERE id = ?", (int(cid in chosen), cid))
+    for cid in chosen:
+        _course(conn, cid)
+        conn.execute("UPDATE course SET learn = 1 WHERE id = ?", (cid,))
+        batches.request(conn, cid, "user", [])
+    db.record_event(conn, "learning_chosen", chosen=len(chosen), asked=len(asked))
+    return learn_choice(conn)
+
+
+def set_learning(conn: sqlite3.Connection, course_id: int, learn: bool) -> dict[str, Any]:
+    _course(conn, course_id)
+    conn.execute("UPDATE course SET learn = ? WHERE id = ?", (int(learn), course_id))
+    db.record_event(conn, "learning_chosen", "course", course_id, learn=learn)
+    return {"id": course_id, "learn": learn}
+
+
+def _on_materials(conn: sqlite3.Connection) -> Callable[[int, list[int]], None]:
+    """An assignment needs some of its course's material (Main picked it for the Solver): those
+    files are organised even in a course the student did not choose, and Main says so in the
+    course chat (REQUIREMENTS §4.10, 2026-11-27). Only Main's picks: material that helps."""
+    from linja.i18n import t
+    from linja.learning import batches
+
+    def on(aid: int, file_ids: list[int]) -> None:
+        a = conn.execute("SELECT course_id, title FROM assignment WHERE id = ?", (aid,)).fetchone()
+        if a is None or not file_ids:
+            return
+        course = conn.execute("SELECT learn FROM course WHERE id = ?", (a["course_id"],)).fetchone()
+        if course is None or course["learn"] == 1:
+            return  # organised anyway
+        marks = ",".join("?" for _ in file_ids)
+        rows = conn.execute(
+            f"SELECT id, title FROM course_file WHERE id IN ({marks}) AND path IS NOT NULL AND learned_hash IS NULL",
+            tuple(file_ids),
+        ).fetchall()
+        if not rows:
+            return
+        # The table knows "assignment_distilled" as the reason for work an assignment brings.
+        batches.request(conn, int(a["course_id"]), "assignment_distilled", [int(r["id"]) for r in rows])
+        body = t("learn.forAssignment", title=a["title"], n=len(rows), names="、".join(r["title"] for r in rows[:5]))
+        conn.execute(
+            "INSERT INTO course_chat (course_id, speaker, kind, body, created_at) VALUES (?, 'main', 'plan', ?, ?)",
+            (a["course_id"], body[:MAX_CHAT_CHARS], db.utcnow()),
+        )
+        db.record_event(conn, "course_chat", "course", a["course_id"], speaker="main")
+
+    return on
 
 
 def _practice_call(fn: Callable[[], Any]) -> Any:

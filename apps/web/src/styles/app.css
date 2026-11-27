@@ -6093,3 +6093,40 @@ div.course-card.is-dragging {
 .more-toggle {
   align-self: flex-start;
 }
+
+/* The Coach on the Courses page (CoachDesk.tsx, REQUIREMENTS §4.10.3): a multiple-choice question,
+ * nothing ticked, then a line to say what the student wants. */
+.coach-desk {
+  margin-block: var(--space-4);
+}
+
+.coach-desk fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.coach-desk legend {
+  font-weight: 600;
+}
+
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.choice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-surface-2);
+}

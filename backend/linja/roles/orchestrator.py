@@ -231,6 +231,11 @@ def _name_key(name: str) -> str:
     return name.strip().casefold()
 
 
+def _loose(name: str) -> str:
+    """A name with case, spaces and punctuation gone: "Starter Code (v2).zip" ~ "starter_code_v2.zip"."""
+    return "".join(ch for ch in name.casefold() if ch.isalnum())
+
+
 def match_course_files(
     names: list[str], files: list[dict[str, object]]
 ) -> tuple[dict[str, dict[str, object]], list[str]]:
@@ -322,6 +327,7 @@ class Orchestrator:
         max_run_minutes: int = 0,
         coach: ChatBackend | None = None,
         on_distilled: Callable[[int, Path], None] | None = None,
+        on_materials: Callable[[int, list[int]], None] | None = None,
         student_context: Callable[[int], str] | None = None,
         fetch_library: Callable[[int], object] | None = None,
         on_finished: Callable[[int, int, str, str | None], None] | None = None,
@@ -339,6 +345,8 @@ class Orchestrator:
         self.coach = coach or chat
         # (assignment id, study notes path) -> None: feeds the course knowledge base.
         self.on_distilled = on_distilled
+        # (assignment id, course_file ids Main picked for the Solver) -> those get organised too
+        self.on_materials = on_materials
         # assignment id -> the student's profile and chat instructions (REQUIREMENTS §4.11, §4.12)
         self.student_context = student_context
         # course_file id -> downloads a listed library file on demand (REQUIREMENTS §4.9)
@@ -425,7 +433,15 @@ class Orchestrator:
                 record_event(self.conn, "referenced_file_failed", "run", run_id, error=type(err).__name__)
                 missing.append(name)
         inside = _archive_members(att)
+        still: list[str] = []
         for name in missing:
+            # Not under Files by that name: it may sit in a module, a page or another assignment's
+            # attachments, all in the course library (REQUIREMENTS §4.9.1, 2026-11-27).
+            got = self._from_library(run_id, aid, name, att)
+            fetched += got
+            if not got:
+                still.append(name)
+        for name in still:
             if _name_key(Path(name).name) in inside:
                 continue  # shipped inside a downloaded archive
             todos.add(
@@ -435,6 +451,41 @@ class Orchestrator:
                 dedupe=True,
             )
         return fetched
+
+    def _from_library(self, run_id: int, aid: int, name: str, att: Path) -> int:
+        """A file the assignment names, found anywhere in the course library by a close name (one
+        match only: a guess between two is not made). Downloaded if needed, copied next to the
+        assignment's attachments, and said in the run's record. Returns 1 when found."""
+        want = _loose(name)
+        if len(want) < 3:
+            return 0
+        row = self.conn.execute("SELECT a.course_id FROM assignment a WHERE a.id = ?", (aid,)).fetchone()
+        if row is None:
+            return 0
+        hits = [
+            r
+            for r in self.conn.execute(
+                "SELECT id, title, path FROM course_file WHERE course_id = ? AND kind IN ('file', 'assignment_file')",
+                (row["course_id"],),
+            )
+            if want in _loose(str(r["title"])) or _loose(Path(str(r["title"])).stem) == want
+        ]
+        if len(hits) != 1:
+            return 0
+        hit = hits[0]
+        if not hit["path"] and self.fetch_library is not None:
+            try:
+                self.fetch_library(int(hit["id"]))
+            except Exception as err:  # noqa: BLE001 - not found after all: the to-do says so
+                record_event(self.conn, "referenced_file_failed", "run", run_id, error=type(err).__name__)
+                return 0
+        path = self.conn.execute("SELECT path FROM course_file WHERE id = ?", (hit["id"],)).fetchone()["path"]
+        if not path or not Path(path).is_file():
+            return 0
+        att.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, att / Path(path).name)
+        record_event(self.conn, "referenced_file_fetched", "run", run_id, file_id=hit["id"], found_in="library")
+        return 1
 
     def _progress(self, aid: int, run_id: int, what: str, **details: Any) -> None:
         if self.on_progress is None:
@@ -935,7 +986,13 @@ class Orchestrator:
         work = self.scratch_root / self.work_name
         paths.safe_rmtree_within(work, self.scratch_root)
         shutil.copytree(adir / "source", work / "source")
-        self._fetch_library_files(run_id, [int(i) for i in analysis.relevant_materials if str(i).isdigit()])
+        picked = [int(i) for i in analysis.relevant_materials if str(i).isdigit()]
+        self._fetch_library_files(run_id, picked)
+        if self.on_materials is not None and picked:
+            try:
+                self.on_materials(aid, picked)
+            except Exception as err:  # noqa: BLE001 - organising is extra; the run goes on
+                record_event(self.conn, "learning_request_failed", "run", run_id, error=str(err)[:200])
         # The assignment folder sits inside its course folder (ARCHITECTURE §10).
         materials = copy_materials(adir.parent, analysis.relevant_materials, work / "materials")
         if materials:

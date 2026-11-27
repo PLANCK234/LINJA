@@ -85,8 +85,8 @@ def create(conn: sqlite3.Connection, workspace: Path, name: str, goal: str = "")
         folder, n = user_folder(workspace, f"{name} ({n})"), n + 1
     cdir = workspace / "self" / f"{paths.slug(name)}-{external}"
     cur = conn.execute(
-        "INSERT INTO course (source, external_id, name, code, term, dir, goal, folder) VALUES (?, ?, ?, ?, '', ?, ?, "
-        "?)",
+        "INSERT INTO course (source, external_id, name, code, term, dir, goal, folder, learn) "
+        "VALUES (?, ?, ?, ?, '', ?, ?, ?, 1)",
         (SOURCE, external, name, name, str(cdir), goal.strip()[:500], str(folder)),
     )
     course_id = int(cur.lastrowid or 0)

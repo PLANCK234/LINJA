@@ -259,6 +259,7 @@
   "guide.builtin.switch": "换一只伙伴：右键我 → 换一只；或 伙伴 → 五只伙伴；或 设置 → 桌宠。每只的等级各自保留。",
   "guide.builtin.material": "资料放进课程文件夹：课程 → 这门课 → 你的资料 → 打开资料文件夹。PDF（扫描件也行）、课件、Word、笔记、代码和照片都可以；LINJA 每隔几分钟看一次，也可以点“现在整理”。",
   "home.did.noAi": "先说一件事：还没有接 AI，课还没法规划。设置 → AI 服务：登录 Codex 或粘贴一个 key，之后我会自己接着做。",
+  "learn.forAssignment": "为了把「{title}」做好，我先整理这门课里它用得上的 {n} 份资料：{names}。其余资料没有动；想整理整门课，右键课程 → 整理知识并出题。",
   "home.did.collect": "交给我了：课程「{name}」已经建好，Searcher 正在收集资料，收到的会陆续出现在课程里。",
   "home.did.adjust": "改好了：{what}。想改回来，可以在设置的“学习规则”里撤销。",
   "home.did.refused": "没改的：{why}。",

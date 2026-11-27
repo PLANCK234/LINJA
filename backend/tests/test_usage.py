@@ -244,7 +244,9 @@ def test_gates_stop_questions_but_not_work_let_in(ctx: services.Context) -> None
 
 def test_the_executor_waits_and_carries_on(ctx: services.Context, monkeypatch: pytest.MonkeyPatch) -> None:
     conn = ctx.connect()
-    conn.execute("INSERT INTO course (source, external_id, name, code, dir) VALUES ('local', '1', 'C', 'C', 'd')")
+    conn.execute(
+        "INSERT INTO course (source, external_id, name, code, dir, learn) VALUES ('local', '1', 'C', 'C', 'd', 1)"
+    )
     ran: list[int] = []
     monkeypatch.setattr(services, "run_learning_batch", lambda c, conn, bid: ran.append(bid))
 

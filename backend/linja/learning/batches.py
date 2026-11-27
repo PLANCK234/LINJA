@@ -97,9 +97,18 @@ def request(
     return int(cur.lastrowid or 0)
 
 
+# Work the student asked for, or an assignment needs, runs whatever the course's choice.
+ASKED_FOR = ("user", "assignment_distilled")
+
+
 def next_pending(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """The next batch to run: only for courses the student chose to organise (REQUIREMENTS §4.10
+    先问整理哪些课); a course not chosen keeps its batch waiting until it is."""
+    marks = ",".join("?" for _ in ASKED_FOR)
     row: sqlite3.Row | None = conn.execute(
-        "SELECT * FROM learning_batch WHERE status = 'pending' ORDER BY id LIMIT 1"
+        "SELECT b.* FROM learning_batch b JOIN course c ON c.id = b.course_id WHERE b.status = 'pending' "
+        f"AND (c.learn = 1 OR b.reason IN ({marks})) ORDER BY b.id LIMIT 1",
+        ASKED_FOR,
     ).fetchone()
     return row
 

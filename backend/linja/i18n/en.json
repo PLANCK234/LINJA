@@ -259,6 +259,7 @@
   "guide.builtin.switch": "To switch to another friend: right-click me > Someone else, or Companion > The five, or Settings > Desk pet. Each keeps its own level.",
   "guide.builtin.material": "Your material goes into the course's folder: Courses > the course > Your material > Open the material folder. PDFs (scans too), slides, Word, notes, code and photos all work; LINJA looks every few minutes, or click Sort it now.",
   "home.did.noAi": "One thing first: no AI is set up yet, so the lessons cannot be planned. Settings > AI services: sign in to Codex or paste a key, and I will carry on by myself.",
+  "learn.forAssignment": "To do “{title}” well, I am organising the {n} files of this course it draws on: {names}. The rest of the course stays as it is; to organise all of it, right-click the course > Build knowledge and questions.",
   "home.did.collect": "On it: the course “{name}” is made and the Searcher is collecting the material. It appears in the course as it arrives.",
   "home.did.adjust": "Changed: {what}. You can undo it in Settings > Learning rules.",
   "home.did.refused": "Not changed: {why}.",
