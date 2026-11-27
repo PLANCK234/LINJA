@@ -9,14 +9,19 @@ import { Feedback } from "./Feedback";
 import { dueClass } from "./Today";
 
 /* REQUIREMENTS §4.6.1 (2026-11-27): what still needs doing is shown; what is handed in, closed,
- * long overdue, offline or hidden by the student waits under "More assignments", each with why. */
+ * long overdue, offline or hidden by the student waits under "More assignments", each with why.
+ * Items without a due date (attendance, participation, notices posted as assignments) have their own
+ * group, closed until opened, so they do not bury what is due. */
 
 export function AssignmentsPage() {
   const [more, setMore] = useState(false);
+  const [undated, setUndated] = useState(false);
   const { data, error, authError, reload } = useData(() => api.assignments(true), []);
   const [menu, setMenu] = useState<{ a: AssignmentSummary; x: number; y: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const shown = data?.filter((a) => a.active !== false) ?? [];
+  const open = data?.filter((a) => a.active !== false) ?? [];
+  const shown = open.filter((a) => a.due_at);
+  const noDue = open.filter((a) => !a.due_at);
   const rest = data?.filter((a) => a.active === false) ?? [];
   const list = useFlip<HTMLDivElement>(shown.map((a) => a.id).join());
   const close = useCallback(() => setMenu(null), []);
@@ -62,11 +67,26 @@ export function AssignmentsPage() {
         <h1>{t("assignments.title")}</h1>
         {note && <span className="muted small" role="status">{note}</span>}
       </div>
-      {shown.length === 0 ? (
+      {open.length === 0 ? (
         <p className="muted section">{t("assignments.empty")}</p>
       ) : (
-        <div className="group section flip-list" ref={list}>
-          {shown.map(row)}
+        shown.length > 0 && (
+          <div className="group section flip-list" ref={list}>
+            {shown.map(row)}
+          </div>
+        )
+      )}
+      {noDue.length > 0 && (
+        <div className="section stack stack-tight">
+          <button className="button more-toggle" type="button" aria-expanded={undated} onClick={() => setUndated((u) => !u)}>
+            <span aria-hidden="true">{undated ? "▾" : "▸"}</span> {t("assignments.noDue", { n: noDue.length })}
+          </button>
+          {undated && (
+            <>
+              <p className="muted small">{t("assignments.noDueHint")}</p>
+              <div className="group">{noDue.map(row)}</div>
+            </>
+          )}
         </div>
       )}
       {rest.length > 0 && (

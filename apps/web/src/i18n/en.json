@@ -182,6 +182,8 @@
   "assignments.inactive": "Not shown",
   "assignments.more": "More assignments ({n})",
   "assignments.moreHint": "Not shown above: already handed in, closed, more than a week overdue, offline, or hidden by you. Right-click one to show it again.",
+  "assignments.noDue": "Without a due date ({n})",
+  "assignments.noDueHint": "Attendance, participation and notices posted as assignments usually have no due date. Right-click one you do not need to hide it.",
   "assignments.status.missing": "Missing",
   "assignments.status.submitted": "Handed in",
   "assignments.status.graded": "Graded",

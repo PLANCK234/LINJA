@@ -74,13 +74,15 @@ def test_the_plan_is_told_the_stage_and_returns_the_stressed_topics() -> None:
 
             seen.append(prompt)
             data = {"order": [], "skip": [], "focus": [], "question_scale": 1, "supplements": [], "exams": [],
-                    "report": "", "emphasis": [{"topic": "Separation of variables", "evidence": "sample exam Q1-Q3"}]}  # fmt: skip
+                    "report": "", "emphasis": [{"topic": "Separation of variables", "evidence": "sample exam Q1-Q3"}],
+                    "stage": {"stage": "exam_soon", "why": "the announcement says the final is in two weeks"}}  # fmt: skip
             return ChatResult("", data)
 
     ctx = [("Where the student is in the term", "Stage: exam_soon\nNext exam: Final on 2026-12-11, in 14 days")]
     got, _ = main_role.plan_learning(Main(), "PDE", [{"key": "f1", "title": "Lecture 9", "category": "slides",
                                                       "chars": 900, "new": True, "lecture": 9}], ctx, False, "English")  # fmt: skip
     assert "exam_soon" in seen[0] and "lecture 9" in seen[0] and "Never skip sample exams" in seen[0]
+    assert "can be wrong" in seen[0] and "decide yourself" in seen[0], "the dates are only a guess for Main"
     note = batches.emphasis_note(got["emphasis"])
     assert "Separation of variables" in note and "importance 3" in note
     assert batches.emphasis_note([]) == ""

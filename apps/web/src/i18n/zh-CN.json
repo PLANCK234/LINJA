@@ -182,6 +182,8 @@
   "assignments.inactive": "不显示",
   "assignments.more": "更多作业（{n}）",
   "assignments.moreHint": "上面没显示的：已经交了、已关闭、截止超过一周、线下交，或你自己隐藏的。右键可以重新显示。",
+  "assignments.noDue": "没有截止时间（{n}）",
+  "assignments.noDueHint": "出勤、综合表现、以作业形式发的通知，通常都没有截止时间。不需要的可以右键隐藏。",
   "assignments.status.missing": "缺交",
   "assignments.status.submitted": "已提交",
   "assignments.status.graded": "已批改",

@@ -3,7 +3,8 @@
 Someone who installs LINJA in week 12 does not need lecture 1 first; someone two weeks before the
 final needs the final's material. Code reads the dates Canvas gives (the course's start, the
 exams LINJA knows, the spread of due dates) and the day the student began with LINJA, and says
-which stage it is; Main's learning plan orders the material from it (roles/main.py PLAN_TASK)."""
+which stage it seems to be. It is a guess from dates only: Main reads it beside the announcements,
+the syllabus and the assignments and decides the stage itself (roles/main.py PLAN_TASK, "stage")."""
 
 from __future__ import annotations
 

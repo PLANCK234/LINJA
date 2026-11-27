@@ -1457,7 +1457,8 @@ def _learning_planner(ctx: Context, conn: sqlite3.Connection, cfg: cfgmod.Config
         from linja.learning import batches as _batches
         from linja.learning import phase as _phase
 
-        context.append(("Where the student is in the term", _phase.judge(conn, cid).facts()))
+        # Only a guess from dates; Main decides the stage itself from everything it reads (soft judgement).
+        context.append(("LINJA's guess of the stage (from dates only; may be wrong)", _phase.judge(conn, cid).facts()))
         earlier = _batches.last_emphasis(conn, cid)
         if earlier:
             context.append(

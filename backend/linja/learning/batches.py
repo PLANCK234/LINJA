@@ -357,6 +357,7 @@ def _apply_plan(
     for e in got.get("exams") or []:
         if isinstance(e, dict):
             add_exam(conn, int(course["id"]), str(e.get("title") or ""), str(e.get("date") or ""), "main")
+    stage = got.get("stage") if isinstance(got.get("stage"), dict) else {}
     record_event(
         conn,
         "learning_planned",
@@ -366,6 +367,7 @@ def _apply_plan(
         skipped=len(skip),
         scale=scale,
         supplements=len(supplements),
+        stage=str(stage.get("stage") or "")[:20],
     )
     for p in material:
         if p.fid is not None and _key(p, material.index(p)) in skip:
