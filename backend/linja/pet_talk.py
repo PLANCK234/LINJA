@@ -8,6 +8,7 @@ so plainly instead of inventing anything."""
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -18,8 +19,10 @@ from linja.backends import BackendError, ChatBackend
 from linja.core import petctx, todos
 from linja.core.db import record_event, utcnow
 from linja.core.states import IN_PROGRESS
-from linja.i18n import language, language_name
+from linja.i18n import language, language_name, t
 from linja.packs.loader import data_block
+
+log = logging.getLogger(__name__)
 
 # What the pet may do while talking (petLife.ts cues) and where it may send the student.
 MOTIONS = {
@@ -42,15 +45,33 @@ SCHEMA: dict[str, Any] = {
     },
 }
 HISTORY = 12  # turns the pet remembers in a chat
-# What the pet tells someone who asks what LINJA is for (REQUIREMENTS §1, §8.1).
-ABOUT = (
-    "LINJA is a study system run by agents. Tell it what you want to learn, or put your material (books, slides, "
-    "notes) into a course's folder: Main organises it, the Coach cuts it into lessons of about 40 minutes with a "
-    "brief, knowledge points and exercises, the Searcher can collect free public material from the web, and the "
-    "Translator translates. You practise question by question; mistakes come back for review; knowledge points you "
-    "already know can be skipped. For Canvas students there is also an assignment helper (the Solver). The student "
-    "can start a course right here by saying what they want to learn."
+
+
+# What the pet knows about LINJA itself (REQUIREMENTS §8.1 Main 了解 LINJA 的每一处): what it can do, how to
+# start, which page and button does what, and what to do when something goes wrong.
+def guide() -> str:
+    return prompts._read("main/guide.md")
+
+
+# Without an AI the student must not be stuck on the first questions (REQUIREMENTS §8.1): a few are
+# answered from LINJA's own words. Matched loosely; anything else says plainly that no AI answered.
+_BUILTIN = (
+    ("hide", ("hide", "隐藏", "藏起来", "不显示", "关掉桌宠", "关闭桌宠")),
+    ("switch", ("switch", "another pet", "someone else", "换一只", "换伙伴", "切换", "换桌宠")),
+    ("ai", ("api key", "apikey", " key", "codex", "接 ai", "接ai", "登录", "模型", "set up an ai", "connect an ai")),
+    ("material", ("material", "upload", "pdf", "folder", "资料", "文件夹", "上传", "放哪")),
+    ("what", ("what can", "how do i start", "how to start", "how to use", "能做什么", "怎么开始", "怎么用", "干什么")),
 )
+
+
+def builtin_answer(text: str) -> str | None:
+    low = f" {text.lower()} "
+    for key, words in _BUILTIN:
+        if any(w in low for w in words):
+            return f"{t('guide.builtin.note')}\n\n{t(f'guide.builtin.{key}')}"
+    return None
+
+
 REMARKS_EVERY = timedelta(hours=3)
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -72,7 +93,7 @@ def facts(conn: sqlite3.Connection, now: datetime | None = None) -> list[tuple[s
     local = now.astimezone()
     out: list[tuple[str, str]] = [
         ("Now", local.strftime("%A %Y-%m-%d %H:%M (local time)")),
-        ("What LINJA can do", ABOUT),
+        ("How to use LINJA", guide()),
     ]
     own = conn.execute(
         "SELECT c.name, (SELECT COUNT(*) FROM learning_unit u WHERE u.course_id = c.id) AS lessons, "
@@ -108,6 +129,7 @@ def facts(conn: sqlite3.Connection, now: datetime | None = None) -> list[tuple[s
     working = conn.execute(
         f"SELECT title FROM assignment WHERE state IN ({marks}) LIMIT 3", tuple(IN_PROGRESS)
     ).fetchall()
+    out.append(("Problems LINJA knows of", "\n".join(_problems(conn)) or "(none)"))
     out.append(("Being worked on by the agents", "\n".join(f"- {r['title']}" for r in working) or "(nothing)"))
     s = practice.summary(conn, now)
     answered = conn.execute(
@@ -136,6 +158,20 @@ def facts(conn: sqlite3.Connection, now: datetime | None = None) -> list[tuple[s
         )
     )
     return out
+
+
+def _problems(conn: sqlite3.Connection) -> list[str]:
+    """What went wrong that the student may ask about: files that could not be read, and why."""
+    from linja.selfcourse import scanread
+
+    out = []
+    for c in conn.execute("SELECT id, name FROM course WHERE hidden = 0 AND source = 'self'").fetchall():
+        for r in scanread.progress(conn, int(c["id"])):
+            if r["stopped"]:
+                out.append(f"- {c['name']}: {r['title']} — reading stopped ({r['stopped']})")
+            elif not r["finished"]:
+                out.append(f"- {c['name']}: {r['title']} — scanned, AI reading {r['done']}/{r['total']} pages")
+    return out[:8]
 
 
 def _ask(chat: ChatBackend, conn: sqlite3.Connection, task: str, talk: list[tuple[str, str]]) -> dict[str, str]:
@@ -167,7 +203,7 @@ def _ask(chat: ChatBackend, conn: sqlite3.Connection, task: str, talk: list[tupl
     if not reply:
         raise BackendError("empty reply")
     return {
-        "reply": reply[:600],
+        "reply": reply[:2000],  # step-by-step answers to "how do I" are longer than a remark
         "motion": data.get("motion") if data.get("motion") in MOTIONS else "happy",
         "page": data.get("page") if data.get("page") in PAGES else "none",
     }
@@ -222,7 +258,7 @@ def say_now(conn: sqlite3.Connection, text: str, reply: str, page: str = "none")
     conn.execute(
         "INSERT INTO pet_chat (pet, speaker, body, motion, page, status, created_at) "
         "VALUES (cur_pet(), 'pet', ?, 'cheer', ?, 'done', ?)",
-        (reply[:1000], page if page in PAGES else "none", now),
+        (reply[:2000], page if page in PAGES else "none", now),
     )
     record_event(conn, "pet_chat", pet=petctx.name())
 
@@ -243,6 +279,17 @@ def answer(conn: sqlite3.Connection, reply_id: int, chat: Callable[[], ChatBacke
     try:
         said = _ask(chat(), conn, task, talk)
     except Exception as err:  # noqa: BLE001 - the student sees that it failed, and why; nothing is made up
+        last = next((text for who, text in reversed(talk) if who == "user"), "")
+        own = builtin_answer(last)
+        if own is not None:
+            # A question LINJA can answer itself: answered, and the failure is in the log.
+            log.info("no AI answered the pet (%s); built-in answer given", type(err).__name__)
+            conn.execute(
+                "UPDATE pet_chat SET status = 'done', body = ?, motion = ?, page = ? WHERE id = ?",
+                (own, "nod", "none", reply_id),
+            )
+            record_event(conn, "pet_chat", pet=petctx.name())
+            return
         conn.execute(
             "UPDATE pet_chat SET status = 'failed', body = ? WHERE id = ?",
             (f"{type(err).__name__}: {err}"[:300], reply_id),

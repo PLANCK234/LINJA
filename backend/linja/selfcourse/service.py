@@ -14,7 +14,7 @@ from linja.backends.openai_compat import SearchUnavailable
 from linja.core.db import record_event
 from linja.i18n import default_language, language_name, t
 from linja.learning import skips
-from linja.selfcourse import SelfCourseError, collect, create, is_self, lessons, overview, plan, scan, view
+from linja.selfcourse import SelfCourseError, collect, create, folders, is_self, lessons, overview, plan, scan, view
 
 log = logging.getLogger(__name__)
 
@@ -314,9 +314,15 @@ def home_say(ctx: services.Context, conn: sqlite3.Connection, text: str) -> dict
     if out.get("reply"):
         done = out["reply"]
     elif out.get("course_id"):
+        # REQUIREMENTS §8.1 “我想学某某”: where it is, where the material goes, the Coach's questions,
+        # and whether to collect from the web; a missing AI is said with what to click.
         course = _course(conn, int(out["course_id"]))
-        key = "home.did.collect" if req["intent"] == "collect" else "home.did.course"
-        done = t(key, name=course["name"])
+        if req["intent"] == "collect":
+            done = t("home.did.collect", name=course["name"])
+        else:
+            done = t("home.did.course", name=course["name"], path=str(folders(course)["materials"]))
+        if not services.ai_ready(ctx):
+            done += "\n\n" + t("home.did.noAi")
     elif out.get("adjusted") or out.get("refused"):
         done = t(
             "home.did.adjust", what="; ".join(f"{a['key']} = {a['value']}" for a in out.get("adjusted", [])) or "-"
@@ -366,8 +372,12 @@ def say(ctx: services.Context, conn: sqlite3.Connection, text: str, course_id: i
         plan_say(ctx, conn, made["id"], text)
     elif req.intent == "collect":
         if course is None or not is_self(course):
-            made = new_course(ctx, conn, req.topic or text[:60], "")
-            course_id = made["id"]
+            # "Collect material for PDE" right after making the PDE course goes into that course.
+            known = _course_named(conn, req.topic)
+            if known is not None:
+                course_id = int(known["id"])
+            else:
+                course_id = new_course(ctx, conn, req.topic or text[:60], "")["id"]
             out["course_id"] = course_id
         else:
             course_id = int(course["id"])
@@ -378,6 +388,16 @@ def say(ctx: services.Context, conn: sqlite3.Connection, text: str, course_id: i
         done, refused = params.adjust(conn, req.adjust)
         out["adjusted"], out["refused"] = done, refused
     return out
+
+
+def _course_named(conn: sqlite3.Connection, topic: str) -> sqlite3.Row | None:
+    """The student's own course the words are about: its name in them, or them in its name; with
+    no words, the newest one."""
+    rows = [r for r in conn.execute("SELECT * FROM course WHERE source = 'self' AND hidden = 0 ORDER BY id DESC")]
+    words = topic.strip().lower()
+    if not words:
+        return rows[0] if rows else None
+    return next((r for r in rows if r["name"].lower() in words or words in r["name"].lower()), None)
 
 
 def _skip_by_words(conn: sqlite3.Connection, course_id: int, topic: str, why: str) -> list[dict[str, Any]]:

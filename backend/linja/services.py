@@ -140,6 +140,26 @@ class Context:
         return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s, search=searching)
 
 
+def ai_ready(ctx: Context, role: str = "main") -> bool:
+    """A quick look, no call: the AI this role uses is there (Codex found, a key stored, or an
+    address for a model of one's own). Used to tell the student at once what is missing."""
+    if ctx.backend_factory is not None:
+        return True
+    cfg = ctx.load_config()
+    kind, _ = cfg.backend.for_role(role)
+    if kind == "codex":
+        from linja.backends.cli_codex import find_codex
+
+        return find_codex() is not None
+    provider = cfg.backend.api.get(kind)
+    if kind in cfgmod.KEY_OPTIONAL:
+        return bool(provider and provider.base_url)
+    try:
+        return secrets.get(api_key_name(kind)) is not None
+    except secrets.SecretError:
+        return False
+
+
 def api_key_name(kind: str) -> str:
     return f"ai:{kind}"
 
