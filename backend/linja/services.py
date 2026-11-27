@@ -133,11 +133,12 @@ class Context:
         if self.backend_factory is not None:
             return self.backend_factory(cfg, self.scratch)
         kind, model = cfg.backend.for_role(role or "")
+        effort = cfg.backend.effort_for(role or "")
         if kind in cfgmod.API_KINDS:
-            return api_backend(cfg, kind, model, search=searching)
+            return api_backend(cfg, kind, model, search=searching, effort=effort)
         if kind != "codex":
             raise ValueError(f"backend '{kind}' is not available")
-        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s, search=searching)
+        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s, search=searching, effort=effort)
 
 
 def ai_ready(ctx: Context, role: str = "main") -> bool:
@@ -164,7 +165,7 @@ def api_key_name(kind: str) -> str:
     return f"ai:{kind}"
 
 
-def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None, search: bool = False) -> Any:
+def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None, search: bool = False, effort: str = "") -> Any:
     """DeepSeek, Doubao or another OpenAI-compatible API (docs/spikes/openai-compat.local.md).
     The key is read from the keychain when a call is made."""
     from linja.backends.openai_compat import OpenAICompatBackend, Provider
@@ -177,7 +178,12 @@ def api_backend(cfg: cfgmod.Config, kind: str, model: str | None = None, search:
         kind, p.base_url, chosen, p.max_tokens, p.json_mode, p.token_param, p.search, kind in cfgmod.KEY_OPTIONAL
     )
     return OpenAICompatBackend(
-        provider, lambda: secrets.get(api_key_name(kind)), chosen, cfg.backend.chat_timeout_s, search=search
+        provider,
+        lambda: secrets.get(api_key_name(kind)),
+        chosen,
+        cfg.backend.chat_timeout_s,
+        search=search,
+        effort=effort,
     )
 
 
@@ -412,10 +418,14 @@ def _is_fixed_drive(anchor: str) -> bool:
 def storage_choices() -> list[dict[str, Any]]:
     """Where the course files may go: the home folder, and on Windows every other drive.
     The free space is what the student decides by."""
-    places = [Path.home() / "LINJA"]
+    places = [cfgmod.default_workspace()]
+    if Path.home() / "LINJA" not in places:
+        places.append(Path.home() / "LINJA")
     if os.name == "nt":
         home = Path.home().drive.upper()
-        places += [Path(f"{d}:\\LINJA") for d in "CDEFGHIJKLMNOPQRSTUVWXYZ" if f"{d}:" != home]
+        places += [
+            p for d in "CDEFGHIJKLMNOPQRSTUVWXYZ" if f"{d}:" != home and (p := Path(f"{d}:\\LINJA")) not in places
+        ]
     out = []
     for p in places:
         if os.name == "nt" and p.drive.upper() != Path.home().drive.upper() and not _is_fixed_drive(p.anchor):
@@ -655,6 +665,11 @@ EDITABLE = {
     "backend.roles.translator.model": ("backend.roles.translator.model", None),
     "backend.roles.searcher.kind": ("backend.roles.searcher.kind", None),
     "backend.roles.searcher.model": ("backend.roles.searcher.model", None),
+    "backend.roles.main.effort": ("backend.roles.main.effort", None),
+    "backend.roles.solver.effort": ("backend.roles.solver.effort", None),
+    "backend.roles.coach.effort": ("backend.roles.coach.effort", None),
+    "backend.roles.translator.effort": ("backend.roles.translator.effort", None),
+    "backend.roles.searcher.effort": ("backend.roles.searcher.effort", None),
     "canvas.base_url": ("canvas.base_url", None),
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
@@ -726,6 +741,7 @@ def _role_view(cfg: cfgmod.Config, role: str) -> dict[str, Any]:
     return {
         "kind": chosen.kind,
         "model": chosen.model,
+        "effort": chosen.effort,
         "effective_kind": kind,
         "effective_model": model or (cfgmod.recommended_model(kind) if kind in cfgmod.API_KINDS else None),
         "auto": chosen.auto,
@@ -1162,13 +1178,40 @@ def backends(ctx: Context, assign: bool = True) -> list[dict[str, Any]]:
 
 
 def _assign_roles(ctx: Context, found: list[dict[str, Any]] | None = None) -> dict[str, str]:
-    from linja import ai_roles
+    from linja import ai_models, ai_roles
 
     try:
-        return ai_roles.ensure(ctx, found)
+        changed = ai_roles.ensure(ctx, found)
+        ready = ai_roles.ready_kinds(found if found is not None else backends(ctx, assign=False))
     except Exception:  # the roles stay as they were; the page still loads
         log.exception("could not give the roles an AI")
         return {}
+    # Services whose models were not tried yet: try them and set up the roles, in the background.
+    known = ai_models.load(ctx.data_dir)
+    if any(k not in known for k in ready) and ctx.backend_factory is None:
+        _once(ctx, "models-setup", lambda c: ai_models.set_up(ctx, ready))
+    return changed
+
+
+def models_view(ctx: Context) -> dict[str, Any]:
+    """The models each connected service offers this account, tried (REQUIREMENTS §7 模型是选择题)."""
+    from linja import ai_models
+
+    return {"services": ai_models.load(ctx.data_dir), "testing": "models-setup" in _BUSY}
+
+
+def models_setup(ctx: Context, force: bool) -> dict[str, Any]:
+    """ "Try the models again and use the recommended setup": the roles LINJA chooses follow it."""
+    from linja import ai_models, ai_roles
+
+    ready = ai_roles.ready_kinds(backends(ctx, assign=False))
+    if force:
+        cfg = ctx.load_config()
+        for role in cfg.backend.roles.values():
+            role.auto = True  # asked for the recommendation: every role takes it
+        ctx.save_config(cfg)
+    _once(ctx, "models-setup", lambda c: ai_models.set_up(ctx, ready, force=force))
+    return models_view(ctx)
 
 
 # Where model servers listen by default: Ollama (docs.ollama.com) and LM Studio (lmstudio.ai docs).

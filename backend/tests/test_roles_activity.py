@@ -118,6 +118,7 @@ def test_role_choices_fall_back_and_round_trip(client: TestClient, ctx: services
     assert roles["solver"] == {
         "kind": "",
         "model": "",
+        "effort": "",
         "effective_kind": "codex",
         "effective_model": None,
         "auto": False,

@@ -1,7 +1,7 @@
 import { CheckUp } from "../components/CheckUp";
 import { LearningRules } from "../components/LearningRules";
 import { useEffect, useState } from "react";
-import { api, inShell, ROLES, type BackendInfo, type LocalServer, type Role, type Settings } from "../api";
+import { api, inShell, ROLES, type BackendInfo, type LocalServer, type Settings } from "../api";
 import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { CanvasUrlField } from "../components/CanvasUrlField";
@@ -256,61 +256,114 @@ function GeneralSection({ s, reload }: { s: Settings; reload: () => void }) {
   );
 }
 
-/** "AI 分工" (REQUIREMENTS §7, DESIGN 设置): which AI each of the four roles uses.
- * Empty fields follow the general model. Only Codex has an adapter so far. */
+/** "AI 分工" (REQUIREMENTS §7 模型是选择题, DESIGN 设置): for each role, a service, a model and how hard
+ * it thinks, all chosen from lists. The models are the ones LINJA tried on this account and that
+ * answered; "Recommended setup" tries them again and lets Main pick a cheap setup that does the job. */
+// A level Codex adds later is shown by its own name until it has words of ours.
+const level = (x: string) => (t(`roles.effortLevel.${x}`) === `roles.effortLevel.${x}` ? x : t(`roles.effortLevel.${x}`));
+
 function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
   const backends = useData(api.backends, []);
-  const [models, setModels] = useState<Record<Role, string>>(
-    () => Object.fromEntries(ROLES.map((r) => [r, s.backend.roles[r]?.model ?? ""])) as Record<Role, string>,
-  );
+  const tried = useData(api.models, []);
   const [note, setNote] = useState<string | null>(null);
+  const testing = tried.data?.testing ?? false;
+  useEffect(() => {
+    if (!testing) return undefined;
+    const timer = window.setInterval(() => {
+      tried.reload();
+      reload();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [testing, tried, reload]);
   // A role can use the CLI agent when it is installed and any API service that has a key.
   const kinds = (backends.data ?? []).filter((b) => (b.api ? b.logged_in : b.installed)).map((b) => b.name);
-  const save = () =>
+  const fail = (e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+  const change = (changes: Record<string, unknown>) =>
     void api
-      .updateSettings(Object.fromEntries(ROLES.map((r) => [`backend.roles.${r}.model`, models[r]])))
+      .updateSettings(changes)
       .then(() => {
         setNote(t("settings.saved"));
         reload();
       })
-      .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
+      .catch(fail);
+  const working = (kind: string) => (tried.data?.services[kind]?.models ?? []).filter((m) => m.ok);
+  const recommended = () =>
+    void api.modelsSetup(true).then(() => {
+      setNote(t("roles.testing"));
+      tried.reload();
+    }, fail);
   return (
     <section className="section" aria-labelledby="roles">
       <h2 id="roles">{t("roles.title")}</h2>
       <p className="muted">{t("roles.intro")}</p>
+      <div className="card-row">
+        <button className="button button-primary" type="button" disabled={testing || kinds.length === 0} onClick={recommended}>
+          {testing ? t("roles.testing") : t("roles.recommended")}
+        </button>
+        <span className="muted small">{t("roles.recommendedHint")}</span>
+      </div>
       <div className="group">
         {ROLES.map((r) => {
           const choice = s.backend.roles[r];
+          const kind = choice?.effective_kind ?? "codex";
+          const models = working(kind);
+          const current = choice?.model || "";
+          const shownModels = current && !models.some((m) => m.id === current) ? [{ id: current, about: "", efforts: [], ok: true, error: "" }, ...models] : models;
+          const efforts = shownModels.find((m) => m.id === (current || choice?.effective_model))?.efforts ?? [];
           return (
             <div key={r} className="row">
               <div className="role-row row-main">
                 <span className="stack stack-tight">
-                  <strong>{t(`role.${r}`)}</strong>
+                  <strong>
+                    {t(`role.${r}`)} {choice?.auto && <span className="muted small">· {t("roles.auto")}</span>}
+                  </strong>
                   <span className="muted small">{t(`roles.duty.${r}`)}</span>
                   {r === "solver" && <span className="muted small">{t("roles.solverNote")}</span>}
                 </span>
                 <select
                   className="input"
                   aria-label={t("roles.backend", { role: t(`role.${r}`) })}
-                  title={choice?.auto ? t("roles.auto") : undefined}
-                  value={choice?.effective_kind ?? "codex"}
+                  value={kind}
                   disabled={kinds.length < 1}
-                  onChange={(e) => void api.updateSettings({ [`backend.roles.${r}.kind`]: e.target.value }).then(reload)}
+                  onChange={(e) => change({ [`backend.roles.${r}.kind`]: e.target.value, [`backend.roles.${r}.model`]: "", [`backend.roles.${r}.effort`]: "" })}
                 >
-                  {[...new Set([choice?.effective_kind ?? "codex", ...kinds])].map((k) => (
+                  {[...new Set([kind, ...kinds])].map((k) => (
                     <option key={k} value={k}>
                       {t(`ai.kind.${k}`)}
                     </option>
                   ))}
                 </select>
-                <input
+                <select
                   className="input"
                   aria-label={t("roles.model", { role: t(`role.${r}`) })}
-                  placeholder={s.backend.model || t("roles.defaultModel")}
-                  value={models[r]}
-                  onChange={(e) => setModels({ ...models, [r]: e.target.value })}
-                />
+                  value={current}
+                  onChange={(e) => change({ [`backend.roles.${r}.model`]: e.target.value, [`backend.roles.${r}.effort`]: "" })}
+                >
+                  <option value="">{choice?.effective_model ? t("roles.defaultIs", { model: choice.effective_model }) : t("roles.defaultModel")}</option>
+                  {shownModels.map((m) => (
+                    <option key={m.id} value={m.id} title={m.about}>
+                      {m.id}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="input"
+                  aria-label={t("roles.effort", { role: t(`role.${r}`) })}
+                  value={choice?.effort ?? ""}
+                  disabled={efforts.length === 0}
+                  onChange={(e) => change({ [`backend.roles.${r}.effort`]: e.target.value })}
+                >
+                  <option value="">{t("roles.effortDefault")}</option>
+                  {efforts.map((x) => (
+                    <option key={x} value={x}>
+                      {level(x)}
+                    </option>
+                  ))}
+                </select>
               </div>
+              {kind && !testing && models.length === 0 && tried.data && !tried.data.services[kind] && (
+                <span className="muted small">{t("roles.notTried")}</span>
+              )}
             </div>
           );
         })}
@@ -325,14 +378,7 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
               className="input"
               aria-label={t("roles.parallel")}
               value={s.executor.parallel_runs}
-              onChange={(e) =>
-                void api
-                  .updateSettings({ "executor.parallel_runs": Number(e.target.value) })
-                  .then(reload)
-                  .catch((err: unknown) =>
-                    setNote(t("error.generic", { detail: err instanceof Error ? err.message : String(err) })),
-                  )
-              }
+              onChange={(e) => change({ "executor.parallel_runs": Number(e.target.value) })}
             >
               {[1, 2, 3, 4].map((n) => (
                 <option key={n} value={n}>
@@ -343,12 +389,11 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
           </div>
         </div>
       </div>
-      <div className="card-row">
-        <button className="button button-primary" type="button" onClick={save}>
-          {t("settings.save")}
-        </button>
-        {note && <span role="status">{note}</span>}
-      </div>
+      {note && (
+        <p className="small" role="status">
+          {note}
+        </p>
+      )}
     </section>
   );
 }

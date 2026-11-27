@@ -120,8 +120,11 @@ class OpenAICompatBackend:
         timeout_s: int = 600,
         transport: Transport = urllib_transport,
         search: bool = False,
+        effort: str = "",
     ) -> None:
         self.provider = provider
+        # OpenAI's reasoning_effort, sent only when chosen; dropped if a model refuses it.
+        self.effort = effort
         # The Searcher's backend searches the web where the provider can (REQUIREMENTS §4.1).
         self.search = search and bool(provider.search)
         self.name = provider.kind
@@ -147,8 +150,13 @@ class OpenAICompatBackend:
         if key:
             headers["Authorization"] = f"Bearer {key}"
         limit = {self.provider.token_param: self.provider.max_tokens}
-        body = json.dumps({"model": self.model, **limit, **payload}).encode()
+        extra = {"reasoning_effort": self.effort} if self.effort and self.provider.kind == "openai" else {}
+        body = json.dumps({"model": self.model, **limit, **extra, **payload}).encode()
         status, raw = self._transport(url, headers, body, float(self.timeout_s))
+        if extra and status == 400 and b"reasoning_effort" in raw:
+            self.effort = ""  # this model does not think in steps: ask again without it
+            body = json.dumps({"model": self.model, **limit, **payload}).encode()
+            status, raw = self._transport(url, headers, body, float(self.timeout_s))
         if searching and 400 <= status < 500:
             raise SearchUnavailable(
                 f"{self.name} refused the web search (HTTP {status}): {raw[:300].decode('utf-8', 'replace')}"

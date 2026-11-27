@@ -394,8 +394,13 @@ class CodexBackend:
         chat_timeout_s: int = 600,
         executable: str = "codex",
         search: bool = False,
+        effort: str = "",
+        swap: bool = True,
     ) -> None:
-        self.model = _SWAPPED.get(model or "", model)
+        # ``swap`` False: a refused model is reported, not replaced (testing which models work).
+        self.swap = swap
+        self.effort = effort
+        self.model = _SWAPPED.get(model or "", model) if swap else model
         self.search = search  # the Searcher's backend: web search on, everything else as for the others
         self.scratch_root = scratch_root
         self.chat_timeout_s = chat_timeout_s
@@ -412,6 +417,9 @@ class CodexBackend:
         cmd += ["-c", NETWORK_OFF, *trim_args(chat, search=self.search and chat), "-C", str(workdir)]
         if self.model:
             cmd += ["-m", self.model]
+        if self.effort and self.effort.isalpha():
+            # The same key as the user's config.toml, overridden for this call only.
+            cmd += ["-c", f'model_reasoning_effort="{self.effort}"']
         return cmd
 
     def _chat_slot(self) -> tuple[str, FileLock]:
@@ -430,7 +438,7 @@ class CodexBackend:
         the command line cannot use): try the next one Codex lists, and remember what worked."""
         from linja.usage import codex_models
 
-        if not _refused_model(error) or len(tried) >= 4:
+        if not self.swap or not _refused_model(error) or len(tried) >= 4:
             return False
         tried.append(self.model or "")
         nxt = next((m for m in codex_models(codex_home()) if m not in tried), None)

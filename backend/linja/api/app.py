@@ -790,6 +790,14 @@ def create_app(
         _call(lambda: services.request_revision(ctx, c, aid))
         return {"queued": aid}
 
+    @app.get("/api/backends/models", dependencies=[Auth])
+    def backend_models() -> dict[str, Any]:
+        return services.models_view(ctx)
+
+    @app.post("/api/backends/models/setup", status_code=202, dependencies=[Auth])
+    def backend_models_setup(body: FlagBody) -> dict[str, Any]:
+        return services.models_setup(ctx, body.value)
+
     @app.get("/api/backends/local/models", dependencies=[Auth])
     def local_models() -> dict[str, Any]:
         """Model servers on this computer (Ollama, LM Studio) and the models they have."""

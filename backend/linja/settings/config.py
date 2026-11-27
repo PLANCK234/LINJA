@@ -15,6 +15,33 @@ TriggerMode = Literal["ask", "manual"]  # "auto" needs the scheduler (M4); not o
 CONFIG_VERSION = 1
 
 
+MIN_FREE_FOR_COURSES = 5 * 1024**3  # bytes; a term of slides and books fits easily
+
+
+def default_workspace() -> Path:
+    """Where course files go when the student has not chosen (owner: keep the system drive free).
+    On Windows the first other local hard drive with room (D: usually), else the home folder.
+    With LINJA_HOME set (tests, servers) always the home folder."""
+    if os.name != "nt" or os.environ.get("LINJA_HOME"):
+        return Path.home() / "LINJA"
+    import ctypes
+    import shutil
+
+    system = (os.environ.get("SystemDrive") or "C:").upper()
+    for letter in "DEFGHIJKLMNOPQRSTUVWXYZ":
+        root = f"{letter}:\\"
+        if f"{letter}:" == system:
+            continue
+        try:
+            if ctypes.WinDLL("kernel32").GetDriveTypeW(ctypes.c_wchar_p(root)) != 3:  # DRIVE_FIXED
+                continue
+            if shutil.disk_usage(root).free >= MIN_FREE_FOR_COURSES:
+                return Path(f"{letter}:\\LINJA")
+        except OSError:
+            continue
+    return Path.home() / "LINJA"
+
+
 def data_dir() -> Path:
     """Per-user data directory for config, database and scratch space.
 
@@ -156,6 +183,8 @@ class RoleBackend:
     kind: str = ""
     model: str = ""
     auto: bool = False  # chosen by LINJA (ai_roles.py), not by the student
+    # How hard the model thinks (Codex: model_reasoning_effort; OpenAI: reasoning_effort); "" = its default.
+    effort: str = ""
 
 
 @dataclass
@@ -169,6 +198,10 @@ class BackendSettings:
     # Per-role choices (REQUIREMENTS §7, ARCHITECTURE §8); a missing role uses kind/model.
     roles: dict[str, RoleBackend] = field(default_factory=dict)
     api: dict[str, ApiProvider] = field(default_factory=default_providers)
+
+    def effort_for(self, role: str) -> str:
+        r = self.roles.get(role) or RoleBackend()
+        return r.effort
 
     def for_role(self, role: str) -> tuple[str, str | None]:
         """The (backend kind, model) a role actually uses."""
@@ -305,7 +338,7 @@ def _pet_settings(raw: dict[str, Any]) -> PetSettings:
 @dataclass
 class Config:
     version: int = CONFIG_VERSION
-    workspace: str = field(default_factory=lambda: str(Path.home() / "LINJA"))
+    workspace: str = field(default_factory=lambda: str(default_workspace()))
     trigger: TriggerMode = "ask"
     packs_dir: str = ""  # empty: the repository's packs/
     sync_interval_hours: float = 6.0  # ARCHITECTURE §11; 0 disables automatic sync
