@@ -108,7 +108,14 @@ class Context:
     def submission_target(self) -> Any:
         return self.target_factory() if self.target_factory is not None else None
 
-    def backend(self, cfg: cfgmod.Config, role: str | None = None, gate: bool = True, search: bool = True) -> Any:
+    def backend(
+        self,
+        cfg: cfgmod.Config,
+        role: str | None = None,
+        gate: bool = True,
+        search: bool = True,
+        timeout_s: int | None = None,
+    ) -> Any:
         """The AI backend for a role (REQUIREMENTS §7: roles may use different models),
         counted (ARCHITECTURE 8.1). ``gate`` False: work that was let in already (a run, a
         learning batch) is not cut off half-way by the student's limits."""
@@ -124,10 +131,19 @@ class Context:
                 conn.close()
 
         return usage.Metered(
-            self._raw_backend(cfg, role, search), self.connect, role or "main", kind, model, check if gate else None
+            self._raw_backend(cfg, role, search, timeout_s),
+            self.connect,
+            role or "main",
+            kind,
+            model,
+            check if gate else None,
         )
 
-    def _raw_backend(self, cfg: cfgmod.Config, role: str | None, search: bool = True) -> Any:
+    def _raw_backend(
+        self, cfg: cfgmod.Config, role: str | None, search: bool = True, timeout_s: int | None = None
+    ) -> Any:
+        """``timeout_s``: a shorter limit for a conversation (the pet), where waiting minutes is worse
+        than a clear "not now"."""
         """``search``: the Searcher searches the web where its backend can; False asks it without."""
         searching = search and role == "searcher"
         if self.backend_factory is not None:
@@ -135,10 +151,52 @@ class Context:
         kind, model = cfg.backend.for_role(role or "")
         effort = cfg.backend.effort_for(role or "")
         if kind in cfgmod.API_KINDS:
-            return api_backend(cfg, kind, model, search=searching, effort=effort)
+            api = api_backend(cfg, kind, model, search=searching, effort=effort)
+            if timeout_s:
+                api.timeout_s = timeout_s
+            return api
         if kind != "codex":
             raise ValueError(f"backend '{kind}' is not available")
-        return CodexBackend(self.scratch, model, cfg.backend.chat_timeout_s, search=searching, effort=effort)
+        from linja import ai_models
+
+        if not model:
+            # Not the Codex default when this account refused it: the fastest model known to work.
+            model = ai_models.preferred_codex(self.data_dir, usage.codex_default_model())
+        return CodexBackend(
+            self.scratch,
+            model,
+            timeout_s or cfg.backend.chat_timeout_s,
+            search=searching,
+            effort=effort,
+            known=_CodexKnowledge(self.data_dir),
+        )
+
+
+class _CodexKnowledge:
+    """What calls learn about Codex models, kept in the data folder (ai_models.py)."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+
+    def good(self) -> list[str]:
+        from linja import ai_models
+
+        rows = ai_models.load(self.data_dir).get("codex", {}).get("models", [])
+        ok = sorted((m for m in rows if m.get("ok")), key=lambda m: float(m.get("seconds") or 999))
+        return [str(m["id"]) for m in ok]
+
+    def bad(self) -> set[str]:
+        from linja import ai_models
+
+        return ai_models.refused_codex(self.data_dir)
+
+    def note(self, model: str, ok: bool, error: str) -> None:
+        from linja import ai_models
+
+        try:
+            ai_models.note(self.data_dir, "codex", model, ok, error)
+        except OSError:
+            log.warning("could not keep what was learned about %s", model)
 
 
 def ai_ready(ctx: Context, role: str = "main") -> bool:
@@ -303,7 +361,7 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
     detail["todos"] = [todos.shown(r) for r in todos.open_todos(conn, aid)]
     detail["status"] = activity.status(a)
     detail["active"] = detail["status"] in activity.ACTIVE
-    detail["can_start"] = State(a["state"]) in STARTABLE and detail["active"]
+    detail["can_start"] = State(a["state"]) in STARTABLE and (detail["active"] or detail["status"] == "not_work")
     last = conn.execute(
         "SELECT id, status, trigger, updated_at FROM submission WHERE assignment_id = ? ORDER BY id DESC LIMIT 1",
         (aid,),
@@ -535,6 +593,11 @@ def _sync_locked(ctx: Context, conn: sqlite3.Connection, courses: set[str] | Non
         for course_id, file_ids in report.library_changed.items():
             batches.request(conn, course_id, "materials_changed", file_ids)
     sort_assignments(ctx)  # REQUIREMENTS §4.6.2: Main sorts what arrived, in the background
+    # Scanned slides and books in the courses the student chose: Main reads their pages.
+    from linja.selfcourse import service as self_service
+
+    for row in conn.execute("SELECT id FROM course WHERE source != 'self' AND learn = 1").fetchall():
+        self_service.read_scans(ctx, conn, int(row["id"]))
     return report
 
 
@@ -616,7 +679,8 @@ def start(ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False)
     if row is None:
         raise NotFound(f"assignment {aid}")
     why = activity.status(row)
-    if why not in activity.ACTIVE:
+    # Main's "not work to hand in" is advice: the student who starts it anyway decides.
+    if why not in activity.ACTIVE and why != "not_work":
         # Handed in already, closed, too late, offline or hidden: nothing for the Solver to do.
         raise Conflict(t(f"assignment.inactive.{why}"))
     if State(row["state"]) not in STARTABLE:
@@ -1200,6 +1264,16 @@ def models_view(ctx: Context) -> dict[str, Any]:
     return {"services": ai_models.load(ctx.data_dir), "testing": "models-setup" in _BUSY}
 
 
+def models_retest(ctx: Context) -> dict[str, Any]:
+    """ "Test again": try every model once more (the network may have been slow); the roles LINJA
+    chose follow the new results, the student's own choices stay."""
+    from linja import ai_models, ai_roles
+
+    ready = ai_roles.ready_kinds(backends(ctx, assign=False))
+    _once(ctx, "models-setup", lambda c: ai_models.set_up(ctx, ready, force=True))
+    return models_view(ctx)
+
+
 def models_setup(ctx: Context, force: bool) -> dict[str, Any]:
     """ "Try the models again and use the recommended setup": the roles LINJA chooses follow it."""
     from linja import ai_models, ai_roles
@@ -1543,6 +1617,18 @@ def _learning_planner(ctx: Context, conn: sqlite3.Connection, cfg: cfgmod.Config
             context.append(
                 ("Topics found stressed before", "\n".join(f"- {e.get('topic')}: {e.get('evidence')}" for e in earlier))
             )
+        # Exams the teacher posted as assignments, with their scope as Main read it (§4.6.2).
+        scopes = []
+        for r in conn.execute(
+            "SELECT title, sort_json FROM assignment WHERE course_id = ? AND sort_json IS NOT NULL", (cid,)
+        ):
+            v = assignment_sort.verdict(r) or {}
+            if v.get("exam_scope") or v.get("exam_date"):
+                scopes.append(
+                    f"- {r['title']} ({v.get('exam_date') or 'date not stated'}): {v.get('exam_scope') or '-'}"
+                )
+        if scopes:
+            context.append(("Exam notices and what they cover", "\n".join(scopes[:8])))
         due = conn.execute(
             "SELECT title, due_at FROM assignment WHERE course_id = ? AND due_at >= ? ORDER BY due_at LIMIT 6",
             (cid, db.utcnow()),

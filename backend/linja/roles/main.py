@@ -583,6 +583,7 @@ def plan_learning(
         f"{m['key']}: {m['title']} [{m['category']}, {m['chars']} characters, {'new' if m['new'] else 'changed'}"
         + (f", lecture {m['lecture']}" if m.get("lecture") else "")
         + "]"
+        + (f"\n    begins: {m['head']}" if m.get("head") else "")
         for m in materials
     )
     _, block = data_block([("Materials (key: title [category, size, status])", listing), *context])

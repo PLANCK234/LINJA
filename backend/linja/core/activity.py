@@ -35,7 +35,8 @@ def _get(row: Mapping[str, Any] | Any, key: str) -> Any:
 def status(row: Mapping[str, Any] | Any, now: datetime | None = None) -> str:
     """One word for what the assignment is now: "open", "missing" (past due, not handed in, within
     a week), or why LINJA leaves it alone: "submitted", "graded", "excused", "old_missing",
-    "closed", "offline", "hidden"."""
+    "closed", "offline", "hidden", "not_work" (Main read it as a notice, a grade, attendance:
+    REQUIREMENTS §4.6.2; nothing reminds of it, though the student may still start it)."""
     raw_types = _get(row, "submission_types")
     types = json.loads(raw_types) if isinstance(raw_types, str) else (raw_types or [])
     if _get(row, "hidden"):
@@ -47,6 +48,8 @@ def status(row: Mapping[str, Any] | Any, now: datetime | None = None) -> str:
         return "graded"
     if state in HANDED_IN or _get(row, "submitted_at"):
         return "submitted"
+    if _not_work(_get(row, "sort_json")):
+        return "not_work"
     if types and set(types) <= NO_ONLINE_SUBMISSION:
         return "offline"
     now_s = now_iso(now)
@@ -63,6 +66,16 @@ def status(row: Mapping[str, Any] | Any, now: datetime | None = None) -> str:
 ACTIVE = frozenset({"open", "missing"})
 
 
+def _not_work(raw: Any) -> bool:
+    if not raw:
+        return False
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return False
+    return isinstance(data, dict) and data.get("work") is False
+
+
 def is_active(
     due_at: str | None,
     lock_at: str | None,
@@ -73,7 +86,7 @@ def is_active(
     """``row``: the assignment's stored Canvas record (submission, hidden), when there is one."""
     base: dict[str, Any] = {"due_at": due_at, "lock_at": lock_at, "submission_types": submission_types}
     if row is not None:
-        for key in ("submission_state", "submitted_at", "excused", "hidden"):
+        for key in ("submission_state", "submitted_at", "excused", "hidden", "sort_json"):
             base[key] = _get(row, key)
     return status(base, now) in ACTIVE
 
@@ -88,6 +101,7 @@ def active_sql(alias: str = "a") -> str:
         f"((json_array_length({a}.submission_types) = 0 OR EXISTS ("
         f"SELECT 1 FROM json_each({a}.submission_types) WHERE json_each.value NOT IN ('none', 'on_paper'))) "
         f"AND {a}.hidden = 0 AND {a}.excused = 0 AND {a}.submitted_at IS NULL "
+        f"AND COALESCE(json_extract({a}.sort_json, '$.work'), 1) != 0 "
         f"AND COALESCE({a}.submission_state, '') NOT IN ('submitted', 'graded', 'pending_review') "
         f"AND EXISTS (SELECT 1 FROM (SELECT ? AS t) AS now_ WHERE ({a}.lock_at IS NULL OR {a}.lock_at > now_.t) "
         f"AND ({a}.due_at IS NULL OR {a}.due_at > {week_ago})))"

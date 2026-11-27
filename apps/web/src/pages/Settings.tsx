@@ -286,7 +286,12 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
         reload();
       })
       .catch(fail);
-  const working = (kind: string) => (tried.data?.services[kind]?.models ?? []).filter((m) => m.ok);
+  // Every model tried: the ones that answered (with how fast), the ones only slow or unreachable during
+  // the test (still selectable), and the ones the account refused (shown, not selectable).
+  const working = (kind: string) => tried.data?.services[kind]?.models ?? [];
+  const usableModel = (m: { ok: boolean; reason?: string }) => m.ok || m.reason === "timeout" || m.reason === "network";
+  const label = (m: { id: string; ok: boolean; reason?: string; seconds?: number }) =>
+    m.id + (m.ok && m.seconds ? ` · ${m.seconds}s` : "") + (!m.ok && m.reason ? ` · ${t(`roles.modelReason.${m.reason}`)}` : "");
   const recommended = () =>
     void api.modelsSetup(true).then(() => {
       setNote(t("roles.testing"));
@@ -299,6 +304,9 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
       <div className="card-row">
         <button className="button button-primary" type="button" disabled={testing || kinds.length === 0} onClick={recommended}>
           {testing ? t("roles.testing") : t("roles.recommended")}
+        </button>
+        <button className="button" type="button" disabled={testing || kinds.length === 0} onClick={() => void api.modelsTest().then(() => tried.reload(), fail)}>
+          {t("roles.retest")}
         </button>
         <span className="muted small">{t("roles.recommendedHint")}</span>
       </div>
@@ -341,8 +349,8 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
                 >
                   <option value="">{choice?.effective_model ? t("roles.defaultIs", { model: choice.effective_model }) : t("roles.defaultModel")}</option>
                   {shownModels.map((m) => (
-                    <option key={m.id} value={m.id} title={m.about}>
-                      {m.id}
+                    <option key={m.id} value={m.id} title={m.error || m.about} disabled={!usableModel(m) && m.id !== current}>
+                      {label(m)}
                     </option>
                   ))}
                 </select>

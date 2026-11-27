@@ -341,7 +341,7 @@ def home_say(ctx: services.Context, conn: sqlite3.Connection, text: str) -> dict
     services._once(
         ctx,
         f"pet-chat-{reply_id}",
-        lambda c: pet_talk.answer(c, reply_id, lambda: ctx.backend(cfg, "main"), pet=pet),
+        lambda c: pet_talk.answer(c, reply_id, lambda: ctx.backend(cfg, "main", timeout_s=pet_talk.TIMEOUT_S), pet=pet),
     )
     return out | {"reply_id": reply_id}
 

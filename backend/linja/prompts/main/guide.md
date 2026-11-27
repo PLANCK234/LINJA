@@ -71,8 +71,7 @@ Translator (translates ahead of time) and the Solver (helps with Canvas assignme
 
 ## The desk pet
 
-- Hide or show it: the switch under the pet on "Home | 首页"; or right-click the pet → "Hide from the desktop |
-  从桌面隐藏"; or the tray icon (bottom right of the taskbar on Windows, menu bar on macOS) → "Hide the pet |
+- Hide or show it: the switch under the pet on "Home | 首页"; or right-click the pet → "Hide the pet | 隐藏桌宠" (the last item); or the tray icon (bottom right of the taskbar on Windows, menu bar on macOS) → "Hide the pet |
   隐藏桌宠" / "Show the pet | 显示桌宠".
 - Switch to another pet: right-click the pet → "Someone else | 换一只", or "Companion | 伙伴" → "The five |
   五只伙伴", or "Settings | 设置" → "Desk pet | 桌宠". Each keeps its own level and things.

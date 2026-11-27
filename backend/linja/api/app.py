@@ -798,6 +798,10 @@ def create_app(
     def backend_models() -> dict[str, Any]:
         return services.models_view(ctx)
 
+    @app.post("/api/backends/models/test", status_code=202, dependencies=[Auth])
+    def backend_models_test() -> dict[str, Any]:
+        return services.models_retest(ctx)
+
     @app.post("/api/backends/models/setup", status_code=202, dependencies=[Auth])
     def backend_models_setup(body: FlagBody) -> dict[str, Any]:
         return services.models_setup(ctx, body.value)

@@ -134,37 +134,71 @@ def api_candidates(ctx: Any, kind: str) -> list[dict[str, Any]]:
 # ------------------------------------------------------------------ trying them
 
 
+TEST_TIMEOUT_S = 60  # "Reply OK" takes seconds; a model that needs a minute is no use for chat
+PARALLEL = 3  # models tried at once, so the survey is done before the student waits on it
+
+
+def reason(error: str) -> str:
+    """Why a model did not answer, in words the page shows: refused by the account, too slow, not
+    signed in, or something else."""
+    low = error.lower()
+    if any(k in low for k in ("model_not_found", "not supported", "accessible_catalog", "does not exist", "404")):
+        return "refused"
+    if any(k in low for k in ("error sending request", "connection", "stream disconnected", "dns", "network")):
+        return "network"  # the computer cannot reach the service: nothing is wrong with the model
+    if "timed out" in low or "timeout" in low:
+        return "timeout"
+    if any(k in low for k in ("401", "403", "not logged in", "api key", "unauthorized")):
+        return "auth"
+    return "error" if error else ""
+
+
 def _try(ctx: Any, kind: str, model: str) -> tuple[bool, str]:
     """One tiny call with this model; True when it answered."""
+    ok, error, _ = _timed_try(ctx, kind, model)
+    return ok, error
+
+
+def _timed_try(ctx: Any, kind: str, model: str) -> tuple[bool, str, float]:
     from linja import services
     from linja.backends import BackendError
     from linja.backends.cli_codex import CodexBackend
 
     cfg = ctx.load_config()
+    started = time.monotonic()
     try:
         if ctx.backend_factory is not None:
             backend = ctx.backend_factory(cfg, ctx.scratch)
         elif kind == "codex":
-            backend = CodexBackend(ctx.scratch, model, 120, effort="low", swap=False)
+            # Its own folders: the tests never hold up the student's chats.
+            backend = CodexBackend(ctx.scratch / "model-tests", model, TEST_TIMEOUT_S, effort="low", swap=False)
         else:
             backend = services.api_backend(cfg, kind, model)
+            backend.timeout_s = TEST_TIMEOUT_S
         backend.complete("Reply with the single word OK.")
     except (BackendError, ValueError, OSError) as err:
-        return False, str(err)[:200]
-    return True, ""
+        return False, str(err)[:200], time.monotonic() - started
+    return True, "", time.monotonic() - started
 
 
 def survey(ctx: Any, kind: str, force: bool = False) -> dict[str, Any]:
-    """Try the service's models and keep which answered. Returns that service's entry."""
+    """Try the service's models and keep which answered, how fast, and why the others did not.
+    Returns that service's entry."""
+    from concurrent.futures import ThreadPoolExecutor
+
     data = load(ctx.data_dir)
     known = data.get(kind)
     if known and not force and time.time() - float(known.get("at", 0)) < TTL_S:
         return dict(known)
     candidates = codex_candidates() if kind == "codex" else api_candidates(ctx, kind)
-    tried = []
-    for c in candidates[:MAX_TRIED]:
-        ok, error = _try(ctx, kind, c["id"])
-        tried.append({**c, "ok": ok, "error": error})
+    (ctx.scratch / "model-tests").mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(PARALLEL) as pool:
+        results = list(pool.map(lambda c: _timed_try(ctx, kind, c["id"]), candidates[:MAX_TRIED]))
+    tried = [
+        {**c, "ok": ok, "error": error, "reason": reason(error), "seconds": round(secs, 1)}
+        for c, (ok, error, secs) in zip(candidates[:MAX_TRIED], results, strict=True)
+    ]
+    data = load(ctx.data_dir)  # another note may have come in meanwhile
     entry = {"at": time.time(), "models": tried}
     data[kind] = entry
     _save(ctx.data_dir, data)
@@ -174,6 +208,44 @@ def survey(ctx: Any, kind: str, force: bool = False) -> dict[str, Any]:
     finally:
         conn.close()
     return entry
+
+
+def note(data_dir: Path, kind: str, model: str, ok: bool, error: str = "", seconds: float | None = None) -> None:
+    """What a real call learned about a model (a refusal, or that it answered), kept for next time."""
+    data = load(data_dir)
+    entry = data.setdefault(kind, {"at": 0, "models": []})
+    rows = entry.setdefault("models", [])
+    row = next((m for m in rows if m.get("id") == model), None)
+    if row is None:
+        row = {"id": model, "about": "", "efforts": []}
+        rows.append(row)
+    row.update(ok=ok, error=error[:200], reason=reason(error))
+    if seconds is not None:
+        row["seconds"] = round(seconds, 1)
+    _save(data_dir, data)
+
+
+def selectable(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Models the student may pick: those that answered, and those only too slow or unreachable
+    during the test (a slow network makes good models time out); never the ones refused."""
+    return [m for m in rows if m.get("ok") or m.get("reason") in ("timeout", "network")]
+
+
+def preferred_codex(data_dir: Path, configured: str | None) -> str | None:
+    """The model a Codex call uses when none is chosen: the student's own Codex default if it is
+    known to work, else the fastest model known to work, else that default (it is tried, and a
+    refusal is remembered)."""
+    rows = load(data_dir).get("codex", {}).get("models", [])
+    ok = [m for m in rows if m.get("ok")]
+    if configured and any(m["id"] == configured for m in ok):
+        return configured
+    if ok:
+        return str(min(ok, key=lambda m: float(m.get("seconds") or 999))["id"])
+    return configured
+
+
+def refused_codex(data_dir: Path) -> set[str]:
+    return {str(m["id"]) for m in load(data_dir).get("codex", {}).get("models", []) if m.get("reason") == "refused"}
 
 
 def usable(ctx: Any) -> dict[str, list[dict[str, Any]]]:
@@ -223,6 +295,7 @@ def recommend(ctx: Any, chat: Any | None, order: list[str]) -> dict[str, dict[st
     listing = "\n".join(
         f"- kind {k} (files: {'yes' if k in SOLVER_KINDS else 'no'}): model {m['id']}"
         + (f" — {m['about']}" if m.get("about") else "")
+        + (f"; answered a one-word test in {m['seconds']} s" if m.get("seconds") else "")
         + (f"; efforts: {', '.join(m['efforts'])}" if m.get("efforts") else "")
         for k in order
         for m in models.get(k, [])

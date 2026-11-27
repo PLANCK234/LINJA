@@ -33,11 +33,11 @@ def codex_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _fake_try(monkeypatch: pytest.MonkeyPatch, denied: set[str]) -> list[str]:
     tried: list[str] = []
 
-    def attempt(ctx: Any, kind: str, model: str) -> tuple[bool, str]:
+    def attempt(ctx: Any, kind: str, model: str) -> tuple[bool, str, float]:
         tried.append(model)
-        return (model not in denied, "model_not_found" if model in denied else "")
+        return (model not in denied, "model_not_found" if model in denied else "", 2.0 if model == "small" else 9.0)
 
-    monkeypatch.setattr(ai_models, "_try", attempt)
+    monkeypatch.setattr(ai_models, "_timed_try", attempt)
     return tried
 
 
@@ -46,7 +46,10 @@ def test_only_models_that_answer_are_offered(
 ) -> None:
     tried = _fake_try(monkeypatch, {"denied"})
     entry = ai_models.survey(ctx, "codex")
-    assert tried == ["big", "small", "denied"], "hidden ones are not tried"
+    assert sorted(tried) == ["big", "denied", "small"], "hidden ones are not tried"
+    assert {m["id"]: m["reason"] for m in entry["models"]} == {"big": "", "small": "", "denied": "refused"}
+    assert ai_models.preferred_codex(ctx.data_dir, "denied") == "small", "a refused default: the fastest that works"
+    assert ai_models.preferred_codex(ctx.data_dir, "big") == "big", "the student's own default when it works"
     assert [m["id"] for m in ai_models.usable(ctx)["codex"]] == ["big", "small"]
     assert ai_models.survey(ctx, "codex") == entry and len(tried) == 3, "kept: not tried again every time"
 
@@ -106,3 +109,12 @@ def test_codex_gets_the_effort_for_this_call_only(tmp_path: Path) -> None:
     b._launcher = lambda: ["codex"]  # type: ignore[method-assign]
     cmd = b._base(tmp_path, "read-only", chat=True)
     assert 'model_reasoning_effort="low"' in cmd and cmd[cmd.index("-m") + 1] == "small"
+
+
+def test_a_refusal_in_a_real_call_is_kept_for_next_time(ctx: services.Context, codex_home: Path) -> None:
+    ai_models.note(ctx.data_dir, "codex", "gpt-x", False, "codex exited with 1: model_not_found")
+    ai_models.note(ctx.data_dir, "codex", "small", True, "", 3.0)
+    assert ai_models.refused_codex(ctx.data_dir) == {"gpt-x"}
+    assert ai_models.preferred_codex(ctx.data_dir, "gpt-x") == "small"
+    assert ai_models.reason("codex timed out after 60s") == "timeout"
+    assert ai_models.reason("HTTP 401: invalid api key") == "auth"

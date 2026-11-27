@@ -47,11 +47,12 @@ export function AssignmentsPage() {
   const [menu, setMenu] = useState<{ a: AssignmentSummary; x: number; y: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const open = data?.filter((a) => a.active !== false) ?? [];
-  const work = open.filter((a) => a.sort?.work !== false);
+  const work = open;
   const dated = work.filter((a) => dueOf(a)).sort((x, y) => String(dueOf(x)).localeCompare(String(dueOf(y))));
   const undated = work.filter((a) => !dueOf(a));
-  const other = open.filter((a) => a.sort?.work === false);
-  const rest = data?.filter((a) => a.active === false) ?? [];
+  // Main read these as not work to hand in: grouped below, never reminded of.
+  const other = data?.filter((a) => a.status === "not_work") ?? [];
+  const rest = data?.filter((a) => a.active === false && a.status !== "not_work") ?? [];
   const list = useFlip<HTMLDivElement>(dated.map((a) => a.id).join());
   const close = useCallback(() => setMenu(null), []);
   if (!data) return <Feedback error={error} authError={authError} />;

@@ -116,8 +116,9 @@ export function PetMenu(props: {
             </div>
           )}
           {item(t("pet.menu.quiet"), props.onQuiet)}
-          {item(t("pet.menu.hide"), props.onHide)}
           {into("switch", true)}
+          {/* Last, on its own (owner, 2026-11-27): the way to put the pet away. */}
+          {item(t("pet.menu.hide"), props.onHide, true)}
         </>
       )}
       {page === "dance" && (

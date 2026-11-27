@@ -35,13 +35,15 @@ SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["id", "work", "group", "due", "due_quote", "why"],
+                "required": ["id", "work", "group", "due", "due_quote", "exam_date", "exam_scope", "why"],
                 "properties": {
                     "id": {"type": "integer"},
                     "work": {"type": "boolean"},
                     "group": {"type": "string"},
                     "due": {"type": "string"},
                     "due_quote": {"type": "string"},
+                    "exam_date": {"type": "string"},
+                    "exam_scope": {"type": "string"},
                     "why": {"type": "string"},
                 },
             },
@@ -53,7 +55,7 @@ SCHEMA: dict[str, Any] = {
 def unsorted(conn: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]:
     """Canvas entries not sorted yet, or changed since; handed-in and hidden ones are left out."""
     return conn.execute(
-        "SELECT a.*, c.name AS course_name, c.start_at AS course_start FROM assignment a "
+        "SELECT a.*, c.name AS course_name, c.start_at AS course_start, c.dir AS course_dir FROM assignment a "
         "JOIN course c ON c.id = a.course_id WHERE a.source = 'canvas' AND a.hidden = 0 "
         "AND (a.sort_hash IS NULL OR a.sort_hash != a.content_hash) ORDER BY a.due_at IS NULL, a.due_at LIMIT ?",
         (limit,),
@@ -83,12 +85,36 @@ def _entry(r: sqlite3.Row) -> str:
     )
 
 
+NEWS_PER_COURSE = 5
+NEWS_CHARS = 900
+
+
+def _announcements(conn: sqlite3.Connection, course_id: int, course_dir: str) -> str:
+    """The course's latest announcements: a due date or an exam is often only said there."""
+    from pathlib import Path
+
+    from linja.library.sync import text_of
+
+    rows = conn.execute(
+        "SELECT id, title FROM course_file WHERE course_id = ? AND kind = 'announcement' "
+        "ORDER BY COALESCE(remote_updated_at, updated_at) DESC LIMIT ?",
+        (course_id, NEWS_PER_COURSE),
+    ).fetchall()
+    return "\n\n".join(f"#### {r['title']}\n{text_of(Path(course_dir), int(r['id']))[:NEWS_CHARS]}" for r in rows)
+
+
 def sort_some(conn: sqlite3.Connection, chat: ChatBackend, language: str) -> int:
     """Sort up to BATCH entries with one call. Returns how many were sorted."""
     rows = unsorted(conn, BATCH)
     if not rows:
         return 0
-    _, block = data_block([("Entries", "\n\n".join(_entry(r) for r in rows))])
+    news = {
+        int(r["course_id"]): (str(r["course_name"]), _announcements(conn, int(r["course_id"]), str(r["course_dir"])))
+        for r in rows
+    }
+    sections = [("Entries", "\n\n".join(_entry(r) for r in rows))]
+    sections += [(f"Recent announcements of {name}", text) for name, text in news.values() if text]
+    _, block = data_block(sections)
     task = prompts.fill(prompts._read("main/sort_assignments.md"), {"language": language})
     used = groups(conn)
     if used:
@@ -109,14 +135,22 @@ def sort_some(conn: sqlite3.Connection, chat: ChatBackend, language: str) -> int
         due = str(it.get("due") or "").strip()
         quote = str(it.get("due_quote") or "").strip()
         text = html_text.read_html(row["description_html"] or "", None).text
-        # A date is kept only with its own words found in the text: Main may not invent one.
+        text += "\n" + news.get(int(row["course_id"]), ("", ""))[1]
+        # A date is kept only with its own words found in the entry or an announcement: never invented.
         if not due or row["due_at"] or not quote or " ".join(quote.split()) not in " ".join(text.split()):
             due, quote = "", ""
+        exam_date = str(it.get("exam_date") or "").strip()[:10]
+        if exam_date:
+            from linja.learning.batches import add_exam
+
+            add_exam(conn, int(row["course_id"]), str(row["title"]), exam_date, "main")
         data = {
             "work": bool(it.get("work")),
             "group": str(it.get("group") or "").strip()[:40],
             "due": due[:16],
             "due_quote": quote[:200],
+            "exam_date": exam_date,
+            "exam_scope": str(it.get("exam_scope") or "").strip()[:600],
             "why": str(it.get("why") or "").strip()[:200],
         }
         conn.execute(

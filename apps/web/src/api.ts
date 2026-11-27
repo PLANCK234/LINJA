@@ -28,7 +28,7 @@ export type AssignmentSummary = {
   blocking_todos: number;
   active?: boolean;
   /** REQUIREMENTS §4.6.1: open, missing (within a week), or why it is not shown. */
-  status?: "open" | "missing" | "submitted" | "graded" | "excused" | "old_missing" | "closed" | "offline" | "hidden";
+  status?: "open" | "missing" | "submitted" | "graded" | "excused" | "old_missing" | "closed" | "offline" | "hidden" | "not_work";
   missing?: boolean;
   hidden?: boolean;
   submitted_at?: string | null;
@@ -238,7 +238,7 @@ export const ROLES: Role[] = ["main", "solver", "coach", "translator", "searcher
 /** REQUIREMENTS §4.10.3: learn is null until the student decides; working: being organised now. */
 export type LearnCourse = { id: number; name: string; code: string; files: number; learn: number | null; working: boolean };
 export type LearnChoice = { courses: LearnCourse[]; ask: LearnCourse[] };
-export type TriedModel = { id: string; about: string; efforts: string[]; ok: boolean; error: string };
+export type TriedModel = { id: string; about: string; efforts: string[]; ok: boolean; error: string; reason?: string; seconds?: number };
 export type ModelsView = { services: Record<string, { at: number; models: TriedModel[] }>; testing: boolean };
 export type RoleChoice = { kind: string; model: string; effort?: string; effective_kind: string; effective_model: string | null; auto?: boolean };
 
@@ -798,6 +798,7 @@ export const api = {
   backends: () => call<BackendInfo[]>("GET", "/api/backends"),
   setApiKey: (kind: string, key: string) => call<{ stored: boolean }>("PUT", `/api/backends/${kind}/key`, { key }),
   models: () => call<ModelsView>("GET", "/api/backends/models"),
+  modelsTest: () => call<ModelsView>("POST", "/api/backends/models/test"),
   modelsSetup: (force: boolean) => call<ModelsView>("POST", "/api/backends/models/setup", { value: force }),
   localModels: () => call<{ servers: LocalServer[] }>("GET", "/api/backends/local/models"),
   codexLogin: () => call<{ started: boolean; url: string | null }>("POST", "/api/backends/codex/login"),

@@ -209,3 +209,22 @@ def test_an_ai_that_cannot_see_is_reported_with_the_reason(
     row = scanread.candidates(conn, cid)[0]
     with pytest.raises(BackendError):
         scanread.read_file(conn, cdir, row, Blind(), lambda: None, tmp_path)
+
+
+def test_scanned_slides_of_a_chosen_canvas_course_are_read(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    from tests.conftest import make_course
+
+    course = make_course(conn, tmp_path, "77")
+    pdf = _scanned_pdf(tmp_path / "Lecture 3 (scan).pdf", 2)
+    conn.execute(
+        "INSERT INTO course_file (course_id, kind, external_id, title, category, classified_by, path, content_hash, "
+        "learned_hash, created_at, updated_at) VALUES (?, 'file', 'c1', 'Lecture 3 (scan).pdf', 'slides', 'rule', ?, "
+        "'h1', 'h1', 't', 't')",
+        (course["id"], str(pdf)),
+    )
+    assert scanread.candidates(conn, int(course["id"])) == [], "a course not chosen is not read"
+    conn.execute("UPDATE course SET learn = 1 WHERE id = ?", (course["id"],))
+    rows = scanread.candidates(conn, int(course["id"]))
+    assert [r["title"] for r in rows] == ["Lecture 3 (scan).pdf"]
+    n, why = scanread.read_file(conn, Path(course["dir"]), rows[0], Seeing(), lambda: None, tmp_path)
+    assert (n, why) == (2, "")

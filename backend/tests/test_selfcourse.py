@@ -505,7 +505,7 @@ def test_talking_to_main_on_the_home_page(client: TestClient, ctx: services.Cont
             return {"intent": "chat", "topic": "", "details": "", "adjust": [], "reason": ""}
         if "plan a course of their own" in prompt:
             return {"done": False, "reply": "你现在会什么？", "plan": {"goal": "", "level": "", "hours_per_week": 0, "deadline": "", "stages": [], "materials": {"have": [], "find": [], "ask_user": []}}}  # fmt: skip
-        assert "How to use LINJA" in prompt and "Hide from the desktop" in prompt, "the pet knows LINJA"
+        assert "How to use LINJA" in prompt and "Hide the pet" in prompt, "the pet knows LINJA"
         return {"reply": "我能帮你把资料变成一节一节的课。", "motion": "happy", "page": "none"}
 
     coach = Coach(answer)

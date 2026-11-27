@@ -45,6 +45,7 @@ SCHEMA: dict[str, Any] = {
     },
 }
 HISTORY = 12  # turns the pet remembers in a chat
+TIMEOUT_S = 120  # a conversation: after two minutes a clear "not now" is better than waiting on
 
 
 # What the pet knows about LINJA itself (REQUIREMENTS §8.1 Main 了解 LINJA 的每一处): what it can do, how to
@@ -158,6 +159,18 @@ def facts(conn: sqlite3.Connection, now: datetime | None = None) -> list[tuple[s
         )
     )
     return out
+
+
+def _why_not(err: Exception) -> str:
+    """What the student reads when no answer came: the cause in plain words and what to do, then the
+    technical detail for anyone who needs it."""
+    from linja.ai_models import reason
+
+    detail = f"{type(err).__name__}: {err}"
+    kind = reason(str(err))
+    if kind in ("network", "timeout", "auth", "refused"):
+        return f"{t(f'pet.why.{kind}')} ({detail[:160]})"
+    return detail
 
 
 def _problems(conn: sqlite3.Connection) -> list[str]:
@@ -292,7 +305,7 @@ def answer(conn: sqlite3.Connection, reply_id: int, chat: Callable[[], ChatBacke
             return
         conn.execute(
             "UPDATE pet_chat SET status = 'failed', body = ? WHERE id = ?",
-            (f"{type(err).__name__}: {err}"[:300], reply_id),
+            (_why_not(err)[:400], reply_id),
         )
         record_event(conn, "pet_chat", pet=petctx.name(), failed=True)
         return

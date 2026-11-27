@@ -396,7 +396,12 @@ class CodexBackend:
         search: bool = False,
         effort: str = "",
         swap: bool = True,
+        known: Any = None,
     ) -> None:
+        # ``known``: what LINJA learned about this account's models (ai_models.py): callables
+        # ``good() -> [ids]``, ``bad() -> {ids}`` and ``note(model, ok, error)``, kept on disk, so a
+        # refused model is not tried again after a restart.
+        self.known = known
         # ``swap`` False: a refused model is reported, not replaced (testing which models work).
         self.swap = swap
         self.effort = effort
@@ -441,7 +446,13 @@ class CodexBackend:
         if not self.swap or not _refused_model(error) or len(tried) >= 4:
             return False
         tried.append(self.model or "")
-        nxt = next((m for m in codex_models(codex_home()) if m not in tried), None)
+        if self.known is not None and self.model:
+            self.known.note(self.model, False, error)
+        good = self.known.good() if self.known is not None else []
+        bad = self.known.bad() if self.known is not None else set()
+        # Models known to answer first (fastest first), then the rest of the list never refused.
+        order = [*good, *(m for m in codex_models(codex_home()) if m not in bad)]
+        nxt = next((m for m in order if m not in tried), None)
         if nxt is None:
             return False
         log.warning("Codex refused the model %s; trying %s", self.model, nxt)
@@ -452,6 +463,8 @@ class CodexBackend:
         for refused in tried:
             if self.model:
                 _SWAPPED[refused] = self.model
+        if tried and self.known is not None and self.model:
+            self.known.note(self.model, True, "")
 
     def complete(
         self, prompt: str, schema: dict[str, Any] | None = None, images: list[Path] | None = None

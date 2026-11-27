@@ -98,6 +98,7 @@ def request(
 
 
 STOPPED = "stopped by the student"
+HEAD_CHARS = 300  # of each material, shown to Main's learning plan
 
 
 def stopped(conn: sqlite3.Connection, batch_id: int) -> bool:
@@ -353,6 +354,8 @@ def _apply_plan(
             m["category"], m["new"], m["lecture"] = row["category"], row["learned_hash"] is None, row["lecture_no"]
         else:
             m["category"] = "study_notes"
+        # The opening words, so Main can tell a sample exam or a review sheet by what it says (§4.10).
+        m["head"] = " ".join(p.text[:HEAD_CHARS].split())
     try:
         got = plan(course, meta)
     except Exception as err:  # noqa: BLE001 - the default order is a safe plan

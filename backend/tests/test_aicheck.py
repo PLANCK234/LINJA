@@ -165,7 +165,7 @@ def test_the_searcher_asks_again_without_search_when_refused(conn: sqlite3.Conne
                 raise SearchUnavailable("not enabled")
             return super().complete(prompt, schema)
 
-    ctx._raw_backend = lambda cfg, role, search=True: Refusing(search and role == "searcher")  # type: ignore[method-assign]
+    ctx._raw_backend = lambda cfg, role, search=True, timeout_s=None: Refusing(search and role == "searcher")  # type: ignore[method-assign]
     c = ctx.connect()
     cid = create(c, cfg.workspace_path, "CV")
     self_service._collect(ctx, c, cid, "CS231n", "")

@@ -43,18 +43,19 @@ def test_is_active(due: str | None, lock: str | None, types: list[str] | str, ex
 def test_sql_condition_matches_python(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE TEMP TABLE t (due_at TEXT, lock_at TEXT, submission_types TEXT, submission_state TEXT, "
-        "submitted_at TEXT, excused INTEGER, hidden INTEGER)"
+        "submitted_at TEXT, excused INTEGER, hidden INTEGER, sort_json TEXT)"
     )
     cases = [
-        (d, lk, json.dumps(ty), st, at, ex, hi)
+        (d, lk, json.dumps(ty), st, at, ex, hi, sj)
         for d in (None, "2026-11-08T00:00:00Z", "2026-11-10T00:00:00Z", "2026-11-15T00:00:00Z", "2026-11-17T00:00:00Z")
         for lk in (None, "2026-11-15T00:00:00Z", "2026-11-17T00:00:00Z")
         for ty in ([], ["on_paper"], ["none", "on_paper"], ["online_upload"], ["on_paper", "online_url"])
         for st, at in ((None, None), ("unsubmitted", None), ("submitted", "2026-11-14T00:00:00Z"), ("graded", None))
         for ex in (0, 1)
         for hi in (0, 1)
+        for sj in (None, '{"work": true}', '{"work": false}')
     ]
-    conn.executemany("INSERT INTO t VALUES (?, ?, ?, ?, ?, ?, ?)", cases)
+    conn.executemany("INSERT INTO t VALUES (?, ?, ?, ?, ?, ?, ?, ?)", cases)
     rows = conn.execute(
         f"SELECT *, {activity.active_sql('t')} AS ok FROM t t WHERE 1 = ?",
         (activity.now_iso(NOW), 1),
@@ -78,6 +79,8 @@ def test_sql_condition_matches_python(conn: sqlite3.Connection) -> None:
         ({"due_at": "2026-11-17T00:00:00Z"}, "open"),
         ({"lock_at": "2026-11-15T00:00:00Z"}, "closed"),
         ({"submission_types": '["on_paper"]'}, "offline"),
+        ({"sort_json": '{"work": false, "group": "通知"}', "due_at": "2026-11-17T00:00:00Z"}, "not_work"),
+        ({"sort_json": '{"work": true}', "due_at": "2026-11-17T00:00:00Z"}, "open"),
     ],
 )
 def test_the_students_own_submission_decides_first(record: dict[str, object], expected: str) -> None:

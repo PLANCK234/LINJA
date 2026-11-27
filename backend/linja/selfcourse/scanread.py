@@ -82,14 +82,20 @@ def _save_pages(cdir: Path, file_id: int, pages: list[str]) -> None:
 
 
 def candidates(conn: sqlite3.Connection, course_id: int) -> list[sqlite3.Row]:
-    """The course's own files that are pictures of pages and not read to the end."""
-    course = conn.execute("SELECT dir FROM course WHERE id = ?", (course_id,)).fetchone()
+    """The course's files that are pictures of pages and not read to the end: a course of one's own,
+    or the downloaded study material (slides, notes, books) of a Canvas course the student chose to
+    organise (REQUIREMENTS §4.10.3: nothing is read for a course not chosen)."""
+    course = conn.execute("SELECT dir, source, learn FROM course WHERE id = ?", (course_id,)).fetchone()
     if course is None:
         return []
     cdir = Path(course["dir"])
+    own = course["source"] == "self"
+    if not own and course["learn"] != 1:
+        return []
+    where = "external_id LIKE 'self:%'" if own else "category = 'slides'"
     out = []
     for row in conn.execute(
-        "SELECT * FROM course_file WHERE course_id = ? AND kind = 'file' AND external_id LIKE 'self:%' "
+        f"SELECT * FROM course_file WHERE course_id = ? AND kind IN ('file', 'assignment_file') AND {where} "
         "AND path IS NOT NULL ORDER BY COALESCE(learn_order, 9999), id",
         (course_id,),
     ):
@@ -100,7 +106,15 @@ def candidates(conn: sqlite3.Connection, course_id: int) -> list[sqlite3.Row]:
         if st.get("hash") == row["content_hash"] and (st.get("finished") or st.get("stopped") in FINAL):
             continue  # done, or stopped for a reason only the student (or "read again") changes
         new = suffix == ".pdf" and st.get("hash") != row["content_hash"]
-        if new and not scans.is_scan(lessons.pages_of(cdir, int(row["id"]))):
+        pages = lessons.pages_of(cdir, int(row["id"]))
+        if new and not pages and not own and Path(str(row["path"])).is_file():
+            # A Canvas file's pages are not kept by the sync: read them once here (kept from now on).
+            pages, problem = lessons.read_pages_checked(Path(str(row["path"])))
+            lessons.store_pages(cdir, int(row["id"]), pages)
+            note(cdir, int(row["id"]), str(row["content_hash"]), problem)
+            if problem:
+                continue
+        if new and not scans.is_scan(pages):
             continue  # it has its text; a few picture pages are figures, not worth a call
         out.append(row)
     return out
@@ -261,6 +275,12 @@ def read_course(ctx: Any, conn: sqlite3.Connection, course_id: int) -> dict[str,
                 error = ""
                 total_read += n
                 since_cut += n
+                if n and str(row["external_id"]).startswith("self:") is False:
+                    # A Canvas file with new text: the Coach learns it again (it had nothing before).
+                    from linja.learning import batches
+
+                    conn.execute("UPDATE course_file SET learned_hash = NULL WHERE id = ?", (row["id"],))
+                    batches.request(conn, course_id, "materials_changed", [int(row["id"])])
                 if why:
                     record_event(conn, "scan_reading", "course", course_id, file=int(row["id"]), stopped=why)
                     _recut(ctx, conn, course_id)

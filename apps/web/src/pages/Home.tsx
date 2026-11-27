@@ -156,11 +156,13 @@ function Line({ line, name }: { line: PetChatLine; name: string }) {
 }
 
 /** The first pet, or a new one when a place is free (REQUIREMENTS 五只桌宠). */
-function ChoosePet({ unlocks, first, onChosen }: { unlocks: PetUnlocks; first: boolean; onChosen: () => void }) {
+function ChoosePet({ first, onChosen }: { unlocks: PetUnlocks; first: boolean; onChosen: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const choose = (pet: PetId) =>
     void api.petChoose(pet).then(onChosen, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  const open = PETS.filter((p) => !unlocks.unlocked.includes(p));
+  // All five can be chosen (2026-11-27): the list is every pet, not the ones "not unlocked yet",
+  // which became none and left the first choice empty (the home page stuck on it).
+  const open = PETS;
   return (
     <section className="section stack" aria-labelledby="choose-pet">
       <h1 id="choose-pet">{first ? t("home.choose.first") : t("home.choose.more")}</h1>

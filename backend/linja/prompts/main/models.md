@@ -14,6 +14,9 @@ The roles and what they need:
   a capable model with medium thinking. Only models of a service that can work on files (marked
   "files: yes").
 
+A model that took long on the one-word test makes the student wait on every answer: prefer the faster
+of two that can do a role.
+
 For each role return kind and model exactly as listed, and effort: one of the efforts listed for that model,
 or "" when none are listed. Prefer one service for all roles when it has suitable models. One sentence why.
 
