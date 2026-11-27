@@ -96,12 +96,12 @@ def default_providers() -> dict[str, ApiProvider]:
 MODEL_HINTS = {
     "deepseek": "deepseek-v4-pro / deepseek-flash",
     "doubao": "doubao-seed-2-1-pro-260915 / doubao-seed-2-1-lite-260915",
-    "qwen": "qwen-plus / qwen4-max",
+    "qwen": "qwen4-max / qwen-plus",
     "kimi": "kimi-k3.1-pro",
     "glm": "glm-5.3",
     "openai": "",
     "gemini": "gemini-4-hydrogen / gemini-3.8-flash",
-    "claude": "claude-sonnet-5-5 / claude-opus-5-5",
+    "claude": "claude-opus-5-5 / claude-sonnet-5-5",
     "local": "",
     "openai_compat": "",
 }
@@ -129,8 +129,8 @@ def address_allowed(url: str) -> bool:
 
 
 def recommended_model(kind: str) -> str:
-    """The model LINJA uses when the student names none: the first of the hints, so pasting a key
-    is all it takes (REQUIREMENTS §7, 2026-11-26)."""
+    """The model LINJA uses when the student names none: the first of the hints, each service's
+    strongest, so pasting a key is all it takes (REQUIREMENTS §7, 2026-11-26)."""
     return MODEL_HINTS.get(kind, "").split(" / ")[0].strip()
 
 
@@ -155,6 +155,7 @@ class RoleBackend:
 
     kind: str = ""
     model: str = ""
+    auto: bool = False  # chosen by LINJA (ai_roles.py), not by the student
 
 
 @dataclass

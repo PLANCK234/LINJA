@@ -22,7 +22,7 @@ from typing import Any
 from linja.core.db import record_event, utcnow
 from linja.i18n import disk
 from linja.library.sync import _write_text_cache
-from linja.workspace import paths
+from linja.workspace import paths, scans
 from linja.workspace.extract import extract_text
 
 log = logging.getLogger(__name__)
@@ -44,6 +44,11 @@ READABLE = {
     ".h",
     ".java",
     ".js",
+    # Photos and screenshots of notes: Main reads the picture (selfcourse/scanread.py).
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
 }
 IGNORED = {".ds_store", "thumbs.db", "desktop.ini"}
 MAX_FILES = 2000
@@ -217,16 +222,22 @@ def scan(conn: sqlite3.Connection, course_id: int) -> ScanReport:
                 )
                 report.changed.append(fid)
             text = ""
-            if readable:
-                text = _pdf_text(path) if suffix == ".pdf" else extract_text(path).text
+            if suffix == ".pdf" or suffix in scans.IMAGE_SUFFIXES:
+                # Read once: the pages are cached for the lessons; pictures of pages wait for Main.
+                from linja.selfcourse import lessons, scanread
+
+                pages, problem = lessons.read_pages_checked(path) if suffix == ".pdf" else ([""], "")
+                lessons.store_pages(cdir, fid, pages)
+                text = chr(10).join(x for x in pages if x.strip())
+                scanread.note(cdir, fid, digest, problem)
+                if not text.strip():
+                    report.unreadable.append(path.name)
+            elif readable:
+                text = extract_text(path).text
                 if not text.strip():
                     report.unreadable.append(path.name)
             chars = _write_text_cache(cdir, fid, text)
             conn.execute("UPDATE course_file SET text_chars = ? WHERE id = ?", (chars, fid))
-            if suffix == ".pdf":
-                from linja.selfcourse import lessons
-
-                lessons.cache_pages(cdir, fid, path)
     for row in conn.execute(
         "SELECT id, external_id FROM course_file WHERE course_id = ? AND kind = 'file' AND external_id LIKE 'self:%' "
         "AND path IS NOT NULL",

@@ -581,6 +581,8 @@ EDITABLE = {
     "backend.roles.coach.model": ("backend.roles.coach.model", None),
     "backend.roles.translator.kind": ("backend.roles.translator.kind", None),
     "backend.roles.translator.model": ("backend.roles.translator.model", None),
+    "backend.roles.searcher.kind": ("backend.roles.searcher.kind", None),
+    "backend.roles.searcher.model": ("backend.roles.searcher.model", None),
     "canvas.base_url": ("canvas.base_url", None),
     "canvas.auth": ("canvas.auth", {"token", "cookie"}),
     "sync_interval_hours": ("sync_interval_hours", float),
@@ -648,7 +650,13 @@ def _role_view(cfg: cfgmod.Config, role: str) -> dict[str, Any]:
     kind, model = cfg.backend.for_role(role)
     # Every kind so far (codex) can both chat and work on files; an API-key backend
     # without the tool loop will not be offered to the Solver (REQUIREMENTS §7).
-    return {"kind": chosen.kind, "model": chosen.model, "effective_kind": kind, "effective_model": model}
+    return {
+        "kind": chosen.kind,
+        "model": chosen.model,
+        "effective_kind": kind,
+        "effective_model": model or (cfgmod.recommended_model(kind) if kind in cfgmod.API_KINDS else None),
+        "auto": chosen.auto,
+    }
 
 
 def get_settings(ctx: Context) -> dict[str, Any]:
@@ -758,7 +766,10 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
             text = str(value or "").strip()
             if attr == "kind" and text and text not in cfgmod.BACKEND_KINDS:
                 raise ValueError(f"'{key}' must be one of {list(cfgmod.BACKEND_KINDS)}")
-            setattr(cfg.backend.roles.setdefault(role, cfgmod.RoleBackend()), attr, text)
+            chosen = cfg.backend.roles.setdefault(role, cfgmod.RoleBackend())
+            setattr(chosen, attr, text)
+            if attr == "kind" or text:
+                chosen.auto = False  # the student's choice from now on; LINJA leaves it alone
             continue
         target: Any = cfg
         *parents, leaf = key.split(".")
@@ -1039,9 +1050,10 @@ def canvas_logout(ctx: Context) -> dict[str, Any]:
 # ---------------------------------------------------------------- backends
 
 
-def backends(ctx: Context) -> list[dict[str, Any]]:
+def backends(ctx: Context, assign: bool = True) -> list[dict[str, Any]]:
     """AI backends LINJA can use: the Codex CLI if installed, and the API providers
-    (REQUIREMENTS §7). For APIs, "logged in" means a key is in the keychain."""
+    (REQUIREMENTS §7). For APIs, "logged in" means a key is in the keychain. ``assign``: roles
+    without a working AI get one at once (ai_roles.py), e.g. right after Codex is signed in."""
     if ctx.detect_backends is not None:
         found = ctx.detect_backends()
     else:
@@ -1075,7 +1087,19 @@ def backends(ctx: Context) -> list[dict[str, Any]]:
                 "key_page": cfgmod.KEY_PAGES.get(kind, ""),
             }
         )
+    if assign:
+        _assign_roles(ctx, found)
     return found
+
+
+def _assign_roles(ctx: Context, found: list[dict[str, Any]] | None = None) -> dict[str, str]:
+    from linja import ai_roles
+
+    try:
+        return ai_roles.ensure(ctx, found)
+    except Exception:  # the roles stay as they were; the page still loads
+        log.exception("could not give the roles an AI")
+        return {}
 
 
 # Where model servers listen by default: Ollama (docs.ollama.com) and LM Studio (lmstudio.ai docs).
@@ -1125,15 +1149,14 @@ def codex_login(wait_s: float = 6.0) -> dict[str, Any]:
     """Sign in to Codex without a terminal (REQUIREMENTS §7, 2026-11-26). `codex login` starts a
     login server on localhost:1455, opens the browser and prints the address in case it did not
     (tried 2026-11-26 against an empty CODEX_HOME). The page then watches /api/backends."""
-    import shutil
     import subprocess
 
-    from linja.backends.cli_codex import CREATE_NO_WINDOW
+    from linja.backends.cli_codex import CREATE_NO_WINDOW, find_codex
 
     running = _CODEX_LOGIN["proc"]
     if running is not None and running.poll() is None:
         return {"started": True, "url": _CODEX_LOGIN["url"]}
-    exe = shutil.which("codex")
+    exe = find_codex()
     if exe is None:
         raise NotFound("codex is not installed")
     proc = subprocess.Popen(
@@ -1181,13 +1204,48 @@ def test_api_backend(ctx: Context, kind: str) -> dict[str, Any]:
 
     if kind not in cfgmod.API_KINDS:
         raise NotFound(f"backend {kind}")
+    from linja import ai_roles
+
     cfg = ctx.load_config()
     try:
+        _name_a_model(ctx, cfg, kind)
+        cfg = ctx.load_config()
         backend = ctx.backend_factory(cfg, ctx.scratch) if ctx.backend_factory else api_backend(cfg, kind)
         result = backend.complete("Reply with the single word OK.")
     except (BackendError, ValueError) as err:
-        return {"ok": False, "error": str(err)[:300]}
-    return {"ok": True, "model": backend.model, "reply": result.text[:80]}
+        ai_roles.tested(kind, False)
+        # Roles that were given this AI move to the next one that works (REQUIREMENTS §7).
+        return {"ok": False, "error": str(err)[:300], "assigned": _assign_roles(ctx)}
+    ai_roles.tested(kind, True)
+    return {"ok": True, "model": backend.model, "reply": result.text[:80], "assigned": _assign_roles(ctx)}
+
+
+def _name_a_model(ctx: Context, cfg: cfgmod.Config, kind: str) -> None:
+    """A service without a default model (OpenAI, one's own server) gets one from its own model
+    list before the first test, so the student does not have to know model names."""
+    import json as _json
+    import urllib.request
+
+    from linja import ai_roles
+
+    p = cfg.backend.api.get(kind)
+    if p is None or p.model or cfgmod.recommended_model(kind) or not p.base_url or ctx.backend_factory:
+        return
+    headers = {"User-Agent": "LINJA"}
+    key = secrets.get(api_key_name(kind))
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(p.base_url.rstrip("/") + "/models", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:  # the address was checked when saved
+            rows = _json.loads(resp.read()).get("data", [])
+    except Exception as err:  # noqa: BLE001 - the test that follows says what is wrong
+        log.info("no model list from %s: %s", kind, type(err).__name__)
+        return
+    chosen = ai_roles.pick_model(kind, [str(r.get("id")) for r in rows if isinstance(r, dict) and r.get("id")])
+    if chosen:
+        p.model = chosen
+        ctx.save_config(cfg)
 
 
 # ------------------------------------------------------------ the model check-up (REQUIREMENTS §7)
@@ -2857,7 +2915,7 @@ RETRYABLE = ("PermissionError", "WinError 32", "WinError 5", "timed out", "timeo
              "produced no status", "exited with")  # fmt: skip
 # Errors the student (or their AI account) has to fix; retrying would only burn time.
 NEEDS_STUDENT = ("usage limit", "quota", "rate limit", "model_not_found", "not supported", "not logged in", "login",
-                 "PackError", "run limit reached", "not found on PATH")  # fmt: skip
+                 "PackError", "run limit reached", "was not found on this computer")  # fmt: skip
 MAX_AUTO_RETRIES = 2  # per assignment per day
 
 

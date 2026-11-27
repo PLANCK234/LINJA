@@ -268,14 +268,25 @@ export type SelfCourse = {
   name: string;
   goal: string;
   folders: { root: string; materials: string; collected: string; view: string };
-  files: { id: number; title: string; where: "materials" | "collected"; location: string; chars: number; removed: boolean; unreadable: boolean }[];
+  files: {
+    id: number;
+    title: string;
+    where: "materials" | "collected";
+    location: string;
+    chars: number;
+    removed: boolean;
+    unreadable: boolean;
+    /** Scanned pages read by Main from their pictures (selfcourse/scanread.py). */
+    reading: ScanReading | null;
+  }[];
   collected: { id: number; url: string; title: string; status: "pending" | "saved" | "failed"; reason: string }[];
   asked: { id: number; body: string; done: boolean }[];
   scanned_at: string | null;
   plan: { status: "none" | "asking" | "planned" | "failed"; plan: Partial<CoursePlan>; talk: { who: "user" | "coach" | "error"; text: string }[]; waiting?: boolean };
   lessons: { count: number; done: number };
-  busy: ("refresh" | "plan" | "collect")[];
+  busy: ("refresh" | "plan" | "collect" | "scan")[];
 };
+export type ScanReading = { id: number; title: string; done: number; total: number; finished: boolean; stopped: string };
 export type TodayLesson = {
   course_id: number;
   course: string;
@@ -718,6 +729,7 @@ export const api = {
   selfCourseNew: (name: string, goal = "") => call<SelfCourse>("POST", "/api/self-courses", { name, goal }),
   selfCourse: (id: number) => call<SelfCourse>("GET", `/api/self-courses/${id}`),
   selfScan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/scan`),
+  selfReread: (id: number, fileId: number) => call<SelfCourse>("POST", `/api/self-courses/${id}/files/${fileId}/reread`),
   selfReplan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/replan`),
   selfPlan: (id: number, text: string) => call<SelfCourse["plan"]>("POST", `/api/self-courses/${id}/plan`, { text }),
   selfCollect: (id: number, topic: string, details = "") => call<{ started: boolean }>("POST", `/api/self-courses/${id}/collect`, { topic, details }),
@@ -864,6 +876,8 @@ const EVENT_TYPES = [
   "point_skipped",
   "searcher_note",
   "ai_checked",
+  "roles_assigned",
+  "scan_reading",
   "distill_failed",
   "canvas_session_lost",
   "canvas_session_restored",

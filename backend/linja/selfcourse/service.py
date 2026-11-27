@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from linja import command, params, services
@@ -55,7 +56,12 @@ def details(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
     ).fetchone()
     out["lessons"] = {"count": n, "done": done or 0}
     # What is being done for this course right now: looking at the folder, planning, collecting.
-    out["busy"] = sorted(w for w in ("refresh", "plan", "collect") if f"{w}:{course_id}" in services._BUSY)
+    out["busy"] = sorted(w for w in ("refresh", "plan", "collect", "scan") if f"{w}:{course_id}" in services._BUSY)
+    from linja.selfcourse import scanread
+
+    reading = {r["id"]: r for r in scanread.progress(conn, course_id)}
+    for f in out["files"]:
+        f["reading"] = reading.get(f["id"])
     return out
 
 
@@ -74,6 +80,7 @@ def _refresh(ctx: services.Context, conn: sqlite3.Connection, course_id: int, re
 
     cfg = ctx.load_config()
     report = scan(conn, course_id)
+    read_scans(ctx, conn, course_id)  # also picks up reading that a limit stopped earlier
     if not (report.touched or report.removed or replan):
         return
     services.prepare_course(ctx, conn, course_id)  # orders the material and cuts lessons if it changed
@@ -101,6 +108,47 @@ def _refresh(ctx: services.Context, conn: sqlite3.Connection, course_id: int, re
             )
         ]
         batches.request(conn, course_id, "materials_changed", ids)
+
+
+def read_scans(ctx: services.Context, conn: sqlite3.Connection, course_id: int) -> bool:
+    """Scanned pages and photos are read by Main in the background (selfcourse/scanread.py); the
+    lessons are cut again as their text arrives. True when reading started or is going on."""
+    from linja.selfcourse import scanread
+
+    if f"scan:{course_id}" in services._BUSY:
+        return True
+    if not scanread.candidates(conn, course_id):
+        return False
+    services._once(ctx, f"scan:{course_id}", lambda c: scanread.read_course(ctx, c, course_id))
+    return True
+
+
+def reread(ctx: services.Context, conn: sqlite3.Connection, course_id: int, file_id: int) -> dict[str, Any]:
+    """ "Read again" on one file: after a failure, or when the student finds the text wrong."""
+    from linja.selfcourse import scanread
+
+    _own(conn, course_id)
+    row = conn.execute(
+        "SELECT * FROM course_file WHERE id = ? AND course_id = ? AND path IS NOT NULL", (file_id, course_id)
+    ).fetchone()
+    if row is None:
+        raise services.NotFound(f"file {file_id}")
+    course = _course(conn, course_id)
+    cdir = Path(course["dir"])
+    from linja.selfcourse import lessons as _lessons
+
+    if Path(str(row["path"])).suffix.lower() == ".pdf":
+        pages, problem = _lessons.read_pages_checked(Path(str(row["path"])))
+        scanread.note(cdir, file_id, str(row["content_hash"]), problem)
+        if problem:
+            return details(conn, course_id)
+        if not scanread.state(cdir, file_id):
+            # Not taken as a scan before: read every page without text now.
+            _lessons.store_pages(cdir, file_id, pages)
+            scanread.force(cdir, file_id, str(row["content_hash"]), len(pages))
+    scanread.reset(cdir, file_id)
+    read_scans(ctx, conn, course_id)
+    return details(conn, course_id)
 
 
 def replan(ctx: services.Context, conn: sqlite3.Connection, course_id: int) -> None:

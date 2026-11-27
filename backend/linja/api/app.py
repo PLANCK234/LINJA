@@ -289,6 +289,10 @@ def create_app(
         self_service.refresh(ctx, course_id)
         return {"started": True}
 
+    @app.post("/api/self-courses/{course_id}/files/{file_id}/reread", dependencies=[Auth])
+    def self_reread(course_id: int, file_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: self_service.reread(ctx, c, course_id, file_id))  # type: ignore[no-any-return]
+
     @app.post("/api/self-courses/{course_id}/replan", status_code=202, dependencies=[Auth])
     def self_replan(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, bool]:
         _call(lambda: self_service.replan(ctx, c, course_id))

@@ -5615,6 +5615,23 @@ div.course-card.is-dragging {
   color: var(--color-text-muted);
 }
 
+/* A scan being read by the AI: progress, why it stopped, "read again" (SelfCourse.tsx FileReading). */
+.file-reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 60%;
+  text-align: right;
+}
+
+.read-progress {
+  width: calc(var(--space-7) * 2);
+  height: var(--space-2);
+  accent-color: var(--color-primary);
+}
+
 .own-stages {
   display: flex;
   flex-direction: column;

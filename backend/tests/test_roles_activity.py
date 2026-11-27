@@ -86,7 +86,13 @@ def test_scratch_lives_next_to_the_course_files(ctx: services.Context, tmp_path:
 def test_role_choices_fall_back_and_round_trip(client: TestClient, ctx: services.Context) -> None:
     roles = client.get("/api/settings", headers=H).json()["backend"]["roles"]
     assert set(roles) == {"main", "solver", "coach", "translator", "searcher"}
-    assert roles["solver"] == {"kind": "", "model": "", "effective_kind": "codex", "effective_model": None}
+    assert roles["solver"] == {
+        "kind": "",
+        "model": "",
+        "effective_kind": "codex",
+        "effective_model": None,
+        "auto": False,
+    }
 
     r = client.patch(
         "/api/settings",

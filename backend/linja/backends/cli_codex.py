@@ -27,6 +27,7 @@ directories (``chat``, ``chat-1``... and the Solver's pool) instead of one per r
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import re
@@ -44,6 +45,8 @@ from linja.backends import Activity, BackendError, ChatResult, SolverResult, Usa
 from linja.backends.schema_check import validate
 from linja.core.locks import FileLock, LockBusy
 from linja.workspace.paths import safe_rmtree_within
+
+log = logging.getLogger(__name__)
 
 NETWORK_OFF = "sandbox_workspace_write.network_access=false"
 MAX_PROMPT_CHARS = 900_000  # Codex rejects inputs over 1,048,576 characters (seen on a real run)
@@ -112,6 +115,46 @@ def last_error(jsonl: str) -> str:
 
 def codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def _codex_candidates() -> list[Path]:
+    """Where a Codex that is not on PATH usually is (ARCHITECTURE §8 找 Codex). A program opened
+    from the macOS Finder only gets the system PATH, so Homebrew and npm are looked at by hand;
+    editors' Codex extensions carry a runnable copy of their own (seen 2026-11-26)."""
+    home = Path.home()
+    exe = "codex.exe" if os.name == "nt" else "codex"
+    found: list[Path] = []
+    if os.name == "nt":
+        local, roaming = os.environ.get("LOCALAPPDATA"), os.environ.get("APPDATA")
+        if local:
+            found.append(Path(local) / "Programs" / "OpenAI" / "Codex" / "bin" / exe)
+        if roaming:
+            found += [Path(roaming) / "npm" / "codex.cmd", Path(roaming) / "npm" / exe]
+    else:
+        found += [Path(p) / exe for p in ("/opt/homebrew/bin", "/usr/local/bin")]
+        found += [home / ".local" / "bin" / exe, home / ".npm-global" / "bin" / exe]
+        found += sorted((home / ".nvm" / "versions" / "node").glob(f"*/bin/{exe}"), reverse=True)
+        found += sorted(Path("/Applications/Codex.app/Contents").glob(f"**/{exe}"))  # not tried on a Mac
+    for editor in (".vscode", ".vscode-insiders", ".cursor", ".windsurf"):
+        found += sorted((home / editor / "extensions").glob(f"openai.chatgpt-*/bin/*/{exe}"), reverse=True)
+    return found
+
+
+def find_codex() -> str | None:
+    """The Codex command to run: on PATH, or where installers and editors put it."""
+    on_path = shutil.which("codex")
+    if on_path:
+        return on_path
+    return next((str(p) for p in _codex_candidates() if p.is_file()), None)
+
+
+def codex_desktop_app() -> bool:
+    """The Codex desktop app is installed. Its own codex.exe under WindowsApps cannot be run by
+    other programs (Access is denied, 2026-11-26), so it only tells the page what to say."""
+    if os.name == "nt":
+        apps = os.environ.get("LOCALAPPDATA")
+        return bool(apps) and any((Path(str(apps)) / "Microsoft" / "WindowsApps").glob("OpenAI.Codex_*"))
+    return Path("/Applications/Codex.app").is_dir()
 
 
 def user_mcp_servers(home: Path | None = None) -> list[str] | None:
@@ -305,9 +348,11 @@ def login_status(executable: str = "codex", timeout_s: int = 30) -> dict[str, ob
     """REQUIREMENTS §7 / ARCHITECTURE §8: detect the CLI and confirm it is logged in.
     Uses `codex login status` (verified in M1) instead of a model call, so detection
     costs no quota."""
-    exe = shutil.which(executable)
+    exe = find_codex() if executable == "codex" else shutil.which(executable)
     if exe is None:
-        return {"name": "codex", "installed": False, "logged_in": False, "detail": ""}
+        return {
+            "name": "codex", "installed": False, "logged_in": False, "detail": "", "desktop_app": codex_desktop_app()
+        }  # fmt: skip
     try:
         proc = subprocess.run(
             [exe, "login", "status"],
@@ -330,6 +375,15 @@ def login_status(executable: str = "codex", timeout_s: int = 30) -> dict[str, ob
     }
 
 
+# A model the account turned down, and the one that answered instead (this process).
+_SWAPPED: dict[str, str] = {}
+_MODEL_REFUSED = ("model_not_found", "model is not supported", "not in the accessible catalog")
+
+
+def _refused_model(error: str) -> bool:
+    return any(k in error for k in _MODEL_REFUSED)
+
+
 class CodexBackend:
     name = "codex"
 
@@ -341,16 +395,16 @@ class CodexBackend:
         executable: str = "codex",
         search: bool = False,
     ) -> None:
-        self.model = model
+        self.model = _SWAPPED.get(model or "", model)
         self.search = search  # the Searcher's backend: web search on, everything else as for the others
         self.scratch_root = scratch_root
         self.chat_timeout_s = chat_timeout_s
         self.executable = executable
 
     def _launcher(self) -> list[str]:
-        exe = shutil.which(self.executable)
+        exe = find_codex() if self.executable == "codex" else shutil.which(self.executable)
         if exe is None:
-            raise BackendError(f"'{self.executable}' not found on PATH")
+            raise BackendError(f"'{self.executable}' was not found on this computer")
         return [exe]
 
     def _base(self, workdir: Path, sandbox: str, chat: bool) -> list[str]:
@@ -371,7 +425,41 @@ class CodexBackend:
                     continue
             time.sleep(0.1)  # all busy: wait for one
 
-    def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
+    def _next_model(self, error: str, tried: list[str]) -> bool:
+        """The account refused the model (the desktop app may put one into the shared config that
+        the command line cannot use): try the next one Codex lists, and remember what worked."""
+        from linja.usage import codex_models
+
+        if not _refused_model(error) or len(tried) >= 4:
+            return False
+        tried.append(self.model or "")
+        nxt = next((m for m in codex_models(codex_home()) if m not in tried), None)
+        if nxt is None:
+            return False
+        log.warning("Codex refused the model %s; trying %s", self.model, nxt)
+        self.model = nxt
+        return True
+
+    def _remember(self, tried: list[str]) -> None:
+        for refused in tried:
+            if self.model:
+                _SWAPPED[refused] = self.model
+
+    def complete(
+        self, prompt: str, schema: dict[str, Any] | None = None, images: list[Path] | None = None
+    ) -> ChatResult:
+        tried: list[str] = []
+        while True:
+            try:
+                result = self._complete_once(prompt, schema, images)
+            except BackendError as err:
+                if self._next_model(str(err), tried):
+                    continue
+                raise
+            self._remember(tried)
+            return result
+
+    def _complete_once(self, prompt: str, schema: dict[str, Any] | None, images: list[Path] | None) -> ChatResult:
         if len(prompt) > MAX_PROMPT_CHARS:
             # Fail clearly instead of letting the CLI reject it (seen: 4.9M characters).
             raise BackendError(f"prompt too large ({len(prompt)} characters, limit {MAX_PROMPT_CHARS})")
@@ -382,7 +470,13 @@ class CodexBackend:
             safe_rmtree_within(workdir, self.scratch_root)
             workdir.mkdir(parents=True)
             out_file = workdir / "last_message.txt"
-            cmd = [*self._base(workdir, "read-only", chat=True), "-o", str(out_file)]
+            cmd = [*self._base(workdir, "read-only", chat=True)]
+            for n, img in enumerate(images or [], 1):
+                # Pictures go with the prompt (`codex exec -i`, tried 2026-11-26 with a scanned page).
+                copy = workdir / f"page-{n}{img.suffix.lower()}"
+                shutil.copyfile(img, copy)
+                cmd += ["-i", str(copy)]
+            cmd += ["-o", str(out_file)]
             if schema is not None:
                 schema_file = workdir / "schema.json"
                 schema_file.write_text(json.dumps(schema), encoding="utf-8")
@@ -429,6 +523,18 @@ class CodexBackend:
 
     def run(
         self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Activity | None = None
+    ) -> SolverResult:
+        tried: list[str] = []
+        while True:
+            result = self._run_once(workdir, prompt, timeout_s, log_dir, on_activity)
+            if result.exit_code not in (0, None) and self._next_model(result.error or "", tried):
+                continue
+            if result.exit_code == 0:
+                self._remember(tried)
+            return result
+
+    def _run_once(
+        self, workdir: Path, prompt: str, timeout_s: int, log_dir: Path, on_activity: Activity | None
     ) -> SolverResult:
         log_dir.mkdir(parents=True, exist_ok=True)
         cmd = [*self._base(workdir, "workspace-write", chat=False), "-o", str(log_dir / "last_message.txt")]

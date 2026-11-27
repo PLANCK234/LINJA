@@ -225,7 +225,21 @@ class OpenAICompatBackend:
             data = self._post({"messages": messages, **mode})
         return str(data["choices"][0]["message"].get("content") or "").strip(), _usage(data.get("usage"))
 
-    def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
+    def complete(
+        self, prompt: str, schema: dict[str, Any] | None = None, images: list[Path] | None = None
+    ) -> ChatResult:
+        if images:
+            # The OpenAI chat format for pictures (data URLs); a model that cannot see says so.
+            import base64
+
+            parts: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+            for img in images:
+                kind = "jpeg" if img.suffix.lower() in (".jpg", ".jpeg") else img.suffix.lower().lstrip(".")
+                url = f"data:image/{kind};base64,{base64.b64encode(img.read_bytes()).decode()}"
+                parts.append({"type": "image_url", "image_url": {"url": url}})
+            data = self._post({"messages": [{"role": "user", "content": parts}]})
+            text = str(data["choices"][0]["message"].get("content") or "").strip()
+            return ChatResult(text, None, _usage(data.get("usage")))
         if schema is None:
             text, usage = self._ask([{"role": "user", "content": prompt}], structured=False)
             return ChatResult(text, None, usage)

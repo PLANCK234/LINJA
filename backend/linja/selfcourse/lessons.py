@@ -43,6 +43,13 @@ MIN_PAGE_MINUTES = 0.5  # a figure-only page still takes a moment
 
 def read_pages(path: Path) -> list[str]:
     """Text of each page (PDF) or slide (PPTX); [] when it cannot be read."""
+    return read_pages_checked(path)[0]
+
+
+def read_pages_checked(path: Path) -> tuple[list[str], str]:
+    """The pages, and why there are none when there are none: "password" (locked with a
+    password), "damaged" (not a PDF LINJA can open), or "" (read; the pages may still be pictures,
+    workspace/scans.py). Encrypted PDFs without a password open with pypdf's crypto extra."""
     suffix = path.suffix.lower()
     try:
         if suffix == ".pdf":
@@ -50,12 +57,22 @@ def read_pages(path: Path) -> list[str]:
 
             logging.getLogger("pypdf").setLevel(logging.ERROR)
             reader = PdfReader(str(path))
-            return [(p.extract_text() or "").strip() for p in reader.pages[:MAX_PAGES]]
+            if reader.is_encrypted and not reader.decrypt(""):
+                return [], "password"
+            pages = []
+            for p in reader.pages[:MAX_PAGES]:
+                try:
+                    pages.append((p.extract_text() or "").strip())
+                except Exception:  # noqa: BLE001 - one broken page: the rest of the book is still read
+                    pages.append("")
+            return pages, ""
         if suffix == ".pptx":
-            return _pptx_slides(path)
-    except Exception as err:  # noqa: BLE001 - untrusted files: an unreadable one is listed, not fatal
-        log.info("cannot read pages of %s: %s", path.name, type(err).__name__)
-    return []
+            return _pptx_slides(path), ""
+    except Exception as err:  # noqa: BLE001 - untrusted files: an unreadable one is listed with its reason
+        name = type(err).__name__
+        log.info("cannot read pages of %s: %s", path.name, name)
+        return [], "password" if "Password" in name or "NotDecrypted" in name else "damaged"
+    return [], ""
 
 
 _SLIDE = re.compile(r"ppt/slides/slide(\d+)\.xml$")
@@ -82,7 +99,10 @@ def _pages_path(cdir: Path, file_id: int) -> Path:
 
 
 def cache_pages(cdir: Path, file_id: int, path: Path) -> int:
-    pages = read_pages(path)
+    return store_pages(cdir, file_id, read_pages(path))
+
+
+def store_pages(cdir: Path, file_id: int, pages: list[str]) -> int:
     target = _pages_path(cdir, file_id)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(pages, ensure_ascii=False), encoding="utf-8")

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
 import sqlite3
 import subprocess
 import threading
@@ -89,15 +88,33 @@ def plus_messages(model: str | None) -> tuple[int, int] | None:
 
 
 def codex_default_model(home: Path | None = None) -> str | None:
-    """The model Codex uses when LINJA names none: the user's own config (read only)."""
+    """The model Codex uses when LINJA names none: the user's own config (read only), if the
+    command-line Codex can use it. The Codex desktop app shares that config and may set a model
+    only it has (seen 2026-11-26: every call failed with model_not_found); then the first model
+    the command line lists for the account (``models_cache.json``, its own order) is used."""
     from linja.backends.cli_codex import codex_home
 
+    base = home or codex_home()
     try:
-        data = tomllib.loads(((home or codex_home()) / "config.toml").read_text(encoding="utf-8"))
+        data = tomllib.loads((base / "config.toml").read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return None
-    model = data.get("model")
-    return model if isinstance(model, str) else None
+        data = {}
+    model = data.get("model") if isinstance(data.get("model"), str) else None
+    listed = codex_models(base)
+    if listed and model not in listed:
+        return listed[0]
+    return model
+
+
+def codex_models(home: Path) -> list[str]:
+    """The models the command-line Codex lists for this account, best first ([] if unknown)."""
+    try:
+        cache = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    rows = [m for m in cache.get("models", []) if isinstance(m, dict) and m.get("slug")]
+    shown = [m for m in rows if m.get("visibility", "list") == "list"]
+    return [str(m["slug"]) for m in sorted(shown, key=lambda m: m.get("priority", 99))]
 
 
 def record(
@@ -160,11 +177,15 @@ class Metered:
         if reason:
             raise UsageLimit(reason)
 
-    def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
+    def complete(
+        self, prompt: str, schema: dict[str, Any] | None = None, images: list[Path] | None = None
+    ) -> ChatResult:
         self._check()
         started = time.monotonic()
         try:
-            result: ChatResult = self._inner.complete(prompt, schema)
+            result: ChatResult = (
+                self._inner.complete(prompt, schema, images=images) if images else self._inner.complete(prompt, schema)
+            )
         except Exception:
             self._write(Usage(), started, False)
             raise
@@ -208,7 +229,9 @@ def parse_windows(result: dict[str, Any]) -> Windows:
 def read_codex_windows(timeout_s: int = READ_TIMEOUT_S) -> Windows:
     """Ask the installed Codex for its limits (docs/spikes/codex-limits.local.md). Uses no
     quota: no prompt is sent."""
-    exe = shutil.which("codex")
+    from linja.backends.cli_codex import find_codex
+
+    exe = find_codex()
     if exe is None:
         raise BackendError("codex is not installed")
     proc = subprocess.Popen(

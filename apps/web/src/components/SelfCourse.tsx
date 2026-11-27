@@ -81,6 +81,51 @@ export function NewCourse({ onMade }: { onMade?: (id: number) => void }) {
   );
 }
 
+/** How far the AI has read a scan, why it stopped, and "read again" (REQUIREMENTS §4.15 资料的读取). */
+function FileReading({ file, scanning, onAgain }: { file: SelfCourse["files"][number]; scanning: boolean; onAgain: () => void }) {
+  const r = file.reading;
+  const again = (label: string) => (
+    <button className="button" type="button" disabled={scanning} onClick={onAgain}>
+      {label}
+    </button>
+  );
+  if (!r) {
+    if (!file.unreadable) return null;
+    return (
+      <span className="file-reading">
+        <span className="muted small">{scanning ? t("self.read.waiting") : t("self.folder.unreadable")}</span>
+        {!scanning && again(t("self.read.start"))}
+      </span>
+    );
+  }
+  if (r.stopped) {
+    return (
+      <span className="file-reading">
+        <span className="attention small">{t(`self.read.stopped.${r.stopped}`)}</span>
+        {r.stopped !== "password" && r.stopped !== "damaged" && again(t("self.read.again"))}
+      </span>
+    );
+  }
+  if (!r.finished) {
+    return (
+      <span className="file-reading">
+        <progress className="read-progress" max={Math.max(1, r.total)} value={r.done} aria-label={file.title} />
+        <span className="muted small" role="status">
+          {scanning ? t("self.read.progress", { done: r.done, total: r.total }) : t("self.read.paused", { done: r.done, total: r.total })}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="file-reading">
+      <span className="muted small" title={t("self.read.cached")}>
+        {t("self.read.done", { done: r.done, total: r.total })}
+      </span>
+      {again(t("self.read.again"))}
+    </span>
+  );
+}
+
 /** The course's folder, what was found and collected, what the student is asked to find, and the
  * conversation with the Coach about the plan. */
 export function OwnCourse({ courseId, onLessons }: { courseId: number; onLessons: () => void }) {
@@ -127,9 +172,9 @@ export function OwnCourse({ courseId, onLessons }: { courseId: number; onLessons
           ) : (
             <ul className="own-files">
               {mats.map((f) => (
-                <li key={f.id} className={f.unreadable ? "is-unreadable" : ""}>
+                <li key={f.id} className={f.unreadable && !f.reading?.finished ? "is-unreadable" : ""}>
                   <span>{f.location ? `${f.location}/` : ""}{f.title}</span>
-                  {f.unreadable && <span className="muted small">{t("self.folder.unreadable")}</span>}
+                  <FileReading file={f} scanning={data.busy.includes("scan")} onAgain={() => run(api.selfReread(courseId, f.id))} />
                 </li>
               ))}
             </ul>
