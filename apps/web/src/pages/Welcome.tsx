@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { CanvasUrlField } from "../components/CanvasUrlField";
 import { CodexCard } from "../components/CodexLogin";
+import { FoundAI } from "../components/FoundAI";
 import { DefaultLanguage } from "../components/DefaultLanguage";
 import { FirstSync } from "../components/FirstSync";
 import { useData } from "../useData";
@@ -89,6 +90,7 @@ function AiStep({ next }: { next: () => void }) {
   const services = data.filter((b) => b.api);
   return (
     <div className="stack">
+      <FoundAI />
       {programs.map((b) => (
         <CodexCard key={b.name} b={b} onReady={reload} />
       ))}

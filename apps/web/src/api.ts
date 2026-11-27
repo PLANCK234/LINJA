@@ -218,6 +218,8 @@ export type BackendInfo = {
   name: string;
   installed: boolean;
   logged_in: boolean;
+  /** Codex only: the desktop app is installed (its own command cannot be run by other programs). */
+  desktop_app?: boolean;
   detail: string;
   api?: boolean;
   base_url?: string;
@@ -233,7 +235,7 @@ export type LocalServer = { name: string; url: string; models: string[] };
 
 export type Role = "main" | "solver" | "coach" | "translator" | "searcher";
 export const ROLES: Role[] = ["main", "solver", "coach", "translator", "searcher"];
-export type RoleChoice = { kind: string; model: string; effective_kind: string; effective_model: string | null };
+export type RoleChoice = { kind: string; model: string; effective_kind: string; effective_model: string | null; auto?: boolean };
 
 export type FlowStep = {
   role: Role;
@@ -796,7 +798,7 @@ export const api = {
   aiCheck: (kind: string, only: string[] = []) => call<AiCheck>("POST", `/api/backends/${kind}/check`, { only }),
   aiCheckState: (kind: string) => call<AiCheck>("GET", `/api/backends/${kind}/check`),
   testApi: (kind: string) =>
-    call<{ ok: boolean; model?: string; reply?: string; error?: string }>("POST", `/api/backends/${kind}/test`),
+    call<{ ok: boolean; model?: string; reply?: string; error?: string; assigned?: Record<string, string> }>("POST", `/api/backends/${kind}/test`),
   pet: (focus = false, after = -1) => call<PetState>("GET", `/api/pet?focus=${focus}&after=${after}`),
   petGrowth: () => call<PetGrowth>("GET", "/api/pet/growth"),
   petRoster: () => call<PetRosterEntry[]>("GET", "/api/pet/roster"),

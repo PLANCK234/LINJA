@@ -49,6 +49,9 @@ export function CodexCard({ b, onReady }: { b: BackendInfo; onReady: () => void 
         </span>
       </div>
       <span className="muted small">{t("ai.how.codex")}</span>
+      {!b.installed && b.desktop_app && (
+        <p className="attention small">{t("codex.desktopOnly")}</p>
+      )}
       {!b.installed && (
         <p className="muted small">
           {t("codex.about")}{" "}

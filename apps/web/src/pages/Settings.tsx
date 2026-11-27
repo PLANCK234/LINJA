@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { CanvasWindowLogin } from "../components/CanvasWindowLogin";
 import { CanvasUrlField } from "../components/CanvasUrlField";
 import { CodexCard } from "../components/CodexLogin";
+import { FoundAI } from "../components/FoundAI";
 import { PetBody } from "../components/PetBody";
 import { PETS } from "../petKinds";
 import { DefaultLanguage } from "../components/DefaultLanguage";
@@ -291,6 +292,7 @@ function RolesSection({ s, reload }: { s: Settings; reload: () => void }) {
                 <select
                   className="input"
                   aria-label={t("roles.backend", { role: t(`role.${r}`) })}
+                  title={choice?.auto ? t("roles.auto") : undefined}
                   value={choice?.effective_kind ?? "codex"}
                   disabled={kinds.length < 1}
                   onChange={(e) => void api.updateSettings({ [`backend.roles.${r}.kind`]: e.target.value }).then(reload)}
@@ -510,11 +512,13 @@ function ApiSection({ reload }: { reload: () => void }) {
   const backends = useData(api.backends, []);
   const list = (backends.data ?? []).filter((b) => b.api);
   const programs = (backends.data ?? []).filter((b) => !b.api && b.installed && b.logged_in);
-  const toSignIn = (backends.data ?? []).filter((b) => !b.api && b.installed && !b.logged_in);
+  // Not signed in, or not found (with what to install, and a word when only the desktop app is there).
+  const toSignIn = (backends.data ?? []).filter((b) => !b.api && !b.logged_in);
   return (
     <section className="section" aria-labelledby="ai-services">
       <h2 id="ai-services">{t("ai.title")}</h2>
       <p className="muted">{t("ai.intro")}</p>
+      <FoundAI />
       {toSignIn.map((b) => (
         <CodexCard key={b.name} b={b} onReady={backends.reload} />
       ))}
@@ -588,6 +592,29 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
   const [model, setModel] = useState(b.model ?? "");
   const [note, setNote] = useState<string | null>(null);
   const fail = (e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+  // Pasting the key is the whole step (REQUIREMENTS §7.0): saved and tested at once.
+  const saveKey = async (pasted: string) => {
+    const k = pasted.trim();
+    if (!k) return;
+    try {
+      await api.setApiKey(b.name, k);
+      setKey("");
+      reload();
+      test();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const pasteKey = () => {
+    if (!navigator.clipboard?.readText) {
+      setNote(t("ai.pasteByHand"));
+      return;
+    }
+    navigator.clipboard.readText().then(
+      (text) => (text.trim() ? void saveKey(text) : setNote(t("ai.clipboardEmpty"))),
+      () => setNote(t("ai.pasteByHand")),
+    );
+  };
   const save = async () => {
     try {
       await api.updateSettings({ [`backend.api.${b.name}.base_url`]: url, [`backend.api.${b.name}.model`]: model });
@@ -606,7 +633,11 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
     setNote(t("ai.testing"));
     api
       .testApi(b.name)
-      .then((r) => setNote(r.ok ? t("ai.testOk", { model: r.model ?? "", reply: r.reply ?? "" }) : t("ai.testFail", { error: r.error ?? "" })))
+      .then((r) => {
+        const roles = Object.keys(r.assigned ?? {});
+        const given = roles.length ? " " + t("ai.assigned", { roles: roles.map((x) => t(`role.${x}`)).join(t("list.sep")) }) : "";
+        setNote(r.ok ? t("ai.testOk", { model: r.model ?? "", reply: r.reply ?? "" }) + given : t("ai.testFail", { error: r.error ?? "" }));
+      })
       .catch(fail);
   };
   return (
@@ -637,14 +668,40 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
                 }}
               />
             )}
+            {b.key_page && !b.logged_in && (
+              <ol className="key-steps small">
+                <li>
+                  <a className="button" href={b.key_page} target="_blank" rel="noreferrer">
+                    {t("ai.openKeyPage", { name: t(`ai.kind.${b.name}`) })}
+                  </a>{" "}
+                  {t("ai.step.signIn")}
+                </li>
+                <li>{t("ai.step.create")}</li>
+                <li>
+                  <button className="button button-primary" type="button" onClick={pasteKey}>
+                    {t("ai.pasteKey")}
+                  </button>{" "}
+                  {t("ai.step.paste")}
+                </li>
+              </ol>
+            )}
             <label className="field">
               {t(b.key_optional ? "ai.keyOptional" : "ai.key")}
-              <input className="input mono" type="password" autoComplete="off" value={key} placeholder={b.logged_in && !b.key_optional ? t("ai.keySaved") : ""} onChange={(e) => setKey(e.target.value)} />
-              {b.key_page && (
-                <a className="small" href={b.key_page} target="_blank" rel="noreferrer">
-                  {t("ai.getKey")}
-                </a>
-              )}
+              <input
+                className="input mono"
+                type="password"
+                autoComplete="off"
+                value={key}
+                placeholder={b.logged_in && !b.key_optional ? t("ai.keySaved") : t("ai.keyPlaceholder")}
+                onChange={(e) => setKey(e.target.value)}
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData("text");
+                  if (text.trim() && !b.key_optional) {
+                    e.preventDefault();
+                    void saveKey(text);
+                  }
+                }}
+              />
             </label>
             {/* The address is filled in and the model has a recommendation: most never open this. */}
             <details className="paste" open={!b.recommended && b.name !== "local"}>
