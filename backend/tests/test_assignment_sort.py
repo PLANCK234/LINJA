@@ -86,7 +86,7 @@ def test_many_overlapping_groups_are_merged_by_main(conn: sqlite3.Connection, tm
         def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
             seen.append(prompt)
             return ChatResult("", {"groups": [
-                {"old": "课程作业", "new": "作业"},
+                {"old": "课程作业 (work to hand in)", "new": "作业"},  # the listing's note repeated
                 {"old": "考勤与参与", "new": "出勤与参与"},
                 {"old": "考试与成绩通知", "new": "作业"},  # a not-work group into a work one: refused
             ]})  # fmt: skip

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from typing import Any
 
@@ -171,7 +172,8 @@ def merge_groups(conn: sqlite3.Connection, chat: ChatBackend, language: str) -> 
         "You are Main of LINJA. Do not run any commands. These are the groups the student's Canvas entries are "
         f"sorted into. Merge groups that mean the same or overlap into one clear name in {language}, so that "
         f"there are at most {MAX_GROUPS} groups and each says plainly what it holds (for example homework, "
-        "projects, peer review, exam and grade notices, attendance and participation, notices). Never merge a "
+        "projects, peer review, exam and grade notices, attendance and participation, notices). Every name "
+        f"must be in {language}: rename a group whose name is in another language. Never merge a "
         'work group with a not-work group. Return JSON {"groups": [{"old": name, "new": name}, ...]}, one '
         "item for every group listed, new = old when it stays.\n\n## Groups\n\n" + listing
     )
@@ -181,6 +183,9 @@ def merge_groups(conn: sqlite3.Connection, chat: ChatBackend, language: str) -> 
     mapping: dict[str, str] = {}
     for it in rows:
         old, new = str(it.get("old") or "").strip(), str(it.get("new") or "").strip()[:40]
+        if old not in work_of:
+            # Main may repeat the listing's note: "Homework (work to hand in)" means "Homework".
+            old = re.sub("\\s*[(\uff08][^()\uff08\uff09]*[)\uff09]\\s*$", "", old)
         if old in work_of and new and new != old:
             # A name already used by the other side (work / not work) is not taken: kinds stay apart.
             if any(g == new and w != work_of[old] for g, w in used):
