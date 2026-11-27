@@ -107,8 +107,15 @@ fn on_menu(app: &AppHandle, id: &str) {
 }
 
 fn toggle_pet(app: &AppHandle) {
+    let visible = !app.state::<Shell>().pet_visible.load(Ordering::SeqCst);
+    set_pet_visible(app, visible);
+    remember_pet_visible(app, visible);
+}
+
+/// Show or hide the pet window. The backend keeps the choice (`pet.visible`), so the home page's
+/// switch, the pet's own menu and the tray agree, and it lasts across restarts (DESIGN 首页).
+pub(crate) fn set_pet_visible(app: &AppHandle, visible: bool) {
     let shell = app.state::<Shell>();
-    let visible = !shell.pet_visible.load(Ordering::SeqCst);
     shell.pet_visible.store(visible, Ordering::SeqCst);
     if visible {
         windows::show_pet(app);
@@ -116,6 +123,41 @@ fn toggle_pet(app: &AppHandle) {
         let _ = w.hide();
     }
     refresh_menu(app);
+}
+
+/// Tell the backend what the tray or the window's close button chose.
+fn remember_pet_visible(app: &AppHandle, visible: bool) {
+    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+        return;
+    };
+    let body = format!("{{\"pet.visible\": {visible}}}");
+    thread::spawn(move || {
+        if let Err(err) = local_http::request(
+            &ep,
+            "PATCH",
+            "/api/settings",
+            Some(&body),
+            Duration::from_secs(10),
+        ) {
+            eprintln!("could not keep the pet's visibility: {err}");
+        }
+    });
+}
+
+/// The pet's visibility as the backend keeps it; shown when it cannot be read.
+pub(crate) fn pet_visible_setting(app: &AppHandle) -> bool {
+    let Some(ep) = app.state::<Shell>().supervisor.endpoint() else {
+        return true;
+    };
+    match local_http::get(&ep, "/api/settings") {
+        Ok((200, body)) => pet_visible_in(&body),
+        _ => true,
+    }
+}
+
+fn pet_visible_in(settings: &str) -> bool {
+    let value: serde_json::Value = serde_json::from_str(settings).unwrap_or_default();
+    value["pet"]["visible"].as_bool().unwrap_or(true)
 }
 
 fn toggle_focus(app: &AppHandle) {
@@ -261,7 +303,15 @@ pub fn run() {
             // Start (or attach to) the backend, then open the windows.
             thread::spawn(move || {
                 if handle.state::<Shell>().start_backend(&handle) {
-                    windows::show_pet(&handle);
+                    if pet_visible_setting(&handle) {
+                        windows::show_pet(&handle);
+                    } else {
+                        handle
+                            .state::<Shell>()
+                            .pet_visible
+                            .store(false, Ordering::SeqCst);
+                        refresh_menu(&handle);
+                    }
                     pet::watch(handle.clone());
                     windows::show_dashboard(&handle, "/");
                     notify::watch_events(handle.clone());
@@ -283,6 +333,7 @@ pub fn run() {
                         .pet_visible
                         .store(false, Ordering::SeqCst);
                     refresh_menu(window.app_handle());
+                    remember_pet_visible(window.app_handle(), false);
                 }
             }
             // The title bar follows the system's light or dark mode (DESIGN §4.1).
@@ -312,6 +363,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_pet_shows_unless_the_settings_say_otherwise() {
+        assert!(super::pet_visible_in(r#"{"pet": {"visible": true}}"#));
+        assert!(!super::pet_visible_in(r#"{"pet": {"visible": false}}"#));
+        assert!(super::pet_visible_in("not json"));
+        assert!(super::pet_visible_in(r#"{"pet": {}}"#));
+    }
+
     use super::prefers_x11;
 
     #[test]

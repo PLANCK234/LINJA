@@ -27,6 +27,11 @@ export type AssignmentSummary = {
   course_code: string;
   blocking_todos: number;
   active?: boolean;
+  /** REQUIREMENTS §4.6.1: open, missing (within a week), or why it is not shown. */
+  status?: "open" | "missing" | "submitted" | "graded" | "excused" | "old_missing" | "closed" | "offline" | "hidden";
+  missing?: boolean;
+  hidden?: boolean;
+  submitted_at?: string | null;
 };
 
 export type Version = {
@@ -165,7 +170,7 @@ export type Settings = {
   packs: string[];
   profile: Profile;
   learning: { auto: boolean; run_code: boolean; external: boolean; collect: boolean; runtimes: Record<string, boolean> };
-  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: PetId; sound: boolean; volume: number };
+  pet: { talk: "off" | "sometimes" | "often"; quiz: boolean; character: PetId; sound: boolean; volume: number; visible: boolean };
   executor: { parallel_runs: number };
   ui: { language: Lang; default_language: Lang };
   translator: { older: boolean; has_older: boolean };
@@ -663,6 +668,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   today: () => call<Today>("GET", "/api/today"),
+  hideAssignment: (id: number, hidden: boolean) => call<{ id: number; hidden: boolean }>("PUT", `/api/assignments/${id}/hidden`, { hidden }),
   assignments: (all = false) => call<AssignmentSummary[]>("GET", `/api/assignments${all ? "?all=true" : ""}`),
   flow: (id: number) => call<Flow>("GET", `/api/assignments/${id}/flow`),
   brief: (id: number) => call<Brief>("GET", `/api/assignments/${id}/brief`),
@@ -877,6 +883,7 @@ const EVENT_TYPES = [
   "searcher_note",
   "ai_checked",
   "roles_assigned",
+  "pet_visibility",
   "scan_reading",
   "distill_failed",
   "canvas_session_lost",

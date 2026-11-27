@@ -5468,6 +5468,40 @@ div.course-card.is-dragging {
   padding-left: var(--space-5);
 }
 
+/* Another pet comes out (petSwap.ts): the one going shrinks away, the new one pops in. */
+.pet-swap-out {
+  animation: pet-swap-out 200ms ease-in forwards;
+}
+
+.pet-swap-in {
+  animation: pet-swap-in 350ms var(--ease-pop);
+}
+
+@keyframes pet-swap-out {
+  to {
+    opacity: 0;
+    transform: scale(0.55) translateY(8%);
+  }
+}
+
+@keyframes pet-swap-in {
+  from {
+    opacity: 0;
+    transform: scale(0.55) translateY(8%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-swap-out,
+  .pet-swap-in {
+    animation: none;
+  }
+}
+
 /* Growing into the next form: a glow, a little bigger, then the new one (Pet.tsx EVOLVE_MS). */
 .pet-evolving {
   animation: pet-evolve 2.4s var(--ease);
@@ -5998,4 +6032,64 @@ div.course-card.is-dragging {
 .api-how {
   display: block;
   margin-top: var(--space-1);
+}
+
+/* The home page's "on the desktop" switch (DESIGN 首页, 2026-11-27). */
+.pet-switch-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.slide-switch {
+  position: relative;
+  flex: none;
+  width: calc(var(--space-6) + var(--space-3));
+  height: calc(var(--space-4) + var(--space-2));
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  cursor: pointer;
+  transition: background var(--duration-ui) var(--ease), border-color var(--duration-ui) var(--ease);
+}
+
+.slide-switch.is-on {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.slide-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px var(--color-scrim);
+  transition: transform var(--duration-ui) var(--ease-pop);
+}
+
+.slide-switch.is-on .slide-knob {
+  transform: translateX(calc(var(--space-6) + var(--space-3) - var(--space-4) - 6px));
+}
+
+.slide-switch:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide-switch,
+  .slide-knob {
+    transition: none;
+  }
+}
+
+/* "More assignments": collapsed until asked for (REQUIREMENTS §4.6.1). */
+.more-toggle {
+  align-self: flex-start;
 }

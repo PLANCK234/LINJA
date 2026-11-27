@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type PetChatLine, type PetGrowth, type PetUnlocks } from "../api";
 import { PetBody } from "../components/PetBody";
+import { PetSwitch } from "../components/PetSwitch";
 import { RichInline } from "../components/Rich";
 import { t } from "../i18n";
 import { useActor, useBlink } from "../petActor";
 import { PETS, type PetId } from "../petKinds";
 import { useData } from "../useData";
+import { useSwap } from "../petSwap";
 import { TodayPage } from "./Today";
 
 /* The home page (REQUIREMENTS §8.1, DESIGN 首页): Main, who looks like the student's pet. Say what
@@ -24,7 +26,6 @@ export function HomePage() {
   return (
     <div>
       <MainDesk growth={growth.data} />
-      {unlocks.data.free > 0 && <ChoosePet unlocks={unlocks.data} first={false} onChosen={reload} />}
       <TodayPage />
     </div>
   );
@@ -44,6 +45,7 @@ function MainDesk({ growth }: { growth: PetGrowth }) {
   const newest = useRef<number | null>(null);
   const waiting = busy || (data ?? []).some((l) => l.status === "pending");
   const name = t(`petSettings.character.${pet}`);
+  const look = useSwap({ pet, form: growth.form, wearing: growth.wearing }, pet);
 
   useEffect(() => {
     if (!waiting) return undefined;
@@ -81,8 +83,8 @@ function MainDesk({ growth }: { growth: PetGrowth }) {
             <p>{lastPet.status === "pending" ? t("pet.chat.thinking", { name }) : <RichInline text={lastPet.body ?? ""} />}</p>
           </div>
         )}
-        <div className="main-desk-figure">
-          <PetBody pet={pet} form={growth.form} motion={act?.id ?? (waiting ? "think" : null)} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={growth.wearing} />
+        <div className={`main-desk-figure${look.phase ? ` pet-swap-${look.phase}` : ""}`}>
+          <PetBody pet={look.shown.pet} form={look.shown.form} motion={act?.id ?? (waiting ? "think" : null)} side={act?.side ?? 1} take={act?.take ?? 0} blink={blink} wearing={look.shown.wearing} />
         </div>
         <h1 id="main-desk" className="main-desk-name">
           {t("home.iam", { name })}
@@ -90,6 +92,7 @@ function MainDesk({ growth }: { growth: PetGrowth }) {
         <span className="muted small">
           {t(`pet.form.${pet}.${growth.form}`)} · {t("companion.level", { n: growth.level })}
         </span>
+        <PetSwitch name={name} />
       </div>
       <div className="card stack main-desk-talk">
         <ol className="chat-lines" ref={log} aria-live="polite">

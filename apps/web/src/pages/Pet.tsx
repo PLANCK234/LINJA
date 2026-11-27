@@ -14,6 +14,7 @@ import { canPlay, foremost, Life, motionsAt, Presence } from "../petLife";
 import { motion as motionOf, motionsOf, type MotionId } from "../petMotions";
 import { playBeat, playSound, setVoice, unlockSound, type PetSound } from "../petSound";
 import { useData } from "../useData";
+import { useSwap } from "../petSwap";
 import { questionShown } from "../question";
 
 /* The desktop pet window (loaded by the shell). What the pet shows and says is decided
@@ -133,6 +134,8 @@ export function PetPage() {
   const growth = useRef(data?.growth);
   growth.current = data?.growth;
   const hush = focus || (data?.quiet ?? false);
+  // Another pet comes out: the one going leaves first (DESIGN 五只桌宠与形态, 2026-11-27).
+  const look = useSwap({ pet: data?.character ?? "berry", growth: data?.growth }, data?.character ?? "berry");
   const who = useRef<{ character: PetId; hush: boolean; talks: boolean }>({ character: "berry", hush: false, talks: false });
   who.current = { character: data?.character ?? "berry", hush, talks: (data?.talk_every_s ?? 0) > 0 && !hush };
   const life = useRef(new Life());
@@ -764,7 +767,7 @@ export function PetPage() {
       )}
       <div
         ref={figure}
-        className={`pet-figure pet-${data.state}${data.urgent ? " pet-urgent" : ""}${evolving ? " pet-evolving" : ""}`}
+        className={`pet-figure pet-${data.state}${data.urgent ? " pet-urgent" : ""}${evolving ? " pet-evolving" : ""}${look.phase ? ` pet-swap-${look.phase}` : ""}`}
         role="img"
         aria-label={t(`pet.state.${data.state}`)}
         onPointerDown={onPointerDown}
@@ -773,15 +776,15 @@ export function PetPage() {
         onPointerCancel={onPointerUp}
       >
         <PetBody
-          pet={data.character}
-          form={data.growth.form}
+          pet={look.shown.pet}
+          form={look.shown.growth?.form ?? data.growth.form}
           motion={now_.id ?? null}
           side={now_.side}
           take={now_.take}
           blink={blink}
           live={live}
           badge={badge}
-          wearing={data.growth.wearing}
+          wearing={look.shown.growth?.wearing ?? data.growth.wearing}
           onZone={(z) => {
             setZone(z);
             if (z) setLastTouch(Date.now());
@@ -825,6 +828,7 @@ export function PetPage() {
             saveAndReload({ "pet.volume": v });
           }}
           onQuiet={quiet}
+          onHide={() => saveAndReload({ "pet.visible": false })}
           onSwitch={(pet) => saveAndReload({ "pet.character": pet })}
           onTalk={() => setTalking(true)}
         />

@@ -245,6 +245,9 @@ class PetSettings:
     character: str = "berry"  # DESIGN 五只桌宠 (owner, 2026-11-26): berry | tide | cream | clock | cube
     sound: bool = True  # short sound effects, made in the page (DESIGN §6 声音)
     volume: int = 60  # 20 | 40 | 60 | 80 | 100
+    # Shown on the desktop (DESIGN 首页, 2026-11-27): the home page's switch, the pet's own menu and
+    # the tray all set it; the shell follows the pet_visibility event and reads it at start.
+    visible: bool = True
 
 
 DEFAULT_LANGUAGE = "en"

@@ -65,6 +65,33 @@ class Progress:
         self.last_file = title
 
 
+def submission_record(a: dict[str, Any]) -> dict[str, Any]:
+    """The student's own submission as Canvas reports it (Submissions API: ``workflow_state`` is
+    submitted, unsubmitted, graded or pending_review; ``submitted_at``; ``missing``; ``excused``)."""
+    sub = a.get("submission") if isinstance(a.get("submission"), dict) else {}
+    return {
+        "submission_state": sub.get("workflow_state"),
+        "submitted_at": sub.get("submitted_at"),
+        "missing": int(bool(sub.get("missing"))),
+        "excused": int(bool(sub.get("excused"))),
+    }
+
+
+def _store_submission(conn: sqlite3.Connection, aid: int, record: dict[str, Any], row: sqlite3.Row | None) -> None:
+    if row is not None and all(row[k] == v for k, v in record.items()):
+        return
+    conn.execute(
+        "UPDATE assignment SET submission_state = ?, submitted_at = ?, missing = ?, excused = ? WHERE id = ?",
+        (record["submission_state"], record["submitted_at"], record["missing"], record["excused"], aid),
+    )
+    if row is not None and activity.status(record | {"submission_types": row["submission_types"]}) in (
+        "submitted",
+        "graded",
+        "excused",
+    ):
+        record_event(conn, "assignment_changed", "assignment", aid, handed_in=True)
+
+
 def content_hash(a: dict[str, Any], attachment_ids: list[str]) -> str:
     basis = {
         "name": a.get("name"),
@@ -277,6 +304,10 @@ def sync_assignment(
     h = content_hash(a, att_ids)
     types = list(a.get("submission_types") or [])
     row = conn.execute("SELECT * FROM assignment WHERE source = ? AND external_id = ?", (SOURCE, ext_id)).fetchone()
+    record = submission_record(a)
+    if row is not None:
+        # The student's submission changes without the assignment changing: kept on every sync.
+        _store_submission(conn, int(row["id"]), record, row)
     if row is not None and row["content_hash"] == h:
         report.unchanged += 1
         return
@@ -286,7 +317,7 @@ def sync_assignment(
         paths.archive_source(adir)
     # REQUIREMENTS §4.6.1: past-deadline or offline-only assignments get no attachments
     # and no rule TODOs; their files still reach the course library (§4.9).
-    active = activity.is_active(a.get("due_at"), a.get("lock_at"), types)
+    active = activity.is_active(a.get("due_at"), a.get("lock_at"), types, row=record)
     got, failed = _write_source(client, adir, a, course["code"], content, download=active)
     report.attachments += got
     now = utcnow()
@@ -310,6 +341,7 @@ def sync_assignment(
             (course["id"], SOURCE, ext_id, *fields, State.DISCOVERED, str(adir), now, now),
         )
         aid = int(cur.lastrowid or 0)
+        _store_submission(conn, aid, record, None)
         record_event(conn, "assignment_discovered", "assignment", aid, course_id=course["id"])
         transition(conn, aid, State.AWAITING_GO if trigger == "ask" else State.IDLE, reason=f"trigger={trigger}")
         report.new += 1

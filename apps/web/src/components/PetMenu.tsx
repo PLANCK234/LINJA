@@ -27,6 +27,7 @@ export function PetMenu(props: {
   onSound: () => void;
   onVolume: (v: number) => void;
   onQuiet: () => void;
+  onHide: () => void;
   onSwitch: (pet: PetId) => void;
   onTalk: () => void;
 }) {
@@ -115,6 +116,7 @@ export function PetMenu(props: {
             </div>
           )}
           {item(t("pet.menu.quiet"), props.onQuiet)}
+          {item(t("pet.menu.hide"), props.onHide)}
           {into("switch", true)}
         </>
       )}

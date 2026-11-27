@@ -92,7 +92,8 @@ def test_v20_existing_unlock_choices_survive_upgrade(tmp_path: Path, chosen: lis
         with db.connect(path) as upgraded:
             assert upgraded.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
             assert upgraded.execute("SELECT value FROM pet_state WHERE key = 'unlocked'").fetchone()[0] == stored
-            assert pet_growth.unlocked(upgraded) == chosen
+            assert pet_growth.unlocked(upgraded) == list(pet_growth.PETS), "all five are open now"
+            assert pet_growth.unlock_state(upgraded)["first"] is False, "the first choice was made before"
             assert upgraded.execute("SELECT xp FROM pet_ledger WHERE pet = 'tide'").fetchone()[0] == 10
 
 
@@ -112,7 +113,7 @@ def test_v18_progress_is_berrys(tmp_path: Path) -> None:
         assert tuple(new.execute("SELECT pet, xp FROM pet_ledger").fetchone()) == ("berry", 10)
         assert new.execute("SELECT pet FROM pet_item").fetchone()[0] == "berry"
         assert {r[0] for r in new.execute("SELECT key FROM pet_state")} == {"berry:needs", "seed", "unlocked"}
-        assert pet_growth.unlocked(new) == ["berry"], "progress from before keeps 莓莓 open (v21)"
+        assert pet_growth.unlock_state(new)["first"] is False, "progress from before counts as chosen (v21)"
 
 
 # ----------------------------------------------------------------------------- talking
@@ -200,23 +201,20 @@ def test_api(client: TestClient, ctx: services.Context) -> None:
     assert client.get("/api/pet", headers=H).json()["growth"]["pet"] == "cube"
 
 
-def test_one_pet_to_begin_with_more_as_the_levels_add_up(conn: sqlite3.Connection) -> None:
-    """Owner, 2026-11-26: choose one; the others unlock as the open pets' levels add up."""
+def test_all_five_are_open_each_from_level_one(conn: sqlite3.Connection) -> None:
+    """Owner, 2026-11-26 evening: all unlocked; each starts at level 1 with its own progress."""
     st = pet_growth.unlock_state(conn)
-    assert st["first"] and st["free"] == 1 and st["unlocked"] == []
+    assert st["first"] and st["free"] == 0 and st["unlocked"] == list(pet_growth.PETS)
     pet_growth.choose(conn, "cream")
-    assert pet_growth.active(conn) == "cream" and pet_growth.unlocked(conn) == ["cream"]
-    with pytest.raises(pet_growth.PetLocked):
-        pet_growth.choose(conn, "clock")
-    pet_growth.add(conn, "x", "quest", NOW, xp=400, pet="cream")  # level 5 and more
+    assert pet_growth.active(conn) == "cream" and not pet_growth.unlock_state(conn)["first"]
+    pet_growth.add(conn, "x", "quest", NOW, xp=400, pet="cream")
     pet_growth.settle_levels(conn, NOW, pet="cream")
-    assert pet_growth.unlock_state(conn)["free"] == 1
+    pet_growth.choose(conn, "clock")  # any other, at once
+    roster = {r["pet"]: (r["unlocked"], r["level"]) for r in pet_growth.roster(conn, NOW)}
+    assert all(open_ for open_, _ in roster.values())
+    assert roster["clock"][1] == 1 and roster["cream"][1] > 1, "each keeps its own level"
     moments = [json.loads(r[0])["moment"] for r in conn.execute("SELECT payload FROM event WHERE type = 'pet_moment'")]
-    assert moments.count("unlock_ready") == 1
-    pet_growth.choose(conn, "clock")
-    assert set(pet_growth.unlocked(conn)) == {"cream", "clock"} and pet_growth.unlock_state(conn)["free"] == 0
-    roster = {r["pet"]: r["unlocked"] for r in pet_growth.roster(conn, NOW)}
-    assert roster == {"berry": False, "tide": False, "cream": True, "clock": True, "cube": False}
+    assert "unlock_ready" not in moments
 
 
 def test_progress_from_before_keeps_a_pet_open(tmp_path: Path) -> None:
@@ -230,7 +228,7 @@ def test_progress_from_before_keeps_a_pet_open(tmp_path: Path) -> None:
     old.execute("INSERT INTO pet_ledger (pet, key, at, kind, xp) VALUES ('tide', 'q', 't', 'quest', 10)")
     old.close()
     with db.connect(path) as conn:
-        assert pet_growth.unlocked(conn) == ["tide"]
+        assert pet_growth.unlock_state(conn)["first"] is False
 
 
 def test_greeting_the_default_pet_is_not_choosing_it(conn: sqlite3.Connection) -> None:
@@ -242,5 +240,5 @@ def test_greeting_the_default_pet_is_not_choosing_it(conn: sqlite3.Connection) -
 def test_choosing_through_the_api(client: TestClient) -> None:
     assert client.get("/api/pet/unlocks", headers=H).json()["first"] is True
     assert client.post("/api/pet/choose", headers=H, json={"pet": "cube"}).status_code == 200
-    assert client.patch("/api/settings", headers=H, json={"pet.character": "tide"}).status_code == 409
-    assert client.get("/api/settings", headers=H).json()["pet"]["character"] == "cube"
+    assert client.patch("/api/settings", headers=H, json={"pet.character": "tide"}).status_code == 200
+    assert client.get("/api/settings", headers=H).json()["pet"]["character"] == "tide"

@@ -26,9 +26,10 @@ NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
     [
         (None, None, [], True),  # locally added: always active
         ("2026-11-17T00:00:00Z", None, ["online_upload"], True),
-        ("2026-11-15T00:00:00Z", None, ["online_upload"], False),  # past due
-        (None, "2026-11-15T00:00:00Z", ["online_upload"], False),  # no due date: the lock date decides
-        ("2026-11-17T00:00:00Z", "2026-11-15T00:00:00Z", ["online_upload"], True),  # due date wins
+        ("2026-11-15T00:00:00Z", None, ["online_upload"], True),  # past due, within a week: missing
+        ("2026-11-08T00:00:00Z", None, ["online_upload"], False),  # more than a week past due
+        (None, "2026-11-15T00:00:00Z", ["online_upload"], False),  # closed: cannot be handed in
+        ("2026-11-17T00:00:00Z", "2026-11-15T00:00:00Z", ["online_upload"], False),  # closed early
         ("2026-11-17T00:00:00Z", None, ["on_paper"], False),
         ("2026-11-17T00:00:00Z", None, ["none"], False),
         ("2026-11-17T00:00:00Z", None, ["none", "online_text_entry"], True),
@@ -40,20 +41,48 @@ def test_is_active(due: str | None, lock: str | None, types: list[str] | str, ex
 
 
 def test_sql_condition_matches_python(conn: sqlite3.Connection) -> None:
-    conn.execute("CREATE TEMP TABLE t (due_at TEXT, lock_at TEXT, submission_types TEXT)")
+    conn.execute(
+        "CREATE TEMP TABLE t (due_at TEXT, lock_at TEXT, submission_types TEXT, submission_state TEXT, "
+        "submitted_at TEXT, excused INTEGER, hidden INTEGER)"
+    )
     cases = [
-        (d, lk, json.dumps(ty))
-        for d in (None, "2026-11-15T00:00:00Z", "2026-11-17T00:00:00Z")
+        (d, lk, json.dumps(ty), st, at, ex, hi)
+        for d in (None, "2026-11-08T00:00:00Z", "2026-11-10T00:00:00Z", "2026-11-15T00:00:00Z", "2026-11-17T00:00:00Z")
         for lk in (None, "2026-11-15T00:00:00Z", "2026-11-17T00:00:00Z")
         for ty in ([], ["on_paper"], ["none", "on_paper"], ["online_upload"], ["on_paper", "online_url"])
+        for st, at in ((None, None), ("unsubmitted", None), ("submitted", "2026-11-14T00:00:00Z"), ("graded", None))
+        for ex in (0, 1)
+        for hi in (0, 1)
     ]
-    conn.executemany("INSERT INTO t VALUES (?, ?, ?)", cases)
+    conn.executemany("INSERT INTO t VALUES (?, ?, ?, ?, ?, ?, ?)", cases)
     rows = conn.execute(
-        f"SELECT due_at, lock_at, submission_types, {activity.active_sql('t')} AS ok FROM t t",
-        (activity.now_iso(NOW),),
+        f"SELECT *, {activity.active_sql('t')} AS ok FROM t t WHERE 1 = ?",
+        (activity.now_iso(NOW), 1),
     ).fetchall()
+    assert len(rows) == len(cases)
     for r in rows:
-        assert bool(r["ok"]) is activity.is_active(r[0], r[1], r[2], NOW), tuple(r)
+        assert bool(r["ok"]) is activity.is_active(r[0], r[1], r[2], NOW, row=r), tuple(r)
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        ({"submission_state": "submitted", "submitted_at": "2026-11-14T00:00:00Z"}, "submitted"),
+        ({"submission_state": "pending_review"}, "submitted"),
+        ({"submission_state": "graded"}, "graded"),
+        ({"submission_state": "unsubmitted", "submitted_at": "2026-11-14T00:00:00Z"}, "submitted"),
+        ({"excused": 1}, "excused"),
+        ({"hidden": 1, "submission_state": "submitted"}, "hidden"),
+        ({"due_at": "2026-11-15T00:00:00Z"}, "missing"),
+        ({"due_at": "2026-11-01T00:00:00Z"}, "old_missing"),
+        ({"due_at": "2026-11-17T00:00:00Z"}, "open"),
+        ({"lock_at": "2026-11-15T00:00:00Z"}, "closed"),
+        ({"submission_types": '["on_paper"]'}, "offline"),
+    ],
+)
+def test_the_students_own_submission_decides_first(record: dict[str, object], expected: str) -> None:
+    """REQUIREMENTS §4.6.1 (2026-11-27): handed in on Canvas means LINJA leaves it alone."""
+    assert activity.status({"submission_types": '["online_upload"]'} | record, NOW) == expected
 
 
 def _add(client: TestClient, title: str, due_at: str | None = None) -> int:

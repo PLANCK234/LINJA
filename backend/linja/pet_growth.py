@@ -114,19 +114,22 @@ def set_active(conn: sqlite3.Connection, pet: str) -> None:
 
 # ------------------------------------------------------------------ which pets are open
 
-# REQUIREMENTS 五只桌宠 (owner, 2026-11-26): one pet to begin with; when the levels of the open
-# pets add up to these, one more may be chosen.
-UNLOCK_AT = (5, 12, 20, 30)
+# REQUIREMENTS 五只桌宠 (owner, 2026-11-26 evening, replacing the unlocking by levels): all five
+# are open from the start; the student picks one the first time, and any can come out later. Each
+# starts at level 1 and keeps its own progress. ``pet_state.unlocked`` now only records that the
+# first choice was made.
 
 
 class PetLocked(ValueError):
     pass
 
 
+def chosen_once(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM pet_state WHERE key = 'unlocked'").fetchone() is not None
+
+
 def unlocked(conn: sqlite3.Connection) -> list[str]:
-    row = conn.execute("SELECT value FROM pet_state WHERE key = 'unlocked'").fetchone()
-    # Pets with progress from before 2026-11-26 were opened by the v21 migration.
-    return [p for p in json.loads(row[0]) if p in PETS] if row is not None else []
+    return list(PETS)
 
 
 def _set_unlocked(conn: sqlite3.Connection, pets: list[str]) -> None:
@@ -138,17 +141,14 @@ def _set_unlocked(conn: sqlite3.Connection, pets: list[str]) -> None:
 
 
 def unlock_state(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Open pets, how many more may be chosen now, and the level total that opens the next."""
+    """All pets are open; ``first``: no pet was chosen yet (the home page asks once)."""
     open_ = unlocked(conn)
-    total = sum(level_of(_xp(conn, pet=p))[0] for p in open_)
-    slots = 1 + sum(1 for x in UNLOCK_AT if total >= x)
-    nxt = next((x for x in UNLOCK_AT if total < x), None)
     return {
         "unlocked": open_,
-        "free": max(0, min(slots, len(PETS)) - len(open_)),
-        "total_level": total,
-        "next_at": nxt,
-        "first": not open_,
+        "free": 0,
+        "total_level": sum(level_of(_xp(conn, pet=p))[0] for p in open_),
+        "next_at": None,
+        "first": not chosen_once(conn),
     }
 
 
@@ -156,24 +156,10 @@ def choose(conn: sqlite3.Connection, pet: str) -> dict[str, Any]:
     """The student picks a pet: the first one, or a new one when a place is free. It comes out."""
     if pet not in PETS:
         raise ValueError(f"no such pet {pet!r}")
-    st = unlock_state(conn)
-    if pet not in st["unlocked"]:
-        if st["free"] <= 0:
-            raise PetLocked(f"{pet} is not unlocked yet")
-        _set_unlocked(conn, [*st["unlocked"], pet])
-        moment(conn, "unlocked", pet=pet)
+    if not chosen_once(conn):
+        _set_unlocked(conn, list(PETS))
     set_active(conn, pet)
     return unlock_state(conn)
-
-
-def _tell_unlock(conn: sqlite3.Connection) -> None:
-    """Once per new place: the pet window and the home page say a new friend may come."""
-    st = unlock_state(conn)
-    places = len(st["unlocked"]) + st["free"]
-    told = _stored(conn, "unlock_told", 1)
-    if st["unlocked"] and st["free"] > 0 and places > told:
-        _store(conn, "unlock_told", places)
-        moment(conn, "unlock_ready", free=st["free"])
 
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -265,7 +251,6 @@ def settle_levels(conn: sqlite3.Connection, now: datetime) -> None:
         if n % 2 == 0:
             give(conn, snack)
         moment(conn, "level_up", level=n, learned=LEARNED.get(n, ""), snack=snack if n % 2 == 0 else "")
-        _tell_unlock(conn)
 
 
 def _changed(conn: sqlite3.Connection) -> None:

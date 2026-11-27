@@ -178,6 +178,7 @@ def list_assignments(
     """By default only assignments still worth handling (REQUIREMENTS §4.6.1)."""
     sql = (
         "SELECT a.id, a.title, a.due_at, a.lock_at, a.state, a.source, a.submission_types, "
+        "a.submission_state, a.submitted_at, a.missing, a.excused, a.hidden, "
         "c.code AS course_code, c.id AS course_id, "
         "(SELECT COUNT(*) FROM todo t WHERE t.assignment_id = a.id AND t.status = 'open' AND t.level = 'blocking') "
         "AS blocking_todos FROM assignment a JOIN course c ON c.id = a.course_id WHERE 1 = 1"
@@ -193,9 +194,23 @@ def list_assignments(
     rows = []
     for r in conn.execute(sql, params):
         d = dict(r)
-        d["active"] = activity.is_active(d["due_at"], d.pop("lock_at"), d.pop("submission_types"))
+        # REQUIREMENTS §4.6.1: what it is now, and why it is not shown when it is not.
+        d["status"] = activity.status(r)
+        d["active"] = d["status"] in activity.ACTIVE
+        for k in ("lock_at", "submission_types", "submission_state", "excused"):
+            d.pop(k)
+        d["missing"], d["hidden"] = bool(d["missing"]) or d["status"] == "missing", bool(d["hidden"])
         rows.append(d)
     return rows
+
+
+def hide_assignment(conn: sqlite3.Connection, aid: int, hidden: bool) -> dict[str, Any]:
+    """The student's "do not show this assignment" (REQUIREMENTS §4.6.1); undone from "More"."""
+    if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
+        raise NotFound(f"assignment {aid}")
+    conn.execute("UPDATE assignment SET hidden = ? WHERE id = ?", (int(hidden), aid))
+    db.record_event(conn, "assignment_changed", "assignment", aid, hidden=hidden)
+    return {"id": aid, "hidden": hidden}
 
 
 def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
@@ -226,7 +241,8 @@ def assignment_detail(conn: sqlite3.Connection, aid: int) -> dict[str, Any]:
         )
     ]
     detail["todos"] = [todos.shown(r) for r in todos.open_todos(conn, aid)]
-    detail["active"] = activity.is_active(a["due_at"], a["lock_at"], a["submission_types"])
+    detail["status"] = activity.status(a)
+    detail["active"] = detail["status"] in activity.ACTIVE
     detail["can_start"] = State(a["state"]) in STARTABLE and detail["active"]
     last = conn.execute(
         "SELECT id, status, trigger, updated_at FROM submission WHERE assignment_id = ? ORDER BY id DESC LIMIT 1",
@@ -530,13 +546,13 @@ def _on_distilled(conn: sqlite3.Connection) -> Callable[[int, Path], None]:
 
 def start(ctx: Context, conn: sqlite3.Connection, aid: int, fresh: bool = False) -> None:
     """Queue an assignment for the executor (API path)."""
-    row = conn.execute(
-        "SELECT state, due_at, lock_at, submission_types FROM assignment WHERE id = ?", (aid,)
-    ).fetchone()
+    row = conn.execute("SELECT * FROM assignment WHERE id = ?", (aid,)).fetchone()
     if row is None:
         raise NotFound(f"assignment {aid}")
-    if not activity.is_active(row["due_at"], row["lock_at"], row["submission_types"]):
-        raise Conflict(f"assignment {aid} is past its deadline or has no online submission")
+    why = activity.status(row)
+    if why not in activity.ACTIVE:
+        # Handed in already, closed, too late, offline or hidden: nothing for the Solver to do.
+        raise Conflict(t(f"assignment.inactive.{why}"))
     if State(row["state"]) not in STARTABLE:
         raise Conflict(f"assignment {aid} is {row['state']}")
     cfg = ctx.load_config()
@@ -640,6 +656,7 @@ EDITABLE = {
     "pet.character": ("pet.character", set(cfgmod.PET_CHARACTERS)),  # DESIGN 五只桌宠
     "pet.sound": ("pet.sound", bool),
     "pet.volume": ("pet.volume", {20, 40, 60, 80, 100}),
+    "pet.visible": ("pet.visible", bool),
     # ARCHITECTURE §11: how many assignments run side by side (the AI quota goes faster).
     "executor.parallel_runs": ("executor.parallel_runs", {1, 2, 3, 4}),
 }
@@ -708,6 +725,7 @@ def get_settings(ctx: Context) -> dict[str, Any]:
             "character": cfg.pet.character,
             "sound": cfg.pet.sound,
             "volume": cfg.pet.volume,
+            "visible": cfg.pet.visible,
         },
         "executor": {"parallel_runs": cfg.executor.parallel_runs},
         "ui": {"language": cfg.ui.language, "default_language": cfg.ui.default_language},
@@ -723,17 +741,6 @@ def _runtimes() -> dict[str, bool]:
 
 def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
     cfg = ctx.load_config()
-    if "pet.character" in changes:
-        # Checked before anything is saved: a pet not unlocked yet stays out (REQUIREMENTS 五只桌宠).
-        from linja import pet_growth
-
-        conn = ctx.connect()
-        try:
-            open_ = pet_growth.unlocked(conn)
-        finally:
-            conn.close()
-        if open_ and changes["pet.character"] not in open_:
-            raise Conflict(t("pet.locked"))
     for key, value in changes.items():
         if key not in EDITABLE:
             raise ValueError(f"setting '{key}' cannot be changed here")
@@ -793,6 +800,12 @@ def update_settings(ctx: Context, changes: dict[str, Any]) -> dict[str, Any]:
         conn = ctx.connect()
         try:
             pet_growth.set_active(conn, cfg.pet.character)
+        finally:
+            conn.close()
+    if "pet.visible" in changes:
+        conn = ctx.connect()
+        try:
+            db.record_event(conn, "pet_visibility", visible=cfg.pet.visible)
         finally:
             conn.close()
     if "desktop_shortcut" in changes:

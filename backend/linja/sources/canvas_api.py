@@ -319,7 +319,9 @@ class CanvasClient:
         return self.get_paginated(f"{API}/courses", {"enrollment_state": "completed", "include[]": ["term"]})
 
     def list_assignments(self, course_id: str) -> list[dict[str, Any]]:
-        return self.get_paginated(f"{API}/courses/{int(course_id)}/assignments")
+        """With the student's own current submission (``include[]=submission``: "The current
+        user's current Submission", Canvas Assignments API), so work already handed in is known."""
+        return self.get_paginated(f"{API}/courses/{int(course_id)}/assignments", {"include[]": ["submission"]})
 
     def course_with_syllabus(self, course_id: str) -> dict[str, Any]:
         data: dict[str, Any] = self.get_json(f"{API}/courses/{int(course_id)}", {"include[]": ["syllabus_body"]})

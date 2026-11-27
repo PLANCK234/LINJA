@@ -62,14 +62,14 @@ class Executor:
         try:
             recover_interrupted(conn, self.ctx.data_dir)
             queued = conn.execute(
-                "SELECT id, due_at, lock_at, submission_types FROM assignment WHERE state = ? ORDER BY updated_at, id",
+                "SELECT * FROM assignment WHERE state = ? ORDER BY updated_at, id",
                 (State.QUEUED,),
             ).fetchall()
             if queued and services.held_back(self.ctx, conn, "start"):
                 return None  # they stay queued; the page says why
             for row in queued:
-                if not activity.is_active(row["due_at"], row["lock_at"], row["submission_types"]):
-                    continue  # REQUIREMENTS §4.6.1: the deadline passed while it waited
+                if activity.status(row) not in activity.ACTIVE:
+                    continue  # REQUIREMENTS §4.6.1: handed in, closed or too late while it waited
                 done = self._run_one(conn, int(row["id"]))
                 if done is not None:
                     return done

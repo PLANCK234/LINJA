@@ -280,7 +280,7 @@ class _View:
         answers = answer_files(adir, version, art["run_id"]) if version is not None and version.is_dir() else []
         draft = adir / "mine" / "draft"
         attachments = adir / "source" / "attachments"
-        active = activity.is_active(a["due_at"], a["lock_at"], a["submission_types"], self.now)
+        active = activity.status(a, self.now) in activity.ACTIVE
         if not (answers or _has_files(draft) or (active and _has_files(attachments))):
             return  # in-class tests and closed work would bury the few that matter
         parent = course / disk("term.assignments")

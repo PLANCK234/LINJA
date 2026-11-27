@@ -743,10 +743,20 @@ INSERT OR IGNORE INTO pet_state (key, value)
     HAVING COUNT(*) > 0
 """
 
+# REQUIREMENTS §4.6.1 (owner, 2026-11-27): the student's own submission as Canvas reports it, and
+# assignments the student chose not to see.
+SCHEMA_V22 = """
+ALTER TABLE assignment ADD COLUMN submission_state TEXT;
+ALTER TABLE assignment ADD COLUMN submitted_at TEXT;
+ALTER TABLE assignment ADD COLUMN missing INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assignment ADD COLUMN excused INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assignment ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21,
+    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22,
 ]  # fmt: skip
 
 

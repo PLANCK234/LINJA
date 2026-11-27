@@ -39,6 +39,10 @@ from linja.sources import local
 from linja.sources.canvas_api import CanvasError
 
 
+class HiddenBody(BaseModel):
+    hidden: bool
+
+
 class StartBody(BaseModel):
     fresh: bool = False
 
@@ -362,6 +366,10 @@ def create_app(
     @app.get("/api/assignments", dependencies=[Auth])
     def assignments(course: str | None = None, all: bool = False, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
         return services.list_assignments(c, course, include_inactive=all)
+
+    @app.put("/api/assignments/{aid}/hidden", dependencies=[Auth])
+    def assignment_hidden(aid: int, body: HiddenBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.hide_assignment(c, aid, body.hidden))  # type: ignore[no-any-return]
 
     @app.get("/api/assignments/{aid}", dependencies=[Auth])
     def assignment(aid: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:

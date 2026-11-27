@@ -51,6 +51,15 @@ pub fn watch_events(app: AppHandle) {
                 &ep,
                 "/api/events?after=-1",
                 |kind, _data| {
+                    if kind == "pet_visibility" {
+                        // The home page's switch or the pet's menu (DESIGN 首页, 2026-11-27).
+                        let visible = crate::pet_visible_setting(&app);
+                        if visible != app.state::<Shell>().pet_visible.load(Ordering::SeqCst) {
+                            let app = app.clone();
+                            thread::spawn(move || crate::set_pet_visible(&app, visible));
+                        }
+                        return;
+                    }
                     if kind == "canvas_session_lost" {
                         let app = app.clone();
                         thread::spawn(move || windows::renew_canvas(&app));
