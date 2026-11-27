@@ -1453,6 +1453,22 @@ def _learning_planner(ctx: Context, conn: sqlite3.Connection, cfg: cfgmod.Config
         known = [f"- {e['title']}: {e['at'][:10]}" for e in course_exams(conn, cid) if e["source"] != "assignment"]
         if known:
             context.append(("Exams LINJA already knows", "\n".join(known)))
+        # REQUIREMENTS §4.10 按学期阶段整理: where the student is now decides what comes first.
+        from linja.learning import batches as _batches
+        from linja.learning import phase as _phase
+
+        context.append(("Where the student is in the term", _phase.judge(conn, cid).facts()))
+        earlier = _batches.last_emphasis(conn, cid)
+        if earlier:
+            context.append(
+                ("Topics found stressed before", "\n".join(f"- {e.get('topic')}: {e.get('evidence')}" for e in earlier))
+            )
+        due = conn.execute(
+            "SELECT title, due_at FROM assignment WHERE course_id = ? AND due_at >= ? ORDER BY due_at LIMIT 6",
+            (cid, db.utcnow()),
+        ).fetchall()
+        if due:
+            context.append(("Assignments coming", "\n".join(f"- {r['title']}: {r['due_at'][:10]}" for r in due)))
         data, _ = main_role.plan_learning(
             ctx.backend(cfg, "main"), course["name"], materials, context, cfg.learning.external, t("ai.output_language")
         )

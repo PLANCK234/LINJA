@@ -153,7 +153,8 @@ def question_target(
     """Adaptive count per knowledge point (ARCHITECTURE §7, 2026-11-21): 2 or 3 questions,
     one more for points the student gets wrong or assignments use, times Main's volume
     factor; never more than MAX_QUESTIONS_PER_POINT (earlier batches count against it)."""
-    n = 2 if importance <= 2 else 3
+    # Owner, 2026-11-27: most questions on what the instructor stresses, one on a minor point.
+    n = {1: 1, 2: 2}.get(importance, 4)
     if wrong_rate >= 0.4 or in_assignments:
         n += 1
     return max(1, min(round(n * scale), per_point))
@@ -316,8 +317,10 @@ def _apply_plan(
     meta = [{"key": k, "title": p.title, "category": "", "chars": len(p.text), "new": True} for k, p in keyed.items()]
     for m, p in zip(meta, keyed.values(), strict=True):
         if p.fid is not None:
-            row = conn.execute("SELECT category, learned_hash FROM course_file WHERE id = ?", (p.fid,)).fetchone()
-            m["category"], m["new"] = row["category"], row["learned_hash"] is None
+            row = conn.execute(
+                "SELECT category, learned_hash, lecture_no FROM course_file WHERE id = ?", (p.fid,)
+            ).fetchone()
+            m["category"], m["new"], m["lecture"] = row["category"], row["learned_hash"] is None, row["lecture_no"]
         else:
             m["category"] = "study_notes"
     try:
@@ -334,6 +337,11 @@ def _apply_plan(
     for f in got.get("focus") or []:
         if isinstance(f, dict) and f.get("key") in keyed:
             keyed[f["key"]].focus = str(f.get("focus") or "")[:400]
+    # The instructor's emphasis (REQUIREMENTS §4.10 按重点出题, 2026-11-27): every chunk's Coach hears it.
+    stressed = emphasis_note(got.get("emphasis"))
+    if stressed:
+        for p in keyed.values():
+            p.focus = (p.focus + "\n" if p.focus else "") + stressed
     ordered = [keyed[k] for k in dict.fromkeys(str(k) for k in got.get("order") or []) if k in keyed and k not in skip]
     ordered += [p for k, p in keyed.items() if k not in skip and p not in ordered]  # nothing silently lost
     try:
@@ -363,6 +371,32 @@ def _apply_plan(
         if p.fid is not None and _key(p, material.index(p)) in skip:
             conn.execute("UPDATE course_file SET learned_hash = content_hash WHERE id = ?", (p.fid,))
     return ordered, scale, supplements
+
+
+def emphasis_note(raw: Any) -> str:
+    """Main's stressed topics as an instruction for the Coach's knowledge points."""
+    topics = [str(e.get("topic") or "").strip()[:120] for e in raw or [] if isinstance(e, dict)]
+    topics = [t for t in topics if t][:12]
+    if not topics:
+        return ""
+    return (
+        "The instructor stresses these topics (from sample exams, the syllabus, announcements and assignments): "
+        + "; ".join(topics)
+        + ". Give importance 3 to points on them, importance 1 to points the material only touches in passing."
+    )
+
+
+def last_emphasis(conn: sqlite3.Connection, course_id: int) -> list[dict[str, str]]:
+    """What the latest plan found stressed, so the next plan builds on it."""
+    row = conn.execute(
+        "SELECT plan_json FROM learning_batch WHERE course_id = ? AND plan_json IS NOT NULL ORDER BY id DESC LIMIT 1",
+        (course_id,),
+    ).fetchone()
+    try:
+        data = json.loads(row[0]) if row else {}
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return [e for e in data.get("emphasis") or [] if isinstance(e, dict)][:12]
 
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
