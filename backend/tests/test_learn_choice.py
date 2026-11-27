@@ -71,3 +71,13 @@ def test_unticking_a_course_stops_it(conn: sqlite3.Connection, tmp_path: Path) -
     services.choose_learning(conn, [int(a["id"])], [int(a["id"])])
     services.choose_learning(conn, [], [int(a["id"])])
     assert batches.next_pending(conn) is None
+
+
+def test_a_batch_waiting_for_a_course_not_chosen_is_not_shown_as_working(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    a = make_course(conn, tmp_path, "51")
+    batches.request(conn, int(a["id"]), "materials_changed", [])
+    assert services.learn_choice(conn)["courses"][0]["working"] is False
+    services.choose_learning(conn, [int(a["id"])], [int(a["id"])])
+    assert services.learn_choice(conn)["courses"][0]["working"] is True

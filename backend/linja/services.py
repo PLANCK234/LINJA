@@ -1834,8 +1834,10 @@ def learn_choice(conn: sqlite3.Connection) -> dict[str, Any]:
     changed and a running one stopped at any time. ``ask``: the ones not decided yet."""
     rows = conn.execute(
         "SELECT c.id, c.name, c.code, c.learn, (SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id) AS files, "
-        "(SELECT COUNT(*) FROM learning_batch b WHERE b.course_id = c.id AND b.status IN ('pending', 'running') "
-        " AND COALESCE(b.error, '') != 'stopped by the student') AS working "
+        # Organising now, or queued and going to run: a batch waiting for a course not chosen is not.
+        "(SELECT COUNT(*) FROM learning_batch b WHERE b.course_id = c.id AND COALESCE(b.error, '') != "
+        "'stopped by the student' AND (b.status = 'running' OR (b.status = 'pending' AND (c.learn = 1 OR "
+        "(b.reason IN ('user', 'assignment_distilled') AND COALESCE(c.learn, -1) != 0))))) AS working "
         f"FROM course c WHERE {_CURRENT} AND c.source != 'self' ORDER BY c.code"
     ).fetchall()
     courses = [dict(r) | {"working": bool(r["working"])} for r in rows]
