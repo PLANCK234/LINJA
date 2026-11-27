@@ -1,0 +1,6 @@
+# Drafted by an AI agent; placed in packs/ at the owner's instruction, pending human review (see README.md).
+id = "math"
+version = "0.1.0-draft"
+description = "Mathematical problem sets: complete, rigorous solutions typeset as a PDF."
+deliverables = ["out/solutions.tex", "out/solutions.pdf"]
+max_rounds = 2

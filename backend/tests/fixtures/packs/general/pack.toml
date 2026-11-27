@@ -1,0 +1,5 @@
+id = "general"
+version = "test-1"
+description = "Fixture pack for tests. Not a real Prompt Pack."
+deliverables = ["out/"]
+max_rounds = 2

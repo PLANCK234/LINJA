@@ -1,0 +1,123 @@
+name: macos-launch-smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run:
+        description: Successful macos-internal build run
+        required: true
+        default: "45856771293"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: LINJA-macOS-Internal-Test
+          run-id: ${{ inputs.artifact_run }}
+          github-token: ${{ github.token }}
+          path: installer
+
+      - name: Launch the packaged desktop application
+        env:
+          SMOKE_RUNNER: ${{ matrix.os }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import platform
+          import shutil
+          import signal
+          import subprocess
+          import tempfile
+          import time
+          import urllib.request
+          from pathlib import Path
+
+          packages = list(Path("installer").glob("*.dmg"))
+          assert len(packages) == 1
+          dmg = packages[0].resolve()
+          expected = Path("installer/SHA256SUMS-macOS.txt").read_text().split()[0]
+          assert hashlib.sha256(dmg.read_bytes()).hexdigest() == expected
+          # WebKit helpers can finish cache writes after the app exits; the disposable runner cleans this directory.
+          with tempfile.TemporaryDirectory(prefix="linja-desktop-smoke-", delete=False) as scratch:
+              # Tauri rejects executable paths with symlink ancestors on macOS (/var -> /private/var).
+              scratch = Path(scratch).resolve()
+              mount = scratch / "mounted"
+              mount.mkdir()
+              subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", str(mount), str(dmg)], check=True)
+              try:
+                  app = scratch / "LINJA.app"
+                  shutil.copytree(mount / "LINJA.app", app, symlinks=True)
+              finally:
+                  subprocess.run(["hdiutil", "detach", str(mount)], check=True)
+              subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+              data = scratch / "data"
+              env = dict(os.environ, LINJA_HOME=str(data))
+              env.pop("LINJA_BACKEND_DIR", None)
+              assert not any(path.is_symlink() for path in (app / "Contents/MacOS/linja-desktop").parents)
+              with (scratch / "shell.log").open("w") as log:
+                  process = subprocess.Popen(
+                      [str(app / "Contents/MacOS/linja-desktop")],
+                      env=env, stdout=log, stderr=log, start_new_session=True,
+                  )
+                  try:
+                      for _ in range(100):
+                          if process.poll() is not None:
+                              raise RuntimeError("Desktop exited: " + (scratch / "shell.log").read_text())
+                          try:
+                              endpoint = json.loads((data / "run/api.json").read_text())
+                              headers = {"Authorization": "Bearer " + endpoint["token"]}
+                              with urllib.request.urlopen(endpoint["url"] + "/api/health", timeout=2) as response:
+                                  health = json.load(response)
+                              request = urllib.request.Request(endpoint["url"] + "/api/todos", headers=headers)
+                              with urllib.request.urlopen(request, timeout=2) as response:
+                                  assert response.status == 200
+                              with urllib.request.urlopen(endpoint["url"] + "/", timeout=2) as response:
+                                  assert response.status == 200 and b"assets/" in response.read()
+                              assert health == {"ok": True, "version": "0.1.1"}
+                              time.sleep(5)
+                              assert process.poll() is None
+                              print("Desktop launch and authenticated packaged backend checks passed", flush=True)
+                              break
+                          except (OSError, ValueError):
+                              time.sleep(1)
+                      else:
+                          raise RuntimeError("Desktop did not start its backend: " + (scratch / "shell.log").read_text())
+                  finally:
+                      try:
+                          os.killpg(process.pid, signal.SIGTERM)
+                      except ProcessLookupError:
+                          pass
+                      process.wait(timeout=10)
+          report = {
+              "runner": os.environ["SMOKE_RUNNER"],
+              "architecture": platform.machine(),
+              "dmg_sha256": expected,
+              "desktop_launch": "passed; stayed running and started its packaged backend",
+              "backend_health": health,
+              "authenticated_todos_http": 200,
+              "dashboard_http": 200,
+              "not_verified": ["Gatekeeper first launch on a user's Mac", "visual desktop interaction"],
+          }
+          Path("out").mkdir()
+          Path("out/desktop-launch.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          PY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macOS-launch-${{ matrix.os }}
+          path: out/
+          if-no-files-found: error

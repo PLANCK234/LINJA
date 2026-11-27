@@ -1,0 +1,254 @@
+/* Design tokens: the only colours, sizes, spacings and radii the UI may use (DESIGN.md §2-§4).
+ * Black, white and greys; gradients only between them; colour only for state. */
+:root {
+  --color-bg: #f5f5f4;
+  --color-surface: #ffffff;
+  --color-surface-2: #fafafa;
+  --color-border: #e5e5e5;
+  --color-text: #0a0a0a;
+  --color-text-muted: #6b6b6b;
+  --color-primary: #0a0a0a; /* ink: primary buttons, selection, large titles */
+  --color-on-primary: #ffffff;
+  --color-done: #2f7d5b; /* green: "done" only */
+  --color-attention: #b7791f; /* amber: "needs you", due within 24 h */
+  --color-urgent: #b5483a; /* brick: due within 3 h, failed, unconfirmed */
+
+  /* Monochrome gradients (DESIGN §2): top to bottom, at most ~12% lightness apart. */
+  --gradient-page: linear-gradient(180deg, #ffffff 0%, #ededec 100%);
+  --gradient-card: linear-gradient(180deg, #ffffff 0%, #fafafa 100%);
+  --gradient-ink: linear-gradient(180deg, #2a2a2a 0%, #0a0a0a 100%);
+  --gradient-ink-hover: linear-gradient(180deg, #3a3a3a 0%, #141414 100%);
+  --gradient-title: linear-gradient(180deg, #0a0a0a 30%, #5a5a5a 100%);
+  --gradient-hero: linear-gradient(135deg, #1f1f1f 0%, #0a0a0a 60%, #000000 100%);
+  --color-on-hero: #fafafa;
+  --color-on-hero-muted: #a3a3a3;
+  --highlight-top: inset 0 1px 0 rgb(255 255 255 / 0); /* only visible in dark mode */
+
+  /* Native system fonts on every platform (DESIGN §3). */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI Variable Text",
+    "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --font-size-xs: 12px;
+  --font-size-sm: 14px;
+  --font-size-md: 16px;
+  --font-size-lg: 20px;
+  --font-size-xl: 28px;
+  --font-weight-regular: 400;
+  --font-weight-bold: 600;
+  --line-height-body: 1.6;
+  --line-height-title: 1.3;
+  --tracking-title: -0.015em; /* large titles sit slightly tighter */
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-tag: 6px;
+  --radius-pill: 999px;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.02); /* DESIGN §4: light lift */
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 0.12); /* overlays and pet bubbles */
+  /* Frosted material for floating surfaces only (DESIGN §4.1). */
+  --material-float: color-mix(in srgb, var(--color-surface) 72%, transparent);
+  --material-blur: 20px;
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--color-primary) 25%, transparent);
+
+  --reading-width: 720px;
+  --wide-width: 960px;
+  --nav-width: 200px;
+  --toc-width: 220px;
+  --card-min-width: 260px;
+  --answer-min-height: 120px;
+  --field-width: 12rem;
+  --lang-width: 84px;
+  --chart-height: 200px;
+  --lang-height: 34px;
+
+  /* The four agents' signature colours (DESIGN §2 exception): characters only. */
+  --agent-main: #5b7cfa;
+  --agent-solver: #f2a33a;
+  --agent-translator: #2bb39a;
+  --agent-coach: #f2706b;
+  --agent-searcher: #a77bea;
+  --agent-ink: #1a1a1a;
+  --agent-gear: #2a2a2a;
+  --agent-shine: #ffffff;
+  --agent-gold: #f5c542;
+  --stage-row: 132px;
+  --stage-row-compact: 104px;
+  --highlighter: rgb(255 214 64 / 0.55); /* DESIGN 作业说明卡片 */
+  --pdf-height: 78vh;
+  --veil: rgb(0 0 0 / 0.45); /* behind a dialog */
+  --qr-ground: #ffffff; /* never inverted: scanners do not read that */
+  --qr-ink: #000000;
+  --study-chat-width: 400px; /* the Coach column of the course workspace */
+  --ws-units-width: 248px; /* the unit list of the course workspace */
+  --split-gutter: 8px; /* the draggable line between workspace columns */
+  /* The desk pet (DESIGN §6 形象, 2026-11-22): shared parts, then 莓莓 and 汐汐. */
+  --pet-size: 212px; /* 1.2x the first size (owner, 2026-11-22) */
+  --girl-white: #ffffff;
+  --girl-blush: rgb(255 120 150 / 0.55);
+  --girl-blush-clear: rgb(255 120 150 / 0);
+  --girl-mouth: #c9465f;
+  --girl-heart: #ff6f91;
+  --girl-spark: #ffd166;
+  --girl-sweat: #9ccaf0;
+  --girl-bubble: rgb(200 230 255 / 0.55);
+  --girl-pencil: #f2a33a;
+  --girl-shadow: rgb(0 0 0 / 0.16);
+  --girl-confetti-1: #ff8fb1;
+  --girl-confetti-2: #7cc8f7;
+  --girl-confetti-3: #ffd166;
+  --girl-confetti-4: #9be3c2;
+  --berry-line: #b45a72;
+  --tide-line: #46597f;
+  --tide-water-hi: rgb(150 200 255 / 0.75);
+  --tide-water-lo: rgb(90 150 230 / 0.5);
+  --tide-ring: rgb(255 255 255 / 0.85);
+  /* Spirits and what the pet wears (DESIGN §2 exception): characters only. */
+  --spirit-1: #f08a9b;
+  --spirit-2: #f3a35c;
+  --spirit-3: #e9c44d;
+  --spirit-4: #9cc65a;
+  --spirit-5: #55bd92;
+  --spirit-6: #4fb6c9;
+  --spirit-7: #6a9cf0;
+  --spirit-8: #8f86ea;
+  --spirit-9: #c37fdc;
+  --spirit-10: #b08d72;
+  --spirit-ink: #2b2430;
+
+  /* The drawn pets (Critter.tsx, DESIGN 五只桌宠与形态): their own colours, the same in both themes. */
+  --cr-cream-base: #FFD98E;
+  --cr-cream-light: #FFF5D6;
+  --cr-cream-shade: #E3A64F;
+  --cr-cream-ink: #8A5A2E;
+  --cr-cream-belly: #FFF7E4;
+  --cr-cream-blush: #FFA899;
+  --cr-cream-horn: #FFF3D6;
+  --cr-cream-horn-shade: #E5BE80;
+  --cr-cream-wing: #FFC9A8;
+  --cr-star-base: #E3D2FF;
+  --cr-star-light: #FFF7FF;
+  --cr-star-shade: #A387E6;
+  --cr-star-ink: #5D4A8E;
+  --cr-star-belly: #FFF4D8;
+  --cr-star-blush: #FFB6DD;
+  --cr-star-horn: #D3F4FF;
+  --cr-star-horn-shade: #78C2EA;
+  --cr-star-wing: #C9B4FF;
+  --cr-star-star: #FFF2A0;
+  --cr-star-flame: #FF9FC4;
+  --cr-clock-base: #FFF9F0;
+  --cr-clock-light: #FFFFFF;
+  --cr-clock-shade: #E3CDB1;
+  --cr-clock-ink: #6B5240;
+  --cr-clock-stripe: #EBBB8D;
+  --cr-clock-inner: #FFC9CB;
+  --cr-clock-brass: #EDBE55;
+  --cr-clock-brass-shade: #A8782A;
+  --cr-clock-blush: #FFB3B3;
+  --cr-clock-ribbon: #8EC5FF;
+  --cr-cube-base: #EEF2F8;
+  --cr-cube-light: #FFFFFF;
+  --cr-cube-shade: #B3BFD3;
+  --cr-cube-ink: #3A4660;
+  --cr-cube-edge: #8D9AB6;
+  --cr-cube-screen: #1D2843;
+  --cr-cube-screen2: #30416A;
+  --cr-cube-led: #7CF5FF;
+  --cr-cube-accent: #FF8FB1;
+  --cr-cube-glow: #9FF8FF;
+  --cr-white: #FFFFFF;
+  --cr-iris-cream: #8A5A2E;
+  --cr-iris-star: #5D4A8E;
+  --cr-iris-berry: #C2457A;
+  --cr-iris-cat: #9BD36E;
+  --cr-iris-cat-blue: #7CCBE8;
+  --cr-iris-cat-gold: #F2B33D;
+  --cr-iris-tide: #2FB7B0;
+  --cr-shell-1: #FFFFFF;
+  --cr-shell-2: #FFF8EA;
+  --cr-shell-3: #EED9B4;
+  --cr-spot-1: #F7D9A6;
+  --cr-spot-2: #EFC27E;
+  --cr-spot-3: #E0AE62;
+  --cr-halo-1: rgba(255, 240, 180, 0.35);
+  --cr-halo-2: rgba(220, 200, 255, 0.18);
+  --cr-halo-3: rgba(220, 200, 255, 0);
+  --cr-panel-1: rgba(190, 240, 255, 0.9);
+  --cr-panel-2: rgba(140, 200, 255, 0.65);
+  --cr-panel-3: rgba(110, 160, 230, 0.5);
+  --wear-green: #6fbf73;
+  --wear-green-line: #3f8a4a;
+  --wear-gold: #f7cf5e;
+  --wear-gold-line: #b98a1e;
+  --wear-red: #e0626f;
+  --wear-red-line: #a13c4b;
+  --wear-dark: #34323c;
+  --wear-glass: rgb(60 60 80 / 0.85);
+  --wear-feather: #ece8ff;
+  --wear-feather-line: #a9a2cf;
+  --snack-brown: #9a5b2f;
+  --pet-stage: 300px;
+  --dex-item: 116px;
+  /* Edges (DESIGN §4.1 边框的小巧思): lit from above like paper; one step darker on hover. */
+  --gradient-edge: linear-gradient(180deg, #efefed 0%, #d6d6d3 100%);
+  --gradient-edge-hover: linear-gradient(180deg, #d9d9d6 0%, #a8a8a4 100%);
+  --color-scroll: rgb(0 0 0 / 0.18);
+  --color-scroll-hover: rgb(0 0 0 / 0.38);
+  --scrollbar-size: 10px;
+  --color-scrim: rgb(0 0 0 / 0.18); /* behind a side sheet */
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1); /* small overshoot for presses and wins (DESIGN §7) */
+  --duration-loop: 2.4s;
+  --progress-height: 3px;
+  --duration-ui: 180ms;
+  --ease: ease-out;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #0a0a0a;
+    --color-surface: #141414;
+    --color-surface-2: #1a1a1a;
+    --color-border: #262626;
+    --color-text: #fafafa;
+    --color-text-muted: #a3a3a3;
+    --color-primary: #fafafa;
+    --color-on-primary: #0a0a0a;
+    --color-done: #5cc598;
+    --color-attention: #e0a84a;
+    --color-urgent: #e07a6b;
+
+    --gradient-page: linear-gradient(180deg, #171717 0%, #0a0a0a 100%);
+    --gradient-card: linear-gradient(180deg, #1c1c1c 0%, #121212 100%);
+    --gradient-ink: linear-gradient(180deg, #ffffff 0%, #d9d9d9 100%);
+    --gradient-ink-hover: linear-gradient(180deg, #ffffff 0%, #ebebeb 100%);
+    --gradient-title: linear-gradient(180deg, #ffffff 30%, #9a9a9a 100%);
+    --gradient-hero: linear-gradient(135deg, #fafafa 0%, #e5e5e5 60%, #d4d4d4 100%);
+    --color-on-hero: #0a0a0a;
+    --color-on-hero-muted: #525252;
+    --highlight-top: inset 0 1px 0 rgb(255 255 255 / 0.06);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
+    --agent-gear: #d4d4d4;
+    --highlighter: rgb(180 140 0 / 0.45);
+    --gradient-edge: linear-gradient(180deg, #303030 0%, #1e1e1e 100%);
+    --gradient-edge-hover: linear-gradient(180deg, #5a5a5a 0%, #2e2e2e 100%);
+    --color-scroll: rgb(255 255 255 / 0.18);
+    --color-scroll-hover: rgb(255 255 255 / 0.36);
+    --color-scrim: rgb(0 0 0 / 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-ui: 0ms;
+    --duration-loop: 0s;
+  }
+}

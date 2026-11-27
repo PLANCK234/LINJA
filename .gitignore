@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Real course content must never enter the repository (AGENTS.md test rules).
+# Spike scripts write to ~/LINJA-spike by default; these catch accidents.
+LINJA-spike/
+spikes/**/out/
+spikes/**/*.saved.html
+
+# Secrets
+.env
+.env.*
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+# Built by tools/build_runtime.py
+apps/desktop/src-tauri/runtime/
+
+# Project docs and the maintainer's agent rules stay on the maintainer's computer (2026-11-26).
+*.local.md

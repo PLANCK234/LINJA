@@ -1,0 +1,43 @@
+{
+  "checked": "2026-11-24",
+  "note": "Official list prices per 1M tokens. Standard speed, short context. A model that is not listed gets no price: numbers are never guessed.",
+  "credits_per_usd": 25,
+  "plus_messages_per_5h": {
+    "source": "https://learn.chatgpt.com/docs/pricing.md",
+    "models": {
+      "gpt-6.2-astra": [6, 50],
+      "gpt-6.2-sol": [17, 180],
+      "gpt-6-astra": [5, 45],
+      "gpt-6.1-sol": [15, 160],
+      "gpt-6.1-terra": [35, 285],
+      "gpt-6-sol": [15, 150],
+      "gpt-6-luna": [350, 3000]
+    }
+  },
+  "models": [
+    { "match": "gpt-6.2-astra", "currency": "USD", "input": 8.0, "cached": 0.4, "output": 40.0, "source": "https://developers.openai.com/api/docs/pricing" },
+    { "match": "gpt-6.2-sol", "currency": "USD", "input": 2.0, "cached": 0.1, "output": 10.0, "source": "https://developers.openai.com/api/docs/pricing" },
+    { "match": "gpt-6-astra", "currency": "USD", "input": 10.0, "cached": 1.0, "output": 50.0, "source": "https://developers.openai.com/api/docs/pricing" },
+    { "match": "gpt-6.1-sol", "currency": "USD", "input": 2.0, "cached": 0.1, "output": 10.0, "source": "https://developers.openai.com/api/docs/pricing" },
+    { "match": "gpt-6.1-terra", "currency": "USD", "input": 1.0, "cached": 0.05, "output": 5.0, "source": "https://developers.openai.com/api/docs/pricing" },
+    { "match": "gpt-6-sol", "currency": "USD", "input": 2.0, "cached": 0.2, "output": 10.0, "source": "https://developers.openai.com/api/docs/pricing" },
+    { "match": "gpt-6-luna", "currency": "USD", "input": 0.1, "cached": 0.01, "output": 0.5, "source": "https://developers.openai.com/api/docs/pricing" },
+    { "match": "deepseek-flash", "currency": "USD", "input": 0.3, "cached": 0.006, "output": 1.2, "source": "https://api-docs.deepseek.com/quick_start/pricing", "note": "peak hours; off-peak is half" },
+    { "match": "deepseek-v4-flash", "currency": "USD", "input": 0.3, "cached": 0.006, "output": 1.2, "source": "https://api-docs.deepseek.com/quick_start/pricing", "note": "peak hours; off-peak is half" },
+    { "match": "deepseek-v4-pro", "currency": "USD", "input": 1.32, "cached": 0.044, "output": 3.96, "source": "https://api-docs.deepseek.com/quick_start/pricing", "note": "peak hours; off-peak is half" },
+    { "match": "claude-opus-5-5", "currency": "USD", "input": 4.0, "cached": 0.2, "output": 20.0, "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "match": "claude-sonnet-5-5", "currency": "USD", "input": 2.0, "cached": 0.1, "output": 10.0, "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "match": "claude-haiku-5-5", "currency": "USD", "input": 0.1, "cached": 0.01, "output": 0.5, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "note": "prompts up to 100,000 tokens" },
+    { "match": "claude-fable-5-2", "currency": "USD", "input": 8.0, "cached": 0.2, "output": 40.0, "source": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    { "match": "gemini-4-carbon", "from": "2026-12-01", "currency": "USD", "input": 4.0, "cached": 0.2, "output": 20.0, "source": "https://aistudio.google.com/docs/pricing" },
+    { "match": "gemini-4-carbon", "currency": "USD", "input": 2.0, "cached": 0.1, "output": 10.0, "source": "https://aistudio.google.com/docs/pricing" },
+    { "match": "gemini-4-argon", "from": "2026-12-01", "currency": "USD", "input": 4.0, "cached": 0.2, "output": 20.0, "source": "https://aistudio.google.com/docs/pricing" },
+    { "match": "gemini-4-argon", "currency": "USD", "input": 2.0, "cached": 0.1, "output": 10.0, "source": "https://aistudio.google.com/docs/pricing" },
+    { "match": "gemini-4-neon", "currency": "USD", "input": 3.0, "cached": 0.15, "output": 15.0, "source": "https://aistudio.google.com/docs/pricing" },
+    { "match": "gemini-4-hydrogen", "currency": "USD", "input": 1.5, "cached": 0.075, "output": 7.5, "source": "https://aistudio.google.com/docs/pricing" },
+    { "match": "glm-5.3", "currency": "CNY", "input": 8.0, "cached": 2.0, "output": 28.0, "source": "https://docs.bigmodel.cn/cn/guide/start/pricing.md" },
+    { "match": "qwen4-max", "currency": "CNY", "input": 10.0, "cached": null, "output": 30.0, "source": "https://help.aliyun.com/zh/model-studio/qwen4-max", "note": "Beijing region; cached input counted at the full price" },
+    { "match": "qwen-plus", "currency": "CNY", "input": 0.8, "cached": null, "output": 8.0, "source": "https://help.aliyun.com/zh/model-studio/model-pricing", "note": "Beijing region, up to 128K input, thinking; cached input counted at the full price" },
+    { "match": "doubao-seed-2-1-pro", "currency": "CNY", "input": 6.0, "cached": 1.2, "output": 30.0, "source": "https://docs.volcengine.com/docs/82379/1544106" }
+  ]
+}

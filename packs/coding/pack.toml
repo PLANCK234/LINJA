@@ -1,0 +1,6 @@
+# Drafted by an AI agent; placed in packs/ at the owner's instruction, pending human review (see README.md).
+id = "coding"
+version = "0.1.0-draft"
+description = "Programming assignments: complete code, run its tests, report honestly."
+deliverables = ["out/"]
+max_rounds = 2

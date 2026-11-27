@@ -1,0 +1,142 @@
+# A version tag becomes a draft release with installers for the three systems
+# (ARCHITECTURE §14.1). Nobody sees it, and no LINJA updates to it, until the owner has
+# looked at the draft and published it.
+#
+# Needs one repository secret, TAURI_SIGNING_PRIVATE_KEY (see docs/RELEASING.local.md).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: # builds everything, makes no release
+
+permissions:
+  contents: read
+
+env:
+  LINJA_REPO: ${{ github.repository }}
+  UV_PYTHON: "3.12" # what the installers bring; development uses backend/.python-version
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            runtimes: windows-x86_64
+            bundles: nsis
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            runtimes: macos-aarch64 macos-x86_64
+            bundles: app,dmg
+            target: universal-apple-darwin
+          # The oldest system still supported: an AppImage runs on its glibc and newer.
+          - os: ubuntu-22.04
+            runtimes: linux-x86_64
+            bundles: appimage,deb
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file patchelf xdg-utils \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfuse2
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.17"
+
+      - name: The tag is the version
+        run: |
+          version=$(uv run --no-project --python 3.12 tools/version.py)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, files say $version"; exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Backend
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run pytest -q
+
+      - name: Web app
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Runtime
+        run: uv run --no-project --python 3.12 tools/build_runtime.py ${{ matrix.runtimes }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Shell
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+
+      - name: Installers
+        working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npx --yes @tauri-apps/cli@2.12.6 build --ci --target ${{ matrix.target }} \
+            --bundles ${{ matrix.bundles }} --config src-tauri/tauri.release.conf.json
+
+      - name: Collect
+        run: |
+          uv run --no-project --python 3.12 tools/release_assets.py collect \
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          path: out
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.17"
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          uv run --no-project --python 3.12 tools/release_assets.py latest out "$GITHUB_REPOSITORY" "$version"
+          (cd out && sha256sum LINJA-* > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "LINJA $version" \
+            --notes-file out/notes.md out/LINJA-*.exe out/LINJA-*.dmg out/LINJA-*.app.tar.gz \
+            out/LINJA-*.AppImage out/LINJA-*.deb out/latest.json out/SHA256SUMS.txt

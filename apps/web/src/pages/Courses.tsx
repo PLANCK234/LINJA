@@ -1,0 +1,530 @@
+import { Rich } from "../components/Rich";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { api, type Course, type Exam, type LabBrief, type Library, type WeeklyPack } from "../api";
+import { byTerm, CourseMenu, HistoryPanel, SortableCourses } from "../components/CourseList";
+import { OpenFolder } from "../components/OpenFolder";
+import { PhoneButton } from "../components/PhoneLink";
+import { CoachDesk } from "../components/CoachDesk";
+import { NewCourse } from "../components/SelfCourse";
+import { openFile } from "../viewer";
+import { inLang, lang, localDate, localTime, t } from "../i18n";
+import { useData } from "../useData";
+import { Feedback } from "./Feedback";
+
+const OWN = "\u0000own";
+
+/** Course cards by term (DESIGN "课程", 课程列表的交互): click opens the course window,
+ * a long press reorders, right click shows the actions, history holds earlier terms. */
+export function CoursesPage() {
+  const { data, error, authError, reload } = useData(api.courses, []);
+  const [menu, setMenu] = useState<{ course: Course; x: number; y: number } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
+  if (!data) return <Feedback error={error} authError={authError} />;
+  // Courses of one's own come first, under their own heading (REQUIREMENTS §4.15).
+  const groups = byTerm(data.map((c) => (c.source === "self" ? { ...c, term: OWN } : c))).sort(
+    (a, b) => Number(b.term === OWN) - Number(a.term === OWN),
+  );
+  const saveOrder = (term: string, ids: number[]) => {
+    // The whole list in its new order: this term reordered, the others as they were.
+    const all = groups.flatMap((g) => (g.term === term ? ids : g.items.map((c) => c.id)));
+    void api.orderCourses(all).then(reload);
+  };
+  const openMenu = (course: Course, x: number, y: number) => setMenu({ course, x, y });
+  return (
+    <div>
+      <div className="card-row">
+        <h1>{t("courses.title")}</h1>
+        <span className="card-row">
+          <PhoneButton />
+          <OpenFolder kind="term" id={0} label={t("term.open")} />
+        </span>
+      </div>
+      <p className="summary">{t("courses.summary")}</p>
+      <CoachDesk onChanged={reload} />
+      <NewCourse />
+      {note && (
+        <p className="notice" role="status">
+          {note}
+        </p>
+      )}
+      {data.length === 0 ? (
+        <p className="muted section">{t("courses.emptyOwn")}</p>
+      ) : (
+        groups.map((g) => (
+          <section key={g.term} className="section stack stack-tight" aria-label={g.term || t("courses.noTerm")}>
+            <h2 className="term-head">{g.term === OWN ? t("courses.own") : g.term || t("courses.noTerm")}</h2>
+            <SortableCourses courses={g.items} onOrder={(ids) => saveOrder(g.term, ids)} onMenu={openMenu} />
+          </section>
+        ))
+      )}
+      {/* Overlays live on <body>: the page's entrance animation (a transform) would otherwise
+          make "position: fixed" relative to the page instead of the window. */}
+      {createPortal(
+        <>
+          <button className="history-fab button" type="button" onClick={() => setHistoryOpen(true)}>
+            {t("courses.history")}
+          </button>
+          {historyOpen && <HistoryPanel onClose={closeHistory} onMenu={openMenu} onChanged={reload} />}
+          {menu && (
+            <CourseMenu
+              course={menu.course}
+              x={menu.x}
+              y={menu.y}
+              onClose={closeMenu}
+              onDone={(n) => {
+                setNote(n);
+                reload();
+              }}
+            />
+          )}
+        </>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+
+/** The library (DESIGN 课程工作台 资料库): every file by category; the student can move a
+ * file to another category (REQUIREMENTS §4.10.0), and that choice is kept. */
+export function LibraryTab({
+  lib,
+  onChanged,
+  onOpen,
+  selected,
+  labs = [],
+}: {
+  lib: Library;
+  onChanged?: () => void;
+  onOpen?: (f: Library["files"][number]) => void;
+  selected?: number | null;
+  labs?: LabBrief[];
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
+  const files = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? lib.files.filter((f) => `${f.title} ${f.location}`.toLowerCase().includes(q)) : lib.files;
+  }, [lib.files, query]);
+  if (lib.files.length === 0) return <p className="muted">{t("library.empty")}</p>;
+  return (
+    <div className="stack">
+      <p className="muted small">{t("library.policy")}</p>
+      <div className="card-row">
+        <input
+          className="input search"
+          type="search"
+          placeholder={t("library.search")}
+          aria-label={t("library.search")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <OpenFolder kind="course" id={lib.course.id} area="library" label={t("library.openAll")} />
+      </div>
+      {lib.categories.map((cat) => {
+        const group = files.filter((f) => f.category === cat.id);
+        if (group.length === 0) return null;
+        const missing = group.filter(canDownload).length;
+        return (
+          <section key={cat.id} className={`stack stack-tight shelf shelf-${cat.id}`}>
+            <div className="card-row">
+              <h2>
+                {t(`library.category.${cat.id}`)} <span className="count-pill">{group.length}</span>
+              </h2>
+              <span className="card-row">
+                {missing > 0 && (
+                  <BulkDownload courseId={lib.course.id} category={cat.id} count={missing} />
+                )}
+                <OpenFolder kind="course" id={lib.course.id} area={cat.id} />
+              </span>
+            </div>
+            {cat.id === "labs" || (cat.id === "other" && group.some((f) => f.location && !f.location.includes("·"))) ? (
+              <LabFolders courseId={lib.course.id} category={cat.id} files={group} labs={labs} />
+            ) : (
+              <div className="group">
+                {group.map((f) => (
+                  <div key={f.id} className={`row${selected === f.id ? " is-selected" : ""}`}>
+                    <div className="row-main">
+                      {f.downloaded ? (
+                        <button
+                          type="button"
+                          className="file-link"
+                          onClick={() => (onOpen ? onOpen(f) : openFile(f.ext ? `${f.title}.${f.ext}` : f.title, { kind: "library", id: f.id }))}
+                        >
+                          {f.title}
+                        </button>
+                      ) : (
+                        <span className="muted">{f.title}</span>
+                      )}
+                      <span className="row-meta">
+                        {f.units.length > 0 && `${t("library.inUnits", { units: f.units.join(" · ") })} · `}
+                        {[f.kind === "announcement" ? t("library.announcement") : f.location, localTime(f.updated_at),
+                          f.version > 1 ? t("library.version", { n: f.version }) : ""]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        {!f.downloaded && f.skipped_reason && ` · ${t(`library.skipped.${f.skipped_reason}`)}`}
+                        {f.canvas_url && (
+                          <>
+                            {" · "}
+                            <a href={f.canvas_url} target="_blank" rel="noreferrer">
+                              {t("library.onCanvas")}
+                            </a>
+                          </>
+                        )}
+                      </span>
+                      {open === f.id && <PdfViewer id={f.id} />}
+                    </div>
+                    <span className="row-end">
+                      <CategoryPick file={f} categories={lib.categories} onChanged={onChanged} />
+                      {onOpen && f.downloaded ? (
+                        <button className="button button-primary" type="button" onClick={() => onOpen(f)}>
+                          {t("library.read")}
+                        </button>
+                      ) : f.viewable ? (
+                        <button className="button button-primary" type="button" onClick={() => setOpen(open === f.id ? null : f.id)}>
+                          {open === f.id ? t("library.close") : t("library.read")}
+                        </button>
+                      ) : f.downloaded ? (
+                        <OpenFolder kind="library" id={f.id} label={t("library.reveal")} />
+                      ) : canDownload(f) ? (
+                        <DownloadOne id={f.id} />
+                      ) : null}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function CategoryPick({
+  file,
+  categories,
+  onChanged,
+}: {
+  file: Library["files"][number];
+  categories: Library["categories"];
+  onChanged?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <span className="category-pick">
+      <select
+        className="input"
+        aria-label={t("library.category", { name: file.title })}
+        value={file.category}
+        disabled={busy}
+        onChange={(e) => {
+          setBusy(true);
+          void api
+            .setFileCategory(file.id, e.target.value)
+            .then(() => onChanged?.())
+            .finally(() => setBusy(false));
+        }}
+      >
+        {categories.map((c) => (
+          <option key={c.id} value={c.id}>
+            {t(`library.category.${c.id}`)}
+          </option>
+        ))}
+      </select>
+      {file.user_category && <span className="muted small">{t("library.yourCategory")}</span>}
+    </span>
+  );
+}
+
+function canDownload(f: Library["files"][number]): boolean {
+  return !f.downloaded && (f.kind === "file" || f.kind === "assignment_file") && f.skipped_reason !== "locked";
+}
+
+/** One file straight into its folder, then shown in the file manager. */
+function DownloadOne({ id }: { id: number }) {
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const go = () => {
+    setState("busy");
+    api
+      .libraryDownload(id)
+      .then(() => api.openFolder("library", id).catch(() => undefined))
+      .then(() => setState("idle"))
+      .catch(() => setState("failed"));
+  };
+  return (
+    <button className={`button button-folder is-${state}`} type="button" disabled={state === "busy"} onClick={go}>
+      <span className="folder-glyph" aria-hidden="true" />
+      {state === "busy" ? t("library.downloading") : state === "failed" ? t("library.downloadFailed") : t("library.download")}
+    </button>
+  );
+}
+
+/** Every listed file of a category or lab folder, each into its place (no zip). */
+function BulkDownload({ courseId, category, folder, count }: { courseId: number; category: string; folder?: string; count: number }) {
+  const [state, setState] = useState<"idle" | "queued" | "failed">("idle");
+  const go = () =>
+    void api
+      .libraryDownloadMany(courseId, category, folder)
+      .then(() => setState("queued"))
+      .catch(() => setState("failed"));
+  return (
+    <button className="button" type="button" disabled={state === "queued"} onClick={go}>
+      {state === "queued"
+        ? t("library.downloadingAll")
+        : state === "failed"
+          ? t("library.downloadFailed")
+          : t(folder ? "library.downloadFolder" : "library.downloadAll", { n: count })}
+    </button>
+  );
+}
+
+/** Labs keep their Canvas folders: one card per folder, downloaded as a whole. */
+function LabFolders({
+  courseId,
+  category,
+  files,
+  labs,
+}: {
+  courseId: number;
+  category: string;
+  files: Library["files"];
+  labs: LabBrief[];
+}) {
+  const [asked, setAsked] = useState<string | null>(null);
+  const folders = new Map<string, Library["files"]>();
+  for (const f of files) {
+    const key = f.location.split("/")[0] || t("library.looseFiles");
+    folders.set(key, [...(folders.get(key) ?? []), f]);
+  }
+  return (
+    <div className="lab-grid">
+      {[...folders.entries()].map(([name, group]) => {
+        const missing = group.filter(canDownload).length;
+        const local = group.find((f) => f.downloaded);
+        return (
+          <div key={name} className="card lab-card">
+            <span className="folder-big" aria-hidden="true" />
+            <strong>{name}</strong>
+            <span className="muted small">
+              {t("library.filesCount", { n: group.length })}
+              {missing > 0 && ` · ${t("library.notDownloaded", { n: missing })}`}
+            </span>
+            <span className="muted small lab-names">{group.slice(0, 4).map((f) => f.title).join(" · ")}</span>
+            <span className="card-row">
+              {missing > 0 && <BulkDownload courseId={courseId} category={category} folder={name} count={missing} />}
+              {local && <OpenFolder kind="library" id={local.id} area="top" />}
+            </span>
+            {/* The Coach's description of a lab that has only code and a README (ARCHITECTURE 9.1). */}
+            {(() => {
+              const brief = labs.find((b) => b.folder === name);
+              return brief ? (
+                <details className="lab-brief">
+                  <summary className="small">{t("library.labBrief")}</summary>
+                  <Rich text={brief.tr?.lang === lang() ? (brief.tr.text ?? brief.body) : brief.body} />
+                  <button className="link-button small" type="button" disabled={asked === name} onClick={() => void api.rewriteLab(courseId, name).then(() => setAsked(name))}>
+                    {asked === name ? t("library.labBriefQueued") : t("library.labBriefRewrite")}
+                  </button>
+                </details>
+              ) : (
+                <button className="link-button small" type="button" disabled={asked === name} onClick={() => void api.rewriteLab(courseId, name).then(() => setAsked(name))}>
+                  {asked === name ? t("library.labBriefQueued") : t("library.labBriefWrite")}
+                </button>
+              );
+            })()}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A PDF in LINJA, opened at a page (a unit's range starts there; Chromium's viewer
+ * reads #page=N). */
+export function PdfViewer({ id, page = 1 }: { id: number; page?: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current: string | null = null;
+    api
+      .slidePdf(id)
+      .then((u) => {
+        current = u;
+        setUrl(u);
+      })
+      .catch(() => setFailed(true));
+    return () => {
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, [id]);
+  if (failed) return <p className="muted">{t("library.pdfFailed")}</p>;
+  if (!url) return <p className="loading">{t("loading")}</p>;
+  return <iframe className="pdf-frame" src={page > 1 ? `${url}#page=${page}` : url} title={t("library.read")} />;
+}
+
+export function PracticeTab({ id, onStart }: { id: number; onStart?: (practiceId: number) => void }) {
+  const { data } = useData(() => api.knowledge(id), [id]);
+  const weekly = useData(() => api.weekly(id), [id]);
+  const exams = useData(() => api.exams(id), [id]);
+  const [error, setError] = useState<string | null>(null);
+  const go = (body: Parameters<typeof api.startPractice>[0]) =>
+    void api
+      .startPractice(body)
+      .then((p) => {
+        if (onStart) onStart(p.id); // inside the course workspace: practice there
+        else window.location.hash = `#/practice/${p.id}`;
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  const next = (exams.data ?? []).find((e) => new Date(e.at).getTime() - Date.now() < 14 * 86_400_000);
+  return (
+    <div className="stack">
+      {next && (
+        <div className="card exam-card">
+          <div className="card-row">
+            <span>
+              <strong>{next.title}</strong>
+              <span className="muted"> · {t("exams.countdown", { days: Math.max(0, Math.ceil((new Date(next.at).getTime() - Date.now()) / 86_400_000)) })}</span>
+            </span>
+            <button className="button button-primary" type="button" onClick={() => go({ kind: "exam", course_id: id, count: 30 })}>
+              {t("exams.review")}
+            </button>
+          </div>
+          <p className="muted small">{t("exams.reviewHint")}</p>
+        </div>
+      )}
+      <WeeklyCard packs={weekly.data ?? []} />
+      <div className="card">
+        <h2>{t("practice.mock")}</h2>
+        <p className="muted">{t("practice.mockHint")}</p>
+        <div>
+          <button className="button button-primary" type="button" onClick={() => go({ kind: "mock", course_id: id, count: 20, time_limit_min: 45 })}>
+            {t("practice.startMock")}
+          </button>
+        </div>
+      </div>
+      <div className="group">
+        {(data?.chapters ?? []).map((c) => (
+          <div key={c.name} className="row">
+            <div className="row-main">
+              <span>{c.points.find((p) => p.tr?.lang === lang())?.tr?.chapter || c.name || t("knowledge.noChapter")}</span>
+              <span className="row-meta">{t("practice.chapterCount", { n: c.points.reduce((s, p) => s + p.questions, 0) })}</span>
+            </div>
+            {c.points[0]?.origin !== "external" && (
+              <span className="row-end">
+                <button className="button" type="button" onClick={() => go({ kind: "chapter", course_id: id, chapter: c.name, count: 15 })}>
+                  {t("practice.startChapter")}
+                </button>
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+      <ExamDates courseId={id} exams={exams.data ?? []} reload={exams.reload} />
+      {error && <p role="status">{t("error.generic", { detail: error })}</p>}
+    </div>
+  );
+}
+
+/** This week's study pack (REQUIREMENTS §4.10 每周学习包); earlier weeks fold away. */
+function WeeklyCard({ packs }: { packs: WeeklyPack[] }) {
+  const [reading, setReading] = useState<number | null>(null);
+  const [current, ...earlier] = packs;
+  if (!current) return <p className="muted">{t("weekly.none")}</p>;
+  const body = (p: WeeklyPack) => (
+    <div className="stack stack-tight">
+      <div className="card-row">
+        <span>
+          <strong>{p.label}</strong>
+          <span className="muted"> · {t(`weekly.status.${p.status}`, { n: p.new_points })}</span>
+        </span>
+        <span className="card-row">
+          {p.text && (
+            <button className="button" type="button" onClick={() => setReading(reading === p.id ? null : p.id)}>
+              {reading === p.id ? t("weekly.close") : t("weekly.read")}
+            </button>
+          )}
+          {p.practice_id && (
+            <a className="button button-primary" href={`#/practice/${p.practice_id}`}>
+              {p.score === null ? t("weekly.test") : t("weekly.score", { score: Math.round(p.score) })}
+            </a>
+          )}
+        </span>
+      </div>
+      {reading === p.id && <Rich className="article" text={inLang(p).text} />}
+    </div>
+  );
+  return (
+    <div className="stack stack-tight">
+      <div className="card hero-card">{body(current)}</div>
+      {earlier.length > 0 && (
+        <details>
+          <summary className="muted">{t("weekly.earlier", { n: earlier.length })}</summary>
+          <div className="group">
+            {earlier.map((p) => (
+              <div key={p.id} className="row">
+                {body(p)}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function ExamDates({ courseId, exams, reload }: { courseId: number; exams: Exam[]; reload: () => void }) {
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const fail = (e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
+  const add = () =>
+    void api
+      .addExam(courseId, title.trim(), date)
+      .then(() => {
+        setTitle("");
+        setDate("");
+        setNote(null);
+        reload();
+      })
+      .catch(fail);
+  return (
+    <section className="stack stack-tight" aria-labelledby="exams">
+      <h2 id="exams">{t("exams.title")}</h2>
+      {exams.length === 0 ? (
+        <p className="muted">{t("exams.none")}</p>
+      ) : (
+        <ul className="group">
+          {exams.map((e) => (
+            <li key={`${e.source}-${e.id ?? e.title}-${e.at}`} className="row">
+              <div className="row-main">
+                <span>{e.title}</span>
+                <span className="row-meta">
+                  {localDate(e.at)} · {t(`exams.source.${e.source}`)}
+                </span>
+              </div>
+              {e.id !== null && (
+                <span className="row-end">
+                  <button className="button" type="button" onClick={() => void api.deleteExam(courseId, e.id as number).then(reload).catch(fail)}>
+                    {t("exams.remove")}
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="exam-add">
+        <input className="input" placeholder={t("exams.name")} aria-label={t("exams.name")} value={title} onChange={(e) => setTitle(e.target.value)} />
+        <input className="input" type="date" aria-label={t("exams.date")} value={date} onChange={(e) => setDate(e.target.value)} />
+        <button className="button" type="button" disabled={!title.trim() || !date} onClick={add}>
+          {t("exams.add")}
+        </button>
+      </div>
+      {note && <p role="status">{note}</p>}
+    </section>
+  );
+}

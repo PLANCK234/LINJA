@@ -1,0 +1,6 @@
+# Normalize line endings in the repository; contributors use Windows, macOS and Linux.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.zip binary
+*.docx binary

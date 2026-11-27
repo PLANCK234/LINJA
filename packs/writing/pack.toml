@@ -1,0 +1,6 @@
+# Drafted by an AI agent; placed in packs/ at the owner's instruction, pending human review (see README.md).
+id = "writing"
+version = "0.1.0-draft"
+description = "Essays and reports: argued, sourced writing within the stated format and length."
+deliverables = ["out/"]
+max_rounds = 2
