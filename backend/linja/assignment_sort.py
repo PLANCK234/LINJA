@@ -89,6 +89,14 @@ def sort_some(conn: sqlite3.Connection, chat: ChatBackend, language: str) -> int
         return 0
     _, block = data_block([("Entries", "\n\n".join(_entry(r) for r in rows))])
     task = prompts.fill(prompts._read("main/sort_assignments.md"), {"language": language})
+    used = groups(conn)
+    if used:
+        # Entries are sorted a batch at a time; the names already chosen keep the groups one list.
+        names = "; ".join(f"{g} ({'work' if w else 'not work'})" for (g, w) in used)
+        task += (
+            f"\nGroup names already in use: {names}. Use one of them whenever it fits; a new one only for a "
+            "kind none of them covers.\n"
+        )
     result = chat.complete(f"{task}\n\n{block}\n", SCHEMA)
     items = result.data.get("items", []) if isinstance(result.data, dict) else []
     by_id = {int(r["id"]): r for r in rows}
@@ -120,6 +128,78 @@ def sort_some(conn: sqlite3.Connection, chat: ChatBackend, language: str) -> int
     return done
 
 
+def groups(conn: sqlite3.Connection) -> list[tuple[str, bool]]:
+    """The group names Main has used, most entries first."""
+    count: dict[tuple[str, bool], int] = {}
+    for r in conn.execute("SELECT sort_json FROM assignment WHERE sort_json IS NOT NULL"):
+        v = verdict(r)
+        if v and v.get("group"):
+            key = (str(v["group"]), bool(v.get("work")))
+            count[key] = count.get(key, 0) + 1
+    return sorted(count, key=lambda k: -count[k])
+
+
+MAX_GROUPS = 6
+
+MERGE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["groups"],
+    "properties": {
+        "groups": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["old", "new"],
+                "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+            },
+        }
+    },
+}
+
+
+def merge_groups(conn: sqlite3.Connection, chat: ChatBackend, language: str) -> int:
+    """When the groups have grown many or overlap ("作业", "课程作业", "写作作业"; "考勤与参与", "出勤与参与"),
+    Main maps them onto a few clear ones (at most MAX_GROUPS, work and not work kept apart).
+    Returns how many entries changed group."""
+    used = groups(conn)
+    if len(used) <= 1:
+        return 0
+    listing = "\n".join(f"- {g} ({'work to hand in' if w else 'not work'})" for g, w in used)
+    task = (
+        "You are Main of LINJA. Do not run any commands. These are the groups the student's Canvas entries are "
+        f"sorted into. Merge groups that mean the same or overlap into one clear name in {language}, so that "
+        f"there are at most {MAX_GROUPS} groups and each says plainly what it holds (for example homework, "
+        "projects, peer review, exam and grade notices, attendance and participation, notices). Never merge a "
+        'work group with a not-work group. Return JSON {"groups": [{"old": name, "new": name}, ...]}, one '
+        "item for every group listed, new = old when it stays.\n\n## Groups\n\n" + listing
+    )
+    result = chat.complete(task, MERGE_SCHEMA)
+    rows = result.data.get("groups", []) if isinstance(result.data, dict) else []
+    work_of = {g: w for g, w in used}
+    mapping: dict[str, str] = {}
+    for it in rows:
+        old, new = str(it.get("old") or "").strip(), str(it.get("new") or "").strip()[:40]
+        if old in work_of and new and new != old:
+            # A name already used by the other side (work / not work) is not taken: kinds stay apart.
+            if any(g == new and w != work_of[old] for g, w in used):
+                continue
+            mapping[old] = new
+    changed = 0
+    for r in conn.execute("SELECT id, sort_json FROM assignment WHERE sort_json IS NOT NULL").fetchall():
+        v = verdict(r)
+        if v and v.get("group") in mapping:
+            v["group"] = mapping[v["group"]]
+            conn.execute(
+                "UPDATE assignment SET sort_json = ? WHERE id = ?", (json.dumps(v, ensure_ascii=False), r["id"])
+            )
+            changed += 1
+    if changed:
+        record_event(conn, "assignments_sorted", count=changed, merged=len(mapping))
+    return changed
+
+
 def sort_all(conn: sqlite3.Connection, chat: ChatBackend, language: str, max_calls: int = 10) -> int:
     total = 0
     for _ in range(max_calls):
@@ -127,4 +207,9 @@ def sort_all(conn: sqlite3.Connection, chat: ChatBackend, language: str, max_cal
         total += n
         if n == 0:
             break
+    if total and len(groups(conn)) > 1:
+        try:
+            merge_groups(conn, chat, language)
+        except Exception as err:  # noqa: BLE001 - the groups stay as sorted; the page still works
+            log.info("could not merge the groups: %s", err)
     return total

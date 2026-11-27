@@ -45,3 +45,29 @@ def test_an_assignment_gets_the_material_it_needs_and_says_so(conn: sqlite3.Conn
     assert batch is not None and batch["reason"] == "assignment_distilled"
     said = conn.execute("SELECT body FROM course_chat WHERE course_id = ?", (course["id"],)).fetchone()[0]
     assert "Lecture 4.pdf" in said
+
+
+def test_the_choice_can_be_changed_and_organising_stopped(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    a = make_course(conn, tmp_path, "31")
+    services.choose_learning(conn, [int(a["id"])], [int(a["id"])])
+    listed = {c["id"]: c for c in services.learn_choice(conn)["courses"]}
+    assert listed[a["id"]]["learn"] == 1 and listed[a["id"]]["working"] is True
+    conn.execute("UPDATE learning_batch SET status = 'running' WHERE course_id = ?", (a["id"],))
+    services.request_learning(conn, int(a["id"]))  # one more waiting behind it
+    services.stop_learning(conn, int(a["id"]))
+    rows = conn.execute("SELECT id, status, error FROM learning_batch WHERE course_id = ?", (a["id"],)).fetchall()
+    assert {(r["status"], r["error"]) for r in rows} == {("running", batches.STOPPED), ("partial", batches.STOPPED)}, (
+        "the waiting one ends now; the running one ends after its piece"
+    )
+    assert batches.stopped(conn, int(rows[0]["id"])) or batches.stopped(conn, int(rows[1]["id"]))
+    assert batches.next_pending(conn) is None
+    assert services.learn_choice(conn)["courses"][0]["learn"] == 0
+    batches.request(conn, int(a["id"]), "assignment_distilled", [])
+    assert batches.next_pending(conn) is None, "stopped means stopped, also for an assignment's material"
+
+
+def test_unticking_a_course_stops_it(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    a = make_course(conn, tmp_path, "41")
+    services.choose_learning(conn, [int(a["id"])], [int(a["id"])])
+    services.choose_learning(conn, [], [int(a["id"])])
+    assert batches.next_pending(conn) is None

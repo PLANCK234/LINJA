@@ -557,6 +557,10 @@ def create_app(
     def choose_learning(body: LearnChoiceBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
         return _call(lambda: services.choose_learning(c, body.chosen, body.asked))  # type: ignore[no-any-return]
 
+    @app.post("/api/courses/{course_id}/learn/stop", dependencies=[Auth])
+    def stop_learning(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.stop_learning(c, course_id))  # type: ignore[no-any-return]
+
     @app.post("/api/courses/order", dependencies=[Auth])
     def course_order(body: CourseOrderBody, c: sqlite3.Connection = Conn) -> list[dict[str, Any]]:
         return _call(lambda: services.order_courses(c, body.ids))  # type: ignore[no-any-return]

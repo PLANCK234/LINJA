@@ -235,6 +235,9 @@ export type LocalServer = { name: string; url: string; models: string[] };
 
 export type Role = "main" | "solver" | "coach" | "translator" | "searcher";
 export const ROLES: Role[] = ["main", "solver", "coach", "translator", "searcher"];
+/** REQUIREMENTS §4.10.3: learn is null until the student decides; working: being organised now. */
+export type LearnCourse = { id: number; name: string; code: string; files: number; learn: number | null; working: boolean };
+export type LearnChoice = { courses: LearnCourse[]; ask: LearnCourse[] };
 export type TriedModel = { id: string; about: string; efforts: string[]; ok: boolean; error: string };
 export type ModelsView = { services: Record<string, { at: number; models: TriedModel[] }>; testing: boolean };
 export type RoleChoice = { kind: string; model: string; effort?: string; effective_kind: string; effective_model: string | null; auto?: boolean };
@@ -740,9 +743,9 @@ export const api = {
   rewriteLab: (courseId: number, folder: string) =>
     call<{ started: boolean }>("POST", `/api/courses/${courseId}/labs/brief`, { folder }),
   courseUnits: (courseId: number) => call<Units>("GET", `/api/courses/${courseId}/units`),
-  learnChoice: () => call<{ ask: { id: number; name: string; code: string; files: number }[] }>("GET", "/api/courses/learn-choice"),
-  chooseLearning: (chosen: number[], asked: number[]) =>
-    call<{ ask: { id: number; name: string; code: string; files: number }[] }>("POST", "/api/courses/learn-choice", { chosen, asked }),
+  learnChoice: () => call<LearnChoice>("GET", "/api/courses/learn-choice"),
+  chooseLearning: (chosen: number[], asked: number[]) => call<LearnChoice>("POST", "/api/courses/learn-choice", { chosen, asked }),
+  stopLearning: (courseId: number) => call<LearnChoice>("POST", `/api/courses/${courseId}/learn/stop`),
   selfCourseNew: (name: string, goal = "") => call<SelfCourse>("POST", "/api/self-courses", { name, goal }),
   selfCourse: (id: number) => call<SelfCourse>("GET", `/api/self-courses/${id}`),
   selfScan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/scan`),
@@ -898,6 +901,7 @@ const EVENT_TYPES = [
   "roles_assigned",
   "models_surveyed",
   "learning_chosen",
+  "learning_stopped",
   "assignments_sorted",
   "learning_request_failed",
   "pet_visibility",

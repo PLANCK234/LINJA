@@ -754,14 +754,14 @@ ALTER TABLE assignment ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 """
 
 # REQUIREMENTS §4.10 先问整理哪些课 (owner, 2026-11-27): NULL not asked yet, 1 organise, 0 not. Courses
-# of one's own and courses already organised before keep being organised. §4.6.2: Main's sorting of
+# of one's own are organised; every Canvas course is asked about, also one organised before (its
+# knowledge stays either way). §4.6.2: Main's sorting of
 # each Canvas entry (assignment_sort.py) and the content it was made for.
 SCHEMA_V23 = """
 ALTER TABLE assignment ADD COLUMN sort_json TEXT;
 ALTER TABLE assignment ADD COLUMN sort_hash TEXT;
 ALTER TABLE course ADD COLUMN learn INTEGER;
-UPDATE course SET learn = 1 WHERE source = 'self'
-    OR EXISTS (SELECT 1 FROM knowledge_point k WHERE k.course_id = course.id);
+UPDATE course SET learn = 1 WHERE source = 'self';
 """
 
 MIGRATIONS: list[str] = [

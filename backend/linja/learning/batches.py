@@ -97,6 +97,27 @@ def request(
     return int(cur.lastrowid or 0)
 
 
+STOPPED = "stopped by the student"
+
+
+def stopped(conn: sqlite3.Connection, batch_id: int) -> bool:
+    row = conn.execute("SELECT error FROM learning_batch WHERE id = ?", (batch_id,)).fetchone()
+    return row is not None and row["error"] == STOPPED
+
+
+def stop(conn: sqlite3.Connection, course_id: int) -> int:
+    """Stop organising a course (REQUIREMENTS §4.10.3 停止): waiting batches end now, a running one
+    after the piece it is on (a call already sent cannot be taken back). Returns how many."""
+    cur = conn.execute(
+        "UPDATE learning_batch SET status = CASE WHEN status = 'pending' THEN 'partial' ELSE status END, "
+        "error = ?, finished_at = CASE WHEN status = 'pending' THEN ? ELSE finished_at END "
+        "WHERE course_id = ? AND status IN ('pending', 'running')",
+        (STOPPED, utcnow(), course_id),
+    )
+    record_event(conn, "learning_stopped", "course", course_id, batches=cur.rowcount)
+    return cur.rowcount
+
+
 # Work the student asked for, or an assignment needs, runs whatever the course's choice.
 ASKED_FOR = ("user", "assignment_distilled")
 
@@ -107,7 +128,7 @@ def next_pending(conn: sqlite3.Connection) -> sqlite3.Row | None:
     marks = ",".join("?" for _ in ASKED_FOR)
     row: sqlite3.Row | None = conn.execute(
         "SELECT b.* FROM learning_batch b JOIN course c ON c.id = b.course_id WHERE b.status = 'pending' "
-        f"AND (c.learn = 1 OR b.reason IN ({marks})) ORDER BY b.id LIMIT 1",
+        f"AND (c.learn = 1 OR (b.reason IN ({marks}) AND COALESCE(c.learn, -1) != 0)) ORDER BY b.id LIMIT 1",
         ASKED_FOR,
     ).fetchone()
     return row
@@ -520,6 +541,9 @@ def run_batch(
         for chunk in chunks:
             if budget.spent:
                 status = "partial"
+                break
+            if stopped(conn, batch_id):
+                status, error = "partial", STOPPED  # the student's stop: kept as they asked
                 break
             titles = [
                 r["title"] for r in conn.execute("SELECT title FROM knowledge_point WHERE course_id = ?", (course_id,))

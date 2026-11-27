@@ -1743,13 +1743,17 @@ def request_learning(conn: sqlite3.Connection, course_id: int) -> int:
 
 
 def learn_choice(conn: sqlite3.Connection) -> dict[str, Any]:
-    """The Courses page asks once which courses to organise (REQUIREMENTS §4.10 先问整理哪些课): the
-    current Canvas courses not decided yet, with what each has, none ticked."""
+    """Which courses the Coach organises (REQUIREMENTS §4.10.3): every current Canvas course with
+    its choice (None: not decided yet) and whether organising is going on now, so the choice can be
+    changed and a running one stopped at any time. ``ask``: the ones not decided yet."""
     rows = conn.execute(
-        "SELECT c.id, c.name, c.code, (SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id) AS files "
-        f"FROM course c WHERE {_CURRENT} AND c.source != 'self' AND c.learn IS NULL ORDER BY c.code"
+        "SELECT c.id, c.name, c.code, c.learn, (SELECT COUNT(*) FROM course_file f WHERE f.course_id = c.id) AS files, "
+        "(SELECT COUNT(*) FROM learning_batch b WHERE b.course_id = c.id AND b.status IN ('pending', 'running') "
+        " AND COALESCE(b.error, '') != 'stopped by the student') AS working "
+        f"FROM course c WHERE {_CURRENT} AND c.source != 'self' ORDER BY c.code"
     ).fetchall()
-    return {"ask": [dict(r) for r in rows]}
+    courses = [dict(r) | {"working": bool(r["working"])} for r in rows]
+    return {"courses": courses, "ask": [c for c in courses if c["learn"] is None]}
 
 
 def choose_learning(conn: sqlite3.Connection, chosen: list[int], asked: list[int]) -> dict[str, Any]:
@@ -1757,13 +1761,27 @@ def choose_learning(conn: sqlite3.Connection, chosen: list[int], asked: list[int
     are left alone (right-click "Build knowledge and questions" changes that any time)."""
     from linja.learning import batches
 
+    before = {int(r["id"]): r["learn"] for r in conn.execute("SELECT id, learn FROM course")}
     for cid in asked:
         conn.execute("UPDATE course SET learn = ? WHERE id = ?", (int(cid in chosen), cid))
+        if cid not in chosen:
+            batches.stop(conn, cid)  # taken off the list: what it is doing stops too
     for cid in chosen:
         _course(conn, cid)
         conn.execute("UPDATE course SET learn = 1 WHERE id = ?", (cid,))
-        batches.request(conn, cid, "user", [])
+        if before.get(cid) != 1:
+            batches.request(conn, cid, "user", [])
     db.record_event(conn, "learning_chosen", chosen=len(chosen), asked=len(asked))
+    return learn_choice(conn)
+
+
+def stop_learning(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
+    """The stop button: this course is not organised any more until it is ticked again."""
+    from linja.learning import batches
+
+    _course(conn, course_id)
+    conn.execute("UPDATE course SET learn = 0 WHERE id = ?", (course_id,))
+    batches.stop(conn, course_id)
     return learn_choice(conn)
 
 

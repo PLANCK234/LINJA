@@ -67,3 +67,40 @@ def test_a_changed_entry_is_sorted_again(conn: sqlite3.Connection, tmp_path: Pat
 def test_without_an_ai_the_list_is_as_canvas_gives_it(conn: sqlite3.Connection, tmp_path: Path) -> None:
     _canvas(conn, tmp_path)
     assert all(a["sort"] is None for a in services.list_assignments(conn, include_inactive=True))
+
+
+def test_many_overlapping_groups_are_merged_by_main(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    ids = _canvas(conn, tmp_path)
+    names = {
+        "701": ("作业", True),
+        "702": ("考试与成绩通知", False),
+        "703": ("考勤与参与", False),
+        "704": ("课程作业", True),
+    }
+    assignment_sort.sort_all(conn, Main([
+        {"id": ids[k], "work": w, "group": g, "due": "", "due_quote": "", "why": ""} for k, (g, w) in names.items()
+    ]), "Chinese")  # fmt: skip
+    seen: list[str] = []
+
+    class Merger:
+        def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
+            seen.append(prompt)
+            return ChatResult("", {"groups": [
+                {"old": "课程作业", "new": "作业"},
+                {"old": "考勤与参与", "new": "出勤与参与"},
+                {"old": "考试与成绩通知", "new": "作业"},  # a not-work group into a work one: refused
+            ]})  # fmt: skip
+
+    assignment_sort.merge_groups(conn, Merger(), "Chinese")
+    assert "never merge a work group with a not-work group" in seen[0].lower()
+    groups = {g for g, _ in assignment_sort.groups(conn)}
+    assert groups == {"作业", "出勤与参与", "考试与成绩通知"}
+
+
+def test_later_batches_are_told_the_names_in_use(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    ids = _canvas(conn, tmp_path)
+    first = Main([{"id": ids["701"], "work": True, "group": "作业", "due": "", "due_quote": "", "why": ""}])
+    assignment_sort.sort_some(conn, first, "Chinese")
+    second = Main([])
+    assignment_sort.sort_some(conn, second, "Chinese")
+    assert "Group names already in use: 作业 (work)" in second.prompts[0]
