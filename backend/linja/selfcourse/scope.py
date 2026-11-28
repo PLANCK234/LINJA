@@ -332,7 +332,8 @@ def opening(conn: sqlite3.Connection, course_id: int) -> str:
         lines.append(t("self.opening.chapter", title=c["title"][:80], hours=hours, about=about))
     if len(items) > OPENING_CHAPTERS:
         lines.append(t("self.opening.more", n=len(items) - OPENING_CHAPTERS))
-    started = [c["title"][:80] for _, c in items if c["in_scope"]]
+    first_only = {r["chosen_by"] for r in rows(conn, course_id)} == {"start"}
+    started = [c["title"][:80] for _, c in items if c["in_scope"]] if first_only else []
     if started:
         lines += ["", t("self.opening.started", titles=t("main.sep").join(started[:3]))]
     lines += ["", t("self.opening.ask")]

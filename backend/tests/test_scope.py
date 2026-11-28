@@ -179,3 +179,13 @@ def test_a_course_cut_before_keeps_its_lessons(conn: sqlite3.Connection, tmp_pat
     how = lessons.plan(conn, cid, None, "English")
     assert [u["id"] for u in _units(conn, cid)] == ids and how["new"] == 0
     assert [r["chosen_by"] for r in scope.rows(conn, cid)] == ["coach"]
+
+
+def test_the_opening_of_a_course_cut_before_does_not_say_it_just_started(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cid, _ = _book(conn, tmp_path)
+    lessons.store(conn, cid, lessons.by_rules(lessons.materials(conn, cid), 40), [], "cut")
+    lessons.plan(conn, cid, None, "English")
+    text = plan.state(conn, cid)["talk"][0]["text"]
+    assert "Chapter 2 Memory" in text and "So that you can start now" not in text
