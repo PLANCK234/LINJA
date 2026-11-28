@@ -207,10 +207,13 @@ def _reading(cdir: Path, row: sqlite3.Row, pages: list[str]) -> tuple[int, set[i
         pictures = scans.needs_reading(pages)  # a scan not started yet
     read = {int(n) for n in st.get("read") or []}
     failed = {int(n) for n in st.get("failed") or {}}
+    retry = scanread.will_retry(st)
+    if retry:
+        failed = set()  # a better way to picture them is here: they are read again, not given up
     waiting = [n for n in pictures if n not in read and n not in failed]
     # Reading that will not go on by itself (finished, or stopped for a reason the student has to
     # change, no AI among them): those pages are cut by their length alone.
-    if st.get("finished") or st.get("stopped") in (scanread.FINAL | {"no_ai"}):
+    if not retry and (st.get("finished") or st.get("stopped") in (scanread.FINAL | {"no_ai"})):
         return len(pages), failed | set(waiting), 0
     if waiting:
         return min(waiting) - 1, failed, len(pages) - min(waiting) + 1

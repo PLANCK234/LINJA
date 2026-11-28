@@ -81,7 +81,7 @@ def _failed(st: dict[str, Any]) -> set[int]:
     return {int(k) for k in (st.get("failed") or {})}
 
 
-def _retry_failed(st: dict[str, Any]) -> bool:
+def will_retry(st: dict[str, Any]) -> bool:
     """Pages that gave no picture, tried with a weaker way than this computer now has."""
     return bool(st.get("failed")) and st.get("tried_with") != scans.method()
 
@@ -117,7 +117,7 @@ def candidates(conn: sqlite3.Connection, course_id: int) -> list[sqlite3.Row]:
         if (
             st.get("hash") == row["content_hash"]
             and (st.get("finished") or st.get("stopped") in FINAL)
-            and not _retry_failed(st)
+            and not will_retry(st)
         ):
             continue  # done, or stopped for a reason only the student (or "read again") changes
         new = suffix == ".pdf" and st.get("hash") != row["content_hash"]
@@ -205,7 +205,7 @@ def read_file(
     failed = _failed(st)
     # Pages without a picture were once counted as read (2026-11-27): they are not.
     done = set(st.get("read", [])) - failed
-    retry = _retry_failed(st)
+    retry = will_retry(st)
     todo = [n for n in st["pictures"] if n not in done and (n not in failed or retry)]
     st.update(finished=False, stopped="")
     read_now = 0
@@ -319,7 +319,8 @@ def read_course(ctx: Any, conn: sqlite3.Connection, course_id: int) -> dict[str,
                     batches.request(conn, course_id, "materials_changed", [int(row["id"])])
                 if why:
                     record_event(conn, "scan_reading", "course", course_id, file=int(row["id"]), stopped=why)
-                    _recut(ctx, conn, course_id)
+                    if total_read:  # a limit that stopped it before any page changes nothing to cut
+                        _recut(ctx, conn, course_id)
                     return {"read": total_read, "stopped": why}
                 break
             if error:
@@ -348,7 +349,8 @@ def _recut(ctx: Any, conn: sqlite3.Connection, course_id: int) -> None:
     """New text: the lessons are cut again (their signature only sees the file, not its pages)."""
     from linja import services
 
-    conn.execute("DELETE FROM job_mark WHERE key = ?", (f"lessons:{course_id}",))
+    # Emptied, not removed: a course that was cut before keeps its lessons while a limit holds.
+    conn.execute("UPDATE job_mark SET fired_at = '' WHERE key = ?", (f"lessons:{course_id}",))
     try:
         services.prepare_course(ctx, conn, course_id)
     except Exception:  # the text is kept; the next look at the folder cuts the lessons

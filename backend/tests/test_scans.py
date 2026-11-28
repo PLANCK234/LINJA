@@ -324,3 +324,87 @@ def test_a_long_scan_is_cut_again_while_it_is_read(ctx: Any, tmp_path: Path, mon
     monkeypatch.setattr(scanread, "_recut", lambda c, cn, cid: cuts.append(len(eye.calls)))
     assert scanread.read_course(ctx, conn, made["id"])["read"] == 7
     assert cuts == [1, 2, 3], "after each three pages, and once at the end"
+
+
+def _held_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The week's allowance for background work is used up; what the student asks for still goes."""
+    from linja import usage
+
+    monkeypatch.setattr(
+        usage, "blocked", lambda conn, cfg, what, role="coach": "week" if what == "background" else None
+    )
+
+
+def test_a_limit_that_stops_reading_before_any_page_cuts_nothing(
+    ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-11-27: every look at the folder during a weekly limit cut the whole book again."""
+    from linja.selfcourse import service as self_service
+
+    ctx.backend_factory = lambda cfg, scratch: Seeing()
+    conn = ctx.connect()
+    made = self_service.new_course(ctx, conn, "Book")
+    row = conn.execute("SELECT * FROM course WHERE id = ?", (made["id"],)).fetchone()
+    _scanned_pdf(folders(row)["materials"] / "book.pdf", 3)
+    scan(conn, made["id"])
+    cuts: list[int] = []
+    monkeypatch.setattr(scanread, "_recut", lambda c, cn, cid: cuts.append(cid))
+    _held_back(monkeypatch)
+    assert scanread.read_course(ctx, conn, made["id"]) == {"read": 0, "stopped": "week"}
+    assert cuts == []
+
+
+def _text_course(ctx: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[sqlite3.Connection, int, Path, list[Any]]:
+    from linja.selfcourse import lessons
+    from linja.selfcourse import service as self_service
+    from tests.test_selfcourse import WORDS, text_pdf
+
+    conn = ctx.connect()
+    made = self_service.new_course(ctx, conn, "Book")
+    row = conn.execute("SELECT * FROM course WHERE id = ?", (made["id"],)).fetchone()
+    mats = folders(row)["materials"]
+    text_pdf(mats / "one.pdf", [WORDS] * 20)
+    scan(conn, made["id"])
+    plans: list[Any] = []
+    real = lessons.plan
+
+    def plan(conn: sqlite3.Connection, cid: int, coach: Any, language: str, asked: bool = False) -> Any:
+        plans.append((coach is not None, asked))
+        return real(conn, cid, None, language, asked)  # the rules cut; who would have cut is recorded
+
+    monkeypatch.setattr(lessons, "plan", plan)
+    return conn, int(made["id"]), mats, plans
+
+
+def test_background_cutting_gives_way_to_the_limit_and_keeps_the_lessons(
+    ctx: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from linja import services
+    from tests.test_selfcourse import WORDS, text_pdf
+
+    conn, cid, mats, plans = _text_course(ctx, monkeypatch)
+    conn.execute("DELETE FROM unit_part")
+    conn.execute("DELETE FROM learning_unit")
+    conn.execute("DELETE FROM job_mark WHERE key = ?", (f"lessons:{cid}",))
+    _held_back(monkeypatch)
+    services.prepare_course(ctx, conn, cid)
+    assert plans == [(False, False)], "no lessons yet: the rules cut them, without the Coach"
+    before = conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (cid,)).fetchone()[0]
+    assert before
+    text_pdf(mats / "two.pdf", [WORDS] * 20)
+    scan(conn, cid)
+    services.prepare_course(ctx, conn, cid)
+    assert plans == [(False, False)], "lessons there: kept until the limit lets go"
+    services.prepare_course(ctx, conn, cid, force=True)
+    assert plans[-1] == (True, False), "the student asked to organise the course: the Coach cuts"
+
+
+def test_the_student_asking_for_the_coach_is_not_held_back_by_the_background_allowance(
+    ctx: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from linja.selfcourse import service as self_service
+
+    conn, cid, _, plans = _text_course(ctx, monkeypatch)
+    _held_back(monkeypatch)
+    self_service.replan(ctx, conn, cid)
+    assert plans[-1] == (True, True)

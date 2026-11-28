@@ -86,7 +86,7 @@ def _refresh(ctx: services.Context, conn: sqlite3.Connection, course_id: int, re
     services.prepare_course(ctx, conn, course_id)  # orders the material and cuts lessons if it changed
     if replan:
         coach = None
-        if usage.blocked(conn, cfg, "background", "coach") is None:
+        if usage.blocked(conn, cfg, "ask", "coach") is None:  # the student asked: not background work
             try:
                 coach = ctx.backend(cfg, "coach")
             except Exception as err:  # noqa: BLE001 - no model: the rules cut the lessons, said in the event

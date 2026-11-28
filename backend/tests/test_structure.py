@@ -12,6 +12,7 @@ from typing import Any
 from linja.backends import ChatResult
 from linja.selfcourse import create, folders, lessons, scan, scanread, structure
 from linja.selfcourse import service as self_service
+from linja.workspace import scans
 from tests.test_selfcourse import WORDS, text_pdf
 
 
@@ -232,11 +233,30 @@ def test_a_book_still_being_read_is_cut_as_far_as_it_is_read(conn: sqlite3.Conne
     shown = self_service.details(conn, cid)["lessons"]["how"]
     assert shown["waiting"] == [{"title": "scan.pdf", "pages": 10}]
     scanread._save_state(cdir, fid, state | {"read": list(range(1, 39)), "failed": {"39": "x", "40": "x"},
-                                             "finished": True, "stopped": "part_failed"})  # fmt: skip
+                                             "finished": True, "stopped": "part_failed",
+                                             "tried_with": scans.method()})  # fmt: skip
     how = lessons.plan(conn, cid, None, "English")
     assert how["waiting"] == []
     last = conn.execute("SELECT MAX(page_to) FROM unit_part WHERE course_file_id = ?", (fid,)).fetchone()[0]
     assert last == 40, "pages that could not be read are still in a lesson"
+
+
+def test_pages_that_failed_the_old_way_are_still_to_be_read(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """The case of 2026-11-27: 116 pages had failed as JBIG2 before PDFium; the Coach cut the whole
+    book every ten minutes because they looked given up, not waiting to be read again."""
+    cid, mats, cdir = _course_with(conn, tmp_path, "Scanned")
+    text_pdf(mats / "scan.pdf", [""] * 40)
+    scan(conn, cid)
+    row = conn.execute("SELECT * FROM course_file WHERE course_id = ?", (cid,)).fetchone()
+    fid = int(row["id"])
+    lessons.store_pages(cdir, fid, [WORDS] * 30 + [""] * 10)
+    old = {"hash": row["content_hash"], "read": list(range(1, 31)), "total": 40, "pictures": list(range(1, 41)),
+           "failed": {str(n): "the page picture is JBIG2" for n in range(31, 41)}}  # fmt: skip
+    for st in (old, old | {"finished": True, "stopped": "part_failed", "tried_with": "pypdf"}):
+        scanread._save_state(cdir, fid, st)
+        coach = Coach()  # would fail if asked
+        how = lessons.plan(conn, cid, coach, "English")
+        assert coach.prompts == [] and how["waiting"] == [{"title": "scan.pdf", "pages": 10}]
 
 
 def test_nothing_read_yet_cuts_nothing_and_says_so(conn: sqlite3.Connection, tmp_path: Path) -> None:
