@@ -26,6 +26,9 @@ export function Split({
   left,
   middle,
   right,
+  folded = false,
+  onUnfold,
+  unfoldLabel,
 }: {
   storeKey: string;
   defaults: SideWidths;
@@ -34,6 +37,10 @@ export function Split({
   left: ReactNode;
   middle: ReactNode;
   right?: ReactNode;
+  /** The left column folded to a narrow strip; clicking the strip calls ``onUnfold``. */
+  folded?: boolean;
+  onUnfold?: () => void;
+  unfoldLabel?: string;
 }) {
   const [w, setW] = useState<SideWidths>(() => load(storeKey, defaults));
   const [dragging, setDragging] = useState(false);
@@ -93,10 +100,20 @@ export function Split({
     save(next);
   };
 
-  const style = { "--split-left": `${w.left}px`, "--split-right": `${w.right ?? 0}px` } as CSSProperties;
+  const style = { "--split-left": folded ? "var(--split-folded)" : `${w.left}px`, "--split-right": `${w.right ?? 0}px` } as CSSProperties;
   return (
-    <div ref={root} className={`split ${right ? "split-3" : "split-2"} ${className}${dragging ? " is-resizing" : ""}`} style={style}>
-      {left}
+    <div
+      ref={root}
+      className={`split ${right ? "split-3" : "split-2"} ${className}${dragging ? " is-resizing" : ""}${folded ? " is-left-folded" : ""}`}
+      style={style}
+    >
+      {folded ? (
+        <button className="split-unfold" type="button" onClick={onUnfold} aria-label={unfoldLabel} title={unfoldLabel}>
+          <span className="fold-triangle is-closed" aria-hidden="true" />
+        </button>
+      ) : (
+        left
+      )}
       <div
         className="split-gutter"
         role="separator"

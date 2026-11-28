@@ -77,6 +77,13 @@ Translator (translates ahead of time) and the Solver (helps with Canvas assignme
 - Today's questions are on "Home | 首页" below the conversation, and in each course's practice view
   ("Practise this chapter | 练这一章", "Start the mock exam | 开始模拟卷").
 - Add an exam date in the course's exams ("Add | 添加"); mistakes come back earlier in the two weeks before.
+- No need to type an answer: "Show the answer | 看答案" on any question (not in a mock exam) shows the answer and
+  explanation; then "I knew it | 我会了" or "Not yet | 还不会" (that one goes to the mistake book). "Coach, explain
+  it in detail | 让 Coach 讲详细" asks the Coach for a step-by-step explanation, with an optional note on what is
+  unclear; it is kept with the question.
+- In a course window, "Practise this unit | 练这个单元" shows the questions in the right column beside the
+  material; "Practise wide in the middle | 放到中间宽屏做" moves them to the middle. The triangle beside the
+  unit list folds it away.
 
 ## Canvas assignments
 

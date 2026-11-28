@@ -421,6 +421,53 @@ def start(
 # ------------------------------------------------------------------ viewing
 
 
+def peek(conn: sqlite3.Connection, pid: int, qid: int, now: datetime | None = None) -> dict[str, Any]:
+    """The student looks at the answer without answering (REQUIREMENTS §4.10 直接看答案). Not in a mock
+    exam before it is handed in. Returns the question as it is now shown."""
+    p = _open_practice(conn, pid, qid)
+    if p["kind"] == "mock" and p["finished_at"] is None:
+        raise PracticeError("a mock exam shows its answers when it is handed in")
+    conn.execute(
+        "INSERT OR IGNORE INTO practice_peek (practice_id, question_id, created_at) VALUES (?, ?, ?)",
+        (pid, qid, _iso(now or datetime.now(UTC))),
+    )
+    return next(x for x in view(conn, pid)["questions"] if x["id"] == qid)
+
+
+def judge(conn: sqlite3.Connection, pid: int, qid: int, knew: bool, now: datetime | None = None) -> dict[str, Any]:
+    """After looking at the answer, the student's own verdict: knew it (counts as right) or not yet
+    (into the mistake book, back on the usual days)."""
+    now = now or datetime.now(UTC)
+    p = _open_practice(conn, pid, qid)
+    if p["finished_at"] is not None:
+        raise PracticeError("practice already handed in")
+    if not conn.execute("SELECT 1 FROM practice_peek WHERE practice_id = ? AND question_id = ?", (pid, qid)).fetchone():
+        raise PracticeError("look at the answer first")
+    if conn.execute("SELECT 1 FROM attempt WHERE practice_id = ? AND question_id = ?", (pid, qid)).fetchone():
+        raise PracticeError("question already answered")
+    cur = conn.execute(
+        "INSERT INTO attempt (question_id, practice_id, answer, seconds, graded_by, score, correct, error_type, "
+        "coach_status, revealed, created_at) VALUES (?, ?, '', NULL, 'program', ?, ?, ?, 'none', 1, ?)",
+        (qid, pid, 1.0 if knew else 0.0, int(knew), "none" if knew else "misconception", _iso(now)),
+    )
+    _settle(conn, int(cur.lastrowid or 0), now)
+    return next(x for x in view(conn, pid)["questions"] if x["id"] == qid)
+
+
+def _open_practice(conn: sqlite3.Connection, pid: int, qid: int) -> sqlite3.Row:
+    p = conn.execute("SELECT * FROM practice WHERE id = ?", (pid,)).fetchone()
+    if p is None:
+        raise LookupError(f"practice {pid}")
+    if qid not in json.loads(p["question_ids_json"]):
+        raise PracticeError("question is not part of this practice")
+    return p
+
+
+def _detail(conn: sqlite3.Connection, qid: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM question_explain WHERE question_id = ?", (qid,)).fetchone()
+    return None if row is None else {"status": row["status"], "text": row["text"], "asked": row["asked"]}
+
+
 def _attempt_view(a: sqlite3.Row, reveal: bool) -> dict[str, Any]:
     run = json.loads(a["run_json"]) if a["run_json"] else None
     return {
@@ -434,6 +481,7 @@ def _attempt_view(a: sqlite3.Row, reveal: bool) -> dict[str, Any]:
         "error_type": a["error_type"] if reveal else None,
         "feedback": a["feedback"] if reveal else "",
         "analysis": a["analysis"] if reveal else "",
+        "revealed": bool(a["revealed"]),
         "run": run if reveal else None,
     }
 
@@ -451,9 +499,17 @@ def view(conn: sqlite3.Connection, pid: int) -> dict[str, Any]:
     for qid in ids:
         row = conn.execute("SELECT * FROM question WHERE id = ?", (qid,)).fetchone()
         a = attempts.get(qid)
-        # Mock exams reveal answers only after hand-in (DESIGN "练习").
-        reveal = a is not None and (p["kind"] != "mock" or finished)
+        # Mock exams reveal answers only after hand-in (DESIGN "练习"); elsewhere an answer looked at
+        # without answering is shown too (直接看答案).
+        peeked = (
+            conn.execute("SELECT 1 FROM practice_peek WHERE practice_id = ? AND question_id = ?", (pid, qid)).fetchone()
+            is not None
+        )
+        reveal = (a is not None or peeked) and (p["kind"] != "mock" or finished)
         q = question_view(row, reveal)
+        q["peeked"] = peeked
+        if reveal:
+            q["explained"] = _detail(conn, qid)
         q["saved_to_mistakes"] = bool(
             conn.execute(
                 "SELECT 1 FROM review_item ri JOIN mistake_detail d ON d.question_id = ri.question_id "

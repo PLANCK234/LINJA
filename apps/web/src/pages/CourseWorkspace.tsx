@@ -195,6 +195,33 @@ function Learn({
   useEffect(() => {
     store("linja.ws.side", side);
   }, [side]);
+  // The unit list folds away (owner, 2026-11-28), and practice runs beside the material by default,
+  // in the right column, or wide in the middle when the student moves it there.
+  const [folded, setFolded] = useState(() => remember("linja.ws.unitsFolded", "open", ["open", "folded"] as const) === "folded");
+  const [where, setWhere] = useState(() => remember("linja.ws.practiceWhere", "side", ["side", "middle"] as const));
+  const fold = (value: boolean) => {
+    setFolded(value);
+    store("linja.ws.unitsFolded", value ? "folded" : "open");
+  };
+  const place = (value: "side" | "middle") => {
+    setWhere(value);
+    store("linja.ws.practiceWhere", value);
+  };
+  const start = (pid: number | null) => {
+    onPractice(pid);
+    if (pid !== null) setSide("practice");
+  };
+  const sheet = (here: "side" | "middle") =>
+    practiceId !== null && where === here ? (
+      <div className={here === "middle" ? "ws-practice" : "ws-practice-side"}>
+        <div className="card-row ws-practice-place">
+          <button className="link-button small" type="button" onClick={() => place(here === "side" ? "middle" : "side")}>
+            {t(here === "side" ? "ws.practiceWide" : "ws.practiceBeside")}
+          </button>
+        </div>
+        <PracticePage id={practiceId} onLeave={() => onPractice(null)} leaveLabel={t(here === "side" ? "ws.practiceClose" : "ws.backToMaterial")} />
+      </div>
+    ) : null;
   useEffect(() => {
     setPart(0);
     setExtra(null);
@@ -208,11 +235,15 @@ function Learn({
       storeKey="linja.ws.split.learn"
       defaults={{ left: 248, right: 400 }}
       className="ws-learn"
+      folded={folded}
+      onUnfold={() => fold(false)}
+      unfoldLabel={t("ws.unfoldUnits")}
       left={
         <UnitList
           courseId={courseId}
           data={data}
           files={files}
+          onFold={() => fold(true)}
           selected={unit?.id ?? null}
           onPick={(id) => {
             onPractice(null);
@@ -223,10 +254,8 @@ function Learn({
       }
       middle={
       <section className="ws-center" aria-label={t("ws.material")}>
-        {practiceId !== null ? (
-          <div className="ws-practice">
-            <PracticePage id={practiceId} onLeave={() => onPractice(null)} />
-          </div>
+        {practiceId !== null && where === "middle" ? (
+          sheet("middle")
         ) : !unit ? (
           <p className="muted ws-empty">{t("ws.noUnits")}</p>
         ) : (
@@ -293,9 +322,10 @@ function Learn({
         <div className="ws-side-body">
           {side === "coach" && <CoachChat id={courseId} activeSlide={activeSlide} onOpen={(s) => setExtra(s)} />}
           {side === "points" && unit && <UnitPoints courseId={courseId} unitId={unit.id} />}
-          {side === "practice" && unit && (
-            <UnitPractice courseId={courseId} unit={unit} onStart={onPractice} />
+          {side === "practice" && unit && (practiceId === null || where === "middle") && (
+            <UnitPractice courseId={courseId} unit={unit} onStart={start} />
           )}
+          {side === "practice" && sheet("side")}
           {side === "mistakes" && unit && <UnitMistakes unitId={unit.id} />}
           {side !== "coach" && !unit && <p className="muted">{t("ws.noUnits")}</p>}
         </div>
@@ -312,12 +342,14 @@ function UnitList({
   data,
   files,
   selected,
+  onFold,
   onPick,
   onChange,
 }: {
   courseId: number;
   data: Units;
   files: LibraryFile[];
+  onFold: () => void;
   selected: number | null;
   onPick: (id: number) => void;
   onChange: (u: Units) => void;
@@ -349,7 +381,12 @@ function UnitList({
   return (
     <nav className="ws-units" aria-label={t("ws.units")}>
       <div className="card-row ws-units-head">
-        <strong>{t("ws.units")}</strong>
+        <span className="card-row">
+          <button className="fold-button" type="button" onClick={onFold} aria-label={t("ws.foldUnits")} title={t("ws.foldUnits")}>
+            <span className="fold-triangle" aria-hidden="true" />
+          </button>
+          <strong>{t("ws.units")}</strong>
+        </span>
         <button className="link-button small" type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>
           {editing ? t("ws.doneEditing") : t("ws.edit")}
         </button>

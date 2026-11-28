@@ -1946,6 +1946,47 @@ def practice_answer(
     return result
 
 
+def practice_peek(ctx: Context, conn: sqlite3.Connection, pid: int, qid: int) -> dict[str, Any]:
+    """The answer without answering (REQUIREMENTS §4.10 直接看答案)."""
+    from linja.learning import practice
+
+    return dict(_practice_call(lambda: practice.peek(conn, pid, qid)))
+
+
+def practice_judge(ctx: Context, conn: sqlite3.Connection, pid: int, qid: int, knew: bool) -> dict[str, Any]:
+    """The student's own verdict after looking at the answer."""
+    from linja.learning import practice
+
+    return dict(_practice_call(lambda: practice.judge(conn, pid, qid, knew)))
+
+
+def question_explain(
+    ctx: Context, conn: sqlite3.Connection, qid: int, asked: str, practice_id: int | None = None
+) -> dict[str, Any]:
+    """The Coach explains one question in detail, in the background (REQUIREMENTS §4.10 让 Coach
+    讲详细). The student asked: only a pause or the day's limit holds it back."""
+    from linja import usage
+    from linja.learning import explain
+
+    if conn.execute("SELECT 1 FROM question WHERE id = ?", (qid,)).fetchone() is None:
+        raise NotFound(f"question {qid}")
+    cfg = ctx.load_config()
+    reason = usage.blocked(conn, cfg, "ask", "coach")
+    if reason is not None:
+        raise Conflict(t(f"usage.blocked.{reason}"))
+    explain.request(conn, qid, asked)
+
+    def work(c: sqlite3.Connection) -> None:
+        try:
+            explain.write(c, qid, ctx.backend(cfg, "coach"), language_name(default_language()), practice_id)
+        except Exception as err:  # noqa: BLE001 - said on the question; the student can ask again
+            log.info("explaining question %s failed: %s", qid, err)
+            explain.fail(c, qid, f"{type(err).__name__}: {err}")
+
+    _once(ctx, f"explain:{qid}", work)
+    return explain.view(conn, qid) or {"status": "pending", "text": "", "asked": asked}
+
+
 def practice_check(ctx: Context, conn: sqlite3.Connection, pid: int, answers: list[dict[str, Any]]) -> dict[str, Any]:
     """ "Hand everything to the Coach": record every typed answer not recorded yet,
     retry checks that failed before, and check in the background."""

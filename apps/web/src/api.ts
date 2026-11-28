@@ -409,6 +409,7 @@ export type Attempt = {
   feedback: string;
   analysis: string;
   run: CodeRun | null;
+  revealed?: boolean; // judged by the student after looking at the answer
 };
 export type Question = {
   id: number;
@@ -432,6 +433,10 @@ export type Question = {
   detail?: MistakeDetail | null;
   attempt?: Attempt;
   tr?: QuestionTr | null;
+  /** The answer was looked at without answering (REQUIREMENTS §4.10 直接看答案). */
+  peeked?: boolean;
+  /** The Coach's detailed explanation (让 Coach 讲详细). */
+  explained?: { status: "pending" | "done" | "failed"; text: string; asked: string } | null;
 };
 export type MistakeVariant = {
   kind: Question["kind"];
@@ -807,6 +812,11 @@ export const api = {
     call<Practice>("POST", "/api/practice", body),
   practice: (id: number) => call<Practice>("GET", `/api/practice/${id}`),
   answer: (id: number, input: AnswerInput) => call<Question>("POST", `/api/practice/${id}/answer`, input),
+  peek: (id: number, questionId: number) => call<Question>("POST", `/api/practice/${id}/peek`, { question_id: questionId }),
+  judge: (id: number, questionId: number, knew: boolean) =>
+    call<Question>("POST", `/api/practice/${id}/judge`, { question_id: questionId, knew }),
+  explain: (questionId: number, asked: string, practiceId?: number) =>
+    call<NonNullable<Question["explained"]>>("POST", `/api/questions/${questionId}/explain`, { asked, practice_id: practiceId ?? null }),
   checkPractice: (id: number, answers: AnswerInput[]) => call<Practice>("POST", `/api/practice/${id}/check`, { answers }),
   finishPractice: (id: number) => call<Practice>("POST", `/api/practice/${id}/finish`),
   weekly: (courseId: number) => call<WeeklyPack[]>("GET", `/api/courses/${courseId}/weekly`),
@@ -923,6 +933,7 @@ const EVENT_TYPES = [
   "course_plan_asked",
   "lesson_brief",
   "lesson_chosen",
+  "question_explained",
   "scope_changed",
   "scope_started",
   "version_cleaned",

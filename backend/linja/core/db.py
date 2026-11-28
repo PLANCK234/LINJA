@@ -789,10 +789,29 @@ CREATE INDEX course_scope_course ON course_scope(course_id);
 ALTER TABLE course ADD COLUMN study_json TEXT NOT NULL DEFAULT '{}';
 """
 
+# REQUIREMENTS §4.10 直接看答案, 让 Coach 讲详细 (owner, 2026-11-28): answers looked at in a practice,
+# the student's own verdict after looking (attempt.revealed), and the Coach's detailed explanations.
+SCHEMA_V26 = """
+CREATE TABLE practice_peek (
+    practice_id INTEGER NOT NULL REFERENCES practice(id),
+    question_id INTEGER NOT NULL REFERENCES question(id),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (practice_id, question_id)
+);
+ALTER TABLE attempt ADD COLUMN revealed INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE question_explain (
+    question_id INTEGER PRIMARY KEY REFERENCES question(id),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'failed')),
+    text TEXT NOT NULL DEFAULT '',
+    asked TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24, SCHEMA_V25,
+    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24, SCHEMA_V25, SCHEMA_V26,
 ]  # fmt: skip
 
 

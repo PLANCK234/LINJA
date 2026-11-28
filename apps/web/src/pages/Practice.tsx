@@ -39,7 +39,7 @@ function saveDrafts(id: number, drafts: Drafts): void {
   }
 }
 
-export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void }) {
+export function PracticePage({ id, onLeave, leaveLabel }: { id: number; onLeave?: () => void; leaveLabel?: string }) {
   const { data, error, authError, reload } = useData(() => api.practice(id), [id]);
   const [drafts, setDrafts] = useState<Drafts>(() => loadDrafts(id));
   const [busy, setBusy] = useState(false);
@@ -134,6 +134,23 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const peek = (q: Question) => void api.peek(id, q.id).then(reload).catch(fail);
+  const judge = (q: Question, knew: boolean, index: number) =>
+    void api
+      .judge(id, q.id, knew)
+      .then(() => {
+        reload();
+        move(index, 1);
+      })
+      .catch(fail);
+  // While the Coach writes an explanation, look again now and then.
+  const writing = questions.some((q) => q.explained?.status === "pending");
+  useEffect(() => {
+    if (!writing) return undefined;
+    const timer = window.setInterval(reload, 3000);
+    return () => window.clearInterval(timer);
+  }, [writing, reload]);
+
   const counts = useMemo(() => {
     const answered = questions.filter((q) => q.attempt).length;
     const checked = questions.filter((q) => q.attempt && !q.attempt.checking && q.attempt.correct !== null).length;
@@ -149,7 +166,7 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
         <div className="card-row">
           {onLeave ? (
             <button className="link-button small" type="button" onClick={onLeave}>
-              {t("ws.backToMaterial")}
+              {leaveLabel ?? t("ws.backToMaterial")}
             </button>
           ) : (
             <a className="small" href={data.course_id ? `#/courses` : "#/"}>
@@ -212,15 +229,38 @@ export function PracticePage({ id, onLeave }: { id: number; onLeave?: () => void
                 onMove={(step) => move(i, step)}
               />
             )}
-            {!q.attempt && !finished && !mock && (
+            {!q.attempt && !finished && !mock && !q.peeked && (
               <div className="card-row">
                 <span className="muted small">{t(q.kind === "code" || q.kind === "short_answer" || q.kind === "calculation" ? "practice.keysLong" : "practice.keysShort")}</span>
-                <button className="button" type="button" disabled={busy || !draftOf(q).trim()} onClick={() => checkOne(q, i)}>
-                  {t("practice.checkOne")}
-                </button>
+                <span className="card-row">
+                  {/* Knowing it and not wanting to type it (owner, 2026-11-28): the answer at once. */}
+                  <button className="button" type="button" onClick={() => peek(q)} title={t("practice.peekHint")}>
+                    {t("practice.peek")}
+                  </button>
+                  <button className="button" type="button" disabled={busy || !draftOf(q).trim()} onClick={() => checkOne(q, i)}>
+                    {t("practice.checkOne")}
+                  </button>
+                </span>
+              </div>
+            )}
+            {!q.attempt && q.peeked && !finished && (
+              <div className="feedback is-peeked">
+                <ModelAnswer q={q} />
+                <div className="card-row">
+                  <span className="muted small">{t("practice.judgeAsk")}</span>
+                  <span className="card-row">
+                    <button className="button" type="button" onClick={() => judge(q, false, i)}>
+                      {t("practice.notYet")}
+                    </button>
+                    <button className="button button-primary" type="button" onClick={() => judge(q, true, i)}>
+                      {t("practice.knewIt")}
+                    </button>
+                  </span>
+                </div>
               </div>
             )}
             {q.attempt && <Outcome q={q} mock={mock && !finished} />}
+            {q.answer !== undefined && <Explain pid={id} q={q} onAsked={reload} />}
             {(!mock || finished) && <SaveMistake pid={id} q={q} onSaved={reload} />}
           </li>
           );
@@ -470,14 +510,13 @@ function Outcome({ q, mock }: { q: Question; mock: boolean }) {
   if (a.correct === null) {
     return <p className="muted">{a.check_failed ? t("practice.checkFailed") : t("practice.ungraded")}</p>;
   }
-  const shown = questionShown(q);
   const verdict = a.error_type === "unanswered" ? "unanswered" : a.correct ? "right" : "wrong";
   return (
     <div className={`feedback ${a.correct ? "is-right" : "is-wrong"}`}>
       <div className="card-row">
         <strong>
           <span aria-hidden="true">{a.correct ? "✓ " : "✗ "}</span>
-          {t(`practice.verdict.${verdict}`)}
+          {a.revealed ? t(a.correct ? "practice.selfKnew" : "practice.selfNotYet") : t(`practice.verdict.${verdict}`)}
           {a.graded_by === "coach" && a.score !== null && q.kind !== "fill" ? ` · ${Math.round(a.score * 100)}` : ""}
         </strong>
         {!a.correct && a.error_type && a.error_type !== "none" && (
@@ -493,16 +532,84 @@ function Outcome({ q, mock }: { q: Question; mock: boolean }) {
           <Rich text={a.analysis} />
         </div>
       )}
+      <ModelAnswer q={q} />
+    </div>
+  );
+}
+
+/** The reference answer, the solution of a code question, and the explanation. */
+function ModelAnswer({ q }: { q: Question }) {
+  const shown = questionShown(q);
+  return (
+    <>
       {q.answer !== undefined && q.kind !== "code" && (
         <Rich text={t("practice.modelAnswer", { answer: q.kind === "true_false" ? t(`practice.tf.${q.answer}`) : asMath(shown.shownAnswer ?? q.answer) })} />
       )}
       {q.code?.solution && (
-        <details>
+        <details open={Boolean(q.peeked && !q.attempt)}>
           <summary>{t("practice.solution")}</summary>
           <Rich text={"```" + (q.code.language || "") + "\n" + q.code.solution + "\n```"} />
         </details>
       )}
       {shown.explanation && <Rich className="muted" text={shown.explanation} />}
+    </>
+  );
+}
+
+/** 让 Coach 讲详细: a fuller explanation of one question, written in the background and kept with it. */
+function Explain({ pid, q, onAsked }: { pid: number; q: Question; onAsked: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [asked, setAsked] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const e = q.explained;
+  const ask = () =>
+    void api.explain(q.id, asked, pid).then(
+      () => {
+        setOpen(false);
+        setProblem(null);
+        onAsked();
+      },
+      (err: unknown) => setProblem(err instanceof Error ? err.message : String(err)),
+    );
+  return (
+    <div className="explain">
+      {e?.status === "pending" && (
+        <div className="checking" role="status">
+          <AgentFace role="coach" mood="working" size={28} />
+          <span>{t("practice.explainWriting")}</span>
+        </div>
+      )}
+      {e?.status === "done" && (
+        <div className="analysis">
+          <span className="muted small">{e.asked ? t("practice.explainedAsked", { asked: e.asked }) : t("practice.explained")}</span>
+          <Rich text={e.text} />
+        </div>
+      )}
+      {e?.status === "failed" && <p className="attention small">{t("practice.explainFailed")}</p>}
+      {e?.status !== "pending" &&
+        (open ? (
+          <div className="card-row explain-ask">
+            <input
+              className="input"
+              value={asked}
+              maxLength={500}
+              placeholder={t("practice.explainPlaceholder")}
+              aria-label={t("practice.explainPlaceholder")}
+              onChange={(ev) => setAsked(ev.target.value)}
+              onKeyDown={(ev) => {
+                if (ev.key === "Enter") ask();
+              }}
+            />
+            <button className="button button-primary" type="button" onClick={ask}>
+              {t("practice.explainGo")}
+            </button>
+          </div>
+        ) : (
+          <button className="link-button small" type="button" onClick={() => setOpen(true)}>
+            {e?.status === "done" ? t("practice.explainMore") : t("practice.explainAsk")}
+          </button>
+        ))}
+      {problem && <p className="attention small">{problem}</p>}
     </div>
   );
 }

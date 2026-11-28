@@ -181,6 +181,20 @@ class PetQuizBody(BaseModel):
     answer: str = Field(min_length=1, max_length=200)
 
 
+class PeekBody(BaseModel):
+    question_id: int
+
+
+class JudgeBody(BaseModel):
+    question_id: int
+    knew: bool
+
+
+class ExplainBody(BaseModel):
+    asked: str = Field("", max_length=500)
+    practice_id: int | None = None
+
+
 class CheckBody(BaseModel):
     answers: list[AnswerBody] = Field(default_factory=list, max_length=200)
 
@@ -910,6 +924,18 @@ def create_app(
         return _call(  # type: ignore[no-any-return]
             lambda: services.practice_answer(ctx, c, pid, body.question_id, body.answer, body.seconds)
         )
+
+    @app.post("/api/practice/{pid}/peek", dependencies=[Auth])
+    def practice_peek(pid: int, body: PeekBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.practice_peek(ctx, c, pid, body.question_id))  # type: ignore[no-any-return]
+
+    @app.post("/api/practice/{pid}/judge", dependencies=[Auth])
+    def practice_judge(pid: int, body: JudgeBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.practice_judge(ctx, c, pid, body.question_id, body.knew))  # type: ignore[no-any-return]
+
+    @app.post("/api/questions/{qid}/explain", status_code=202, dependencies=[Auth])
+    def question_explain(qid: int, body: ExplainBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        return _call(lambda: services.question_explain(ctx, c, qid, body.asked, body.practice_id))  # type: ignore[no-any-return]
 
     @app.post("/api/practice/{pid}/check", dependencies=[Auth])
     def practice_check(pid: int, body: CheckBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
