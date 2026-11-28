@@ -30,6 +30,12 @@ def _scanned_pdf(path: Path, pages: int = 2, mode: str = "L") -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def three_a_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests count calls by batches of three pages; the batch size itself is a tuning (BATCH)."""
+    monkeypatch.setattr(scanread, "BATCH", 3)
+
+
 class Seeing:
     """A model that can see: it writes down the page numbers it was shown."""
 

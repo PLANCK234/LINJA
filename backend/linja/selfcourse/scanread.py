@@ -27,7 +27,7 @@ from linja.workspace import scans
 
 log = logging.getLogger(__name__)
 
-BATCH = 3  # pages per call: enough context for a sentence across pages, small enough to be quick
+BATCH = 6  # pages per call: the fixed cost of a call shared by more pages (2026-11-28: ~20% less per page)
 RECUT_EVERY = 30  # pages; the lessons are cut again so a long book can be studied while it is read
 # Stops that another pass would only repeat; "limit" and "no_ai" are tried again on the next look.
 # "part_failed": read to the end with some pages that gave no picture (they are tried again when

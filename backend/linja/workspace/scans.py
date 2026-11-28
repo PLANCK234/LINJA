@@ -83,7 +83,7 @@ def picture(path: Path, page: int) -> Picture:
 
 
 MAX_SIDE = 2000  # longer sides are scaled down: enough to read small print, not more to send
-DPI = 200  # small print and subscripts stay legible
+DPI = 150  # small print and subscripts stay legible; 200 read no better on a real book (2026-11-28)
 GREY_SPREAD = 12  # a drawn page whose colours differ less than this is sent as grey
 
 
