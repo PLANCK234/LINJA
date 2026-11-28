@@ -186,9 +186,11 @@ def read_file(
     chat: Any,
     allowed: Any,
     scratch: Path,
+    every: Any = None,
 ) -> tuple[int, str]:
     """Read the unread pages of one file. ``allowed()`` returns a reason to stop (usage limits) or
-    None. Returns (pages read now, why it stopped or "")."""
+    None; ``every()``, if given, is called after each batch of pages read. Returns (pages read now,
+    why it stopped or "")."""
     fid, path = int(row["id"]), Path(str(row["path"]))
     st = state(cdir, fid)
     if st.get("hash") != row["content_hash"]:
@@ -246,6 +248,8 @@ def read_file(
         chars = _write_text_cache(cdir, fid, "\n".join(p for p in pages if p.strip()))
         conn.execute("UPDATE course_file SET text_chars = ? WHERE id = ?", (chars, fid))
         record_event(conn, "scan_reading", "course", int(row["course_id"]), file=fid, done=len(done), total=total)
+        if every is not None:
+            every(len(shown))
     st["read"] = sorted(done)
     st["finished"] = True
     st["tried_with"] = scans.method()
@@ -283,7 +287,16 @@ def read_course(ctx: Any, conn: sqlite3.Connection, course_id: int) -> dict[str,
             out.append(ctx.backend(other, "main"))
         return out
 
-    total_read, since_cut = 0, 0
+    total_read = 0
+    read_lately = [0]
+
+    def every(n: int) -> None:
+        # A long book is cut again as it is read, so its first lessons can be studied meanwhile.
+        read_lately[0] += n
+        if read_lately[0] >= RECUT_EVERY:
+            read_lately[0] = 0
+            _recut(ctx, conn, course_id)
+
     scratch = ctx.scratch
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
@@ -291,14 +304,13 @@ def read_course(ctx: Any, conn: sqlite3.Connection, course_id: int) -> dict[str,
             error = ""
             for chat in chats():
                 try:
-                    n, why = read_file(conn, cdir, row, chat, allowed, Path(tmp))
+                    n, why = read_file(conn, cdir, row, chat, allowed, Path(tmp), every)
                 except BackendError as err:
                     error = str(err)[:300]
                     log.info("%s could not read the pictures: %s", getattr(chat, "name", "AI"), error)
                     continue
                 error = ""
                 total_read += n
-                since_cut += n
                 if n and str(row["external_id"]).startswith("self:") is False:
                     # A Canvas file with new text: the Coach learns it again (it had nothing before).
                     from linja.learning import batches
@@ -316,9 +328,6 @@ def read_course(ctx: Any, conn: sqlite3.Connection, course_id: int) -> dict[str,
                 st.update(stopped=code, error=error)
                 _save_state(cdir, int(row["id"]), st)
                 record_event(conn, "scan_reading", "course", course_id, file=int(row["id"]), stopped=code)
-            if since_cut >= RECUT_EVERY:
-                _recut(ctx, conn, course_id)
-                since_cut = 0
     if total_read:
         _recut(ctx, conn, course_id)
     return {"read": total_read}

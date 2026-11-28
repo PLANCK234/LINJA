@@ -306,3 +306,21 @@ def test_a_file_whose_failed_pages_were_once_counted_as_read_is_read_again(
     scratch.mkdir()
     assert scanread.read_file(conn, cdir, row, Seeing(), lambda: None, scratch) == (2, "")
     assert scanread.progress(conn, cid)[0]["done"] == 3
+
+
+def test_a_long_scan_is_cut_again_while_it_is_read(ctx: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every few dozen pages, not only at the end: the first lessons can be studied meanwhile."""
+    from linja.selfcourse import service as self_service
+
+    eye = Seeing()
+    ctx.backend_factory = lambda cfg, scratch: eye
+    conn = ctx.connect()
+    made = self_service.new_course(ctx, conn, "Book")
+    row = conn.execute("SELECT * FROM course WHERE id = ?", (made["id"],)).fetchone()
+    _scanned_pdf(folders(row)["materials"] / "book.pdf", 7)
+    scan(conn, made["id"])
+    cuts: list[int] = []
+    monkeypatch.setattr(scanread, "RECUT_EVERY", 3)
+    monkeypatch.setattr(scanread, "_recut", lambda c, cn, cid: cuts.append(len(eye.calls)))
+    assert scanread.read_course(ctx, conn, made["id"])["read"] == 7
+    assert cuts == [1, 2, 3], "after each three pages, and once at the end"
