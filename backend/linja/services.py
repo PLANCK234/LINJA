@@ -2623,6 +2623,20 @@ def folder_target(
             raise ValueError(f"unknown area {area!r}")
         target = Path(row["dir"]).joinpath(*ASSIGNMENT_AREAS[area])
         return (_newest_version(target) if area == "ai" else target), Path(row["dir"])
+    if kind == "version":
+        # One archived version (the version cards, the Files page; owner 2026-11-28): its own folder.
+        row = conn.execute(
+            "SELECT ar.path, a.dir FROM artifact ar JOIN assignment a ON a.id = ar.assignment_id WHERE ar.id = ?",
+            (item_id,),
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"version {item_id}")
+        if area != "folder":
+            raise ValueError(f"unknown area {area!r}")
+        path = Path(row["path"])
+        if not path.exists():
+            raise NotFound("the version is no longer where LINJA put it")
+        return path, Path(row["dir"])
     if kind == "course":
         row = conn.execute("SELECT dir, source, folder FROM course WHERE id = ?", (item_id,)).fetchone()
         if row is None:
@@ -2851,16 +2865,23 @@ def chat_messages(conn: sqlite3.Connection, aid: int) -> list[dict[str, Any]]:
 MAX_CHAT_CHARS = 4000
 
 
-def chat_post(conn: sqlite3.Connection, aid: int, text: str) -> int:
+def chat_post(conn: sqlite3.Connection, aid: int, text: str, then: str = "", ctx: Context | None = None) -> int:
     """Save the student's message and a pending Solver reply; the reply is written
-    in the background (chat_reply) and announced with a chat_message event."""
+    in the background (chat_reply) and announced with a chat_message event. ``then``: "redo"
+    or "carry_on", the work starts now with these words as the student's goal (owner,
+    2026-11-28: the buttons only lead here; nothing starts without the student's words)."""
     text = text.strip()
     if not text:
         raise ValueError("empty message")
     if len(text) > MAX_CHAT_CHARS:
         raise ValueError(f"message longer than {MAX_CHAT_CHARS} characters")
-    if conn.execute("SELECT 1 FROM assignment WHERE id = ?", (aid,)).fetchone() is None:
+    row = conn.execute("SELECT state FROM assignment WHERE id = ?", (aid,)).fetchone()
+    if row is None:
         raise NotFound(f"assignment {aid}")
+    if then not in ("", "redo", "carry_on"):
+        raise ValueError(f"unknown follow-up {then!r}")
+    if then and State(row["state"]) not in STARTABLE:
+        raise Conflict(f"assignment {aid} is {row['state']}")
     now = db.utcnow()
     conn.execute(
         "INSERT INTO chat_message (assignment_id, speaker, body, created_at) VALUES (?, 'user', ?, ?)", (aid, text, now)
@@ -2871,6 +2892,13 @@ def chat_post(conn: sqlite3.Connection, aid: int, text: str) -> int:
         (aid, now),
     )
     db.record_event(conn, "chat_message", "assignment", aid, speaker="user")
+    if then and ctx is not None:
+        # The words are saved first: every run reads the student's chat (student_context).
+        if then == "redo":
+            start(ctx, conn, aid, fresh=True)
+        else:
+            request_revision(ctx, conn, aid)
+        db.record_event(conn, "chat_continue", "assignment", aid, then=then)
     return int(cur.lastrowid or 0)
 
 
@@ -3419,6 +3447,13 @@ def main_narrates(conn: sqlite3.Connection, aid: int, run_id: int, what: str, d:
             text += "\n" + tr("main.progress.humanOnly", items=items(d["human_only"]))
         if not d["can_start"]:
             text += "\n" + tr("main.progress.cannotStart", reason=d["reason"])
+    elif what == "ai_statement":
+        sample = str(d.get("sample") or "").strip()
+        text = tr("main.aiStatement.ask")
+        if sample:
+            text += (
+                "\n\n" + tr("main.aiStatement.sample") + "\n\n" + "\n".join(f"> {line}" for line in sample.splitlines())
+            )
     elif what == "files_found":
         text = tr(
             "main.progress.filesFound",

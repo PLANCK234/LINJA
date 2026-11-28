@@ -9,7 +9,18 @@ import { QueueLine, WorkSteps, WorkSummary, timeline, useTicking } from "./WorkL
 
 /** Talk to Main (REQUIREMENTS §4.12): questions, the AI-use statement in the student's
  * own words, changes Main hands to the Solver; then one click to revise the latest version. */
-export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }) {
+export function SolverChat({
+  id,
+  canRevise,
+  mode = "",
+  onModeDone,
+}: {
+  id: number;
+  canRevise: boolean;
+  /** "redo" / "carry_on": the next message starts that work, with the student's words as its goal. */
+  mode?: "" | "redo" | "carry_on";
+  onModeDone?: () => void;
+}) {
   const { data, reload } = useData(() => api.chat(id), [id]);
   // Main's workflow, live (REQUIREMENTS §4.12, owner 2026-11-19).
   const { data: act } = useData(() => api.activity(id), [id]);
@@ -32,15 +43,26 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
     void end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [data?.length, act?.steps.length]);
 
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (mode) box.current?.focus();
+  }, [mode]);
   const send = () => {
     const body = text.trim();
     if (!body) return;
     setText("");
     void api
-      .sendChat(id, body)
-      .then(reload)
+      .sendChat(id, body, mode)
+      .then(() => {
+        if (mode) {
+          setNote(t("chat.mode.queued"));
+          onModeDone?.();
+        }
+        reload();
+      })
       .catch((e: unknown) => setNote(t("error.generic", { detail: e instanceof Error ? e.message : String(e) })));
   };
+  const modeKey = mode === "redo" ? "redo" : "carryOn";
   const revise = () =>
     void api
       .revise(id)
@@ -80,11 +102,20 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
         <div ref={end} />
       </div>
       <div className="chat-input">
+        {mode && (
+          <div className="chat-mode" role="status">
+            <p className="small">{t(`chat.mode.${modeKey}`)}</p>
+            <button className="link-button small" type="button" onClick={onModeDone}>
+              {t("chat.mode.cancel")}
+            </button>
+          </div>
+        )}
         <textarea
+          ref={box}
           className="answer-box"
-          rows={2}
-          aria-label={t("chat.placeholder")}
-          placeholder={t("chat.placeholder")}
+          rows={mode ? 4 : 2}
+          aria-label={mode ? t(`chat.mode.${modeKey}`) : t("chat.placeholder")}
+          placeholder={mode ? t(`chat.mode.${modeKey}Example`) : t("chat.placeholder")}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -96,7 +127,7 @@ export function SolverChat({ id, canRevise }: { id: number; canRevise: boolean }
         />
         <div className="card-row">
           <button className="button button-primary" type="button" disabled={!text.trim()} onClick={send}>
-            {t("chat.send")}
+            {mode ? t(`chat.mode.${modeKey}Send`) : t("chat.send")}
           </button>
           <button className="button" type="button" disabled={!canRevise} onClick={revise} title={t("chat.reviseHint")}>
             {t("chat.revise")}

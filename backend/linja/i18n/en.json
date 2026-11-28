@@ -269,5 +269,9 @@
   "home.did.adjust": "Changed: {what}. You can undo it in Settings > Learning rules.",
   "home.did.refused": "Not changed: {why}.",
   "home.did.skip": "Skipped, no more questions on: {names}. They are listed under skipped points.",
-  "home.did.skip_none": "I could not find that knowledge point in this course."
+  "home.did.skip_none": "I could not find that knowledge point in this course.",
+  "todo.ai_statement": "Give your AI-use statement in the assignment's chat: the course requires one. Until then the work is not packaged (no zip) and cannot be handed in.",
+  "todo.ai_statement_packed": "These archives were made before your statement and do not contain it; do not hand them in: {files}",
+  "main.aiStatement.ask": "**This assignment requires an AI-use statement.** Please send me yours here; I will have the Solver put your words in exactly as you write them. Until you do, the work is not packaged (no zip): the statement has to come first.",
+  "main.aiStatement.sample": "A sample drafted for this assignment; change it to what is true for you, fill in the [brackets], and send it back:"
 }

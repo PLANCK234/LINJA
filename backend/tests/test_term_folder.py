@@ -373,6 +373,15 @@ def test_every_button_opens_its_own_folder(ctx: services.Context, opened: list[P
         for args, want in cases:
             _open(ctx, *args)
             assert opened[-1] == want.resolve(), args
+    conn = ctx.connect()
+    conn.execute(
+        "INSERT INTO artifact (id, assignment_id, origin, version, path, manifest_json, created_at) "
+        "VALUES (7, 1, 'ai', 1, ?, '[]', '')",
+        (str(adir / "ai" / "v1"),),
+    )
+    conn.close()
+    _open(ctx, "version", 7)
+    assert opened[-1] == (adir / "ai" / "v1").resolve(), "a version card opens that very version"
 
 
 def test_buttons_never_leave_their_assignment_or_course(
@@ -402,6 +411,7 @@ def test_buttons_never_leave_their_assignment_or_course(
         (("course", 1, "labs", ""), ValueError),
         (("term", 0, "folder", ""), services.NotFound),
         (("disk", 1, "folder", ""), ValueError),
+        (("version", 99, "folder", ""), services.NotFound),
     ):
         with pytest.raises(err):
             _open(ctx, *args)

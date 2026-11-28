@@ -24,6 +24,7 @@ class Kind(StrEnum):
     NEEDS_USER = "needs_user"
     HUMAN_ONLY = "human_only"
     AI_POLICY = "ai_policy"
+    AI_STATEMENT = "ai_statement"  # the student's own AI-use statement is still to come (§4.5)
     EXTERNAL_PLATFORM = "external_platform"
     OFFLINE = "offline"
     BLOCKED = "blocked"
@@ -38,7 +39,9 @@ class Kind(StrEnum):
     MATERIAL = "material"  # material for a course of one's own the student is asked to find (§4.15)
 
 
-RUN_KINDS = frozenset({Kind.SOLVER_UNFINISHED, Kind.NEEDS_USER, Kind.HUMAN_ONLY, Kind.AI_POLICY, Kind.BLOCKED})
+RUN_KINDS = frozenset(
+    {Kind.SOLVER_UNFINISHED, Kind.NEEDS_USER, Kind.HUMAN_ONLY, Kind.AI_POLICY, Kind.AI_STATEMENT, Kind.BLOCKED}
+)
 
 
 @dataclass

@@ -2,13 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import type { PetGrowth } from "../api";
 import { canPlay } from "../petLife";
-import { PETS, type PetId } from "../petKinds";
+import type { PetId } from "../petKinds";
 import { motionsOf, type Kind, type MotionId } from "../petMotions";
 
 /* The pet's right-click menu (DESIGN §6 鼠标互动): small pages inside her own window, so it needs
  * nothing from the system. Escape, or a press outside, closes it. */
 
-type Page = "main" | "dance" | "act" | "mood" | "play" | "switch";
+type Page = "main" | "dance" | "act" | "mood" | "play";
 const VOLUMES = [20, 40, 60, 80, 100] as const;
 
 export function PetMenu(props: {
@@ -17,8 +17,6 @@ export function PetMenu(props: {
   sound: boolean;
   volume: number;
   onClose: () => void;
-  onOpen: () => void;
-  onGrowth: () => void;
   growth: PetGrowth;
   onMotion: (id: MotionId) => void;
   onParty: () => void;
@@ -28,7 +26,6 @@ export function PetMenu(props: {
   onVolume: (v: number) => void;
   onQuiet: () => void;
   onHide: () => void;
-  onSwitch: (pet: PetId) => void;
   onTalk: () => void;
 }) {
   const { at, character, sound, volume, onClose } = props;
@@ -98,9 +95,9 @@ export function PetMenu(props: {
     <div ref={box} className="context-menu pet-menu" role="menu" style={{ left: place.x, top: place.y }}>
       {page === "main" && (
         <>
+          {/* Opening LINJA, the companion page and switching pets left the menu (owner, 2026-11-28):
+              double-click opens LINJA; pets are switched in the companion page or Settings. */}
           {item(t("pet.menu.talk"), props.onTalk)}
-          {item(t("pet.menu.open"), props.onOpen)}
-          {item(t("pet.menu.companion"), props.onGrowth)}
           {into("dance", true)}
           {into("act")}
           {into("mood")}
@@ -116,7 +113,6 @@ export function PetMenu(props: {
             </div>
           )}
           {item(t("pet.menu.quiet"), props.onQuiet)}
-          {into("switch", true)}
           {/* Last, on its own (owner, 2026-11-27): the way to put the pet away. */}
           {item(t("pet.menu.hide"), props.onHide, true)}
         </>
@@ -132,14 +128,6 @@ export function PetMenu(props: {
         <>
           {back}
           {shown(page)}
-        </>
-      )}
-      {page === "switch" && (
-        <>
-          {back}
-          {PETS.filter((p) => p !== character).map((p) => (
-            <span key={p}>{item(t("pet.menu.switchTo", { name: t(`petSettings.character.${p}`) }), () => props.onSwitch(p))}</span>
-          ))}
         </>
       )}
       {page === "play" && (

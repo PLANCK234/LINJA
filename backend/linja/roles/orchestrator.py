@@ -52,6 +52,15 @@ TOOL_CACHE_DIRS = (
     ".ruff_cache",
 )
 DELIVERABLE_BUDGET_CHARS = 30_000
+# REQUIREMENTS §4.5 AI 使用声明 (owner, 2026-11-28): the Solver works on, but writes no statement and
+# packages nothing to hand in until the student has given theirs.
+STATEMENT_NOTE = (
+    "This assignment requires an AI-use statement and the student has not given theirs yet. Do not write one: "
+    "where it goes, put the placeholder [AI-use statement: to be provided by the student]. Do not package the "
+    "deliverables into the archive to hand in (zip or similar) yet: leave the files unpacked and say under "
+    "NEEDS_USER that packaging waits for the student's statement. This is not a reason for PARTIAL or BLOCKED."
+)
+PACKAGES = (".zip", ".7z", ".rar", ".tar", ".tgz", ".gz")
 TEXT_DELIVERABLE_SUFFIXES = {".md", ".txt", ".py", ".tex", ".java", ".c", ".cpp", ".js", ".ts", ".ipynb", ".csv"}
 
 
@@ -825,6 +834,9 @@ class Orchestrator:
         if analysis.rejected_quotes:
             record_event(self.conn, "quotes_rejected", "run", run_id, count=len(analysis.rejected_quotes))
         self.conn.execute("UPDATE run SET category = ? WHERE id = ?", (analysis.category, run_id))
+        if analysis.statement_required:
+            self._progress(aid, run_id, "ai_statement", sample=analysis.statement_sample)
+            analysis.extra_instructions = f"{analysis.extra_instructions}\n\n{STATEMENT_NOTE}".strip()
 
         if not analysis.can_start:
             self._step(run_id, aid, State.BLOCKED, reason="main: cannot start")
@@ -1169,6 +1181,26 @@ class Orchestrator:
         self._finish(run_id, "done" if final_state is State.READY else "partial")
         return RunOutcome(run_id, final_state, version, review.summary)
 
+    def _packed(self, aid: int) -> list[str]:
+        """Archives to hand in that the latest AI version holds: made before the student's statement,
+        they lack it (tool caches inside are not counted)."""
+        row = self.conn.execute(
+            "SELECT manifest_json FROM artifact WHERE assignment_id = ? AND origin = 'ai' "
+            "ORDER BY version DESC LIMIT 1",
+            (aid,),
+        ).fetchone()
+        if row is None:
+            return []
+        out = []
+        for m in json.loads(row["manifest_json"] or "[]"):
+            path = str(m.get("path") or "")
+            parts = path.replace("\\", "/").split("/")
+            if path.lower().endswith(PACKAGES) and not any(
+                p.startswith(("_", ".")) or "cache" in p for p in parts[:-1]
+            ):
+                out.append(path)
+        return out[:5]
+
     def _finalize_todos(
         self,
         run_id: int,
@@ -1189,8 +1221,18 @@ class Orchestrator:
                 new.append(todos.NewTodo(todos.Kind.NEEDS_USER, "blocking", t("todo.needs_user", **n)))
             for p in review.problems:
                 new.append(todos.NewTodo(todos.Kind.SOLVER_UNFINISHED, "blocking", t("todo.recheck_failed", problem=p)))
+        if analysis.statement_required:
+            # Blocks submission until the student's own statement is in (REQUIREMENTS §4.5).
+            new.append(todos.NewTodo(todos.Kind.AI_STATEMENT, "blocking", t("todo.ai_statement")))
+            packed = self._packed(aid)
+            if packed:
+                new.append(
+                    todos.NewTodo(
+                        todos.Kind.AI_STATEMENT, "blocking", t("todo.ai_statement_packed", files=", ".join(packed))
+                    )
+                )
         for q in analysis.ai_policy_excerpts:
-            # Verbatim, attributed, no judgement and no drafted declaration (REQUIREMENTS §4.5).
+            # Verbatim, attributed, no judgement (REQUIREMENTS §4.5).
             new.append(todos.NewTodo(todos.Kind.AI_POLICY, "info", t("todo.ai_policy"), q["quote"], q["source"]))
         # Replace all earlier run TODOs: previous runs and earlier rounds of this run.
         todos.supersede_all_run_todos(self.conn, aid)

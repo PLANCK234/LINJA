@@ -269,5 +269,9 @@
   "home.did.adjust": "改好了：{what}。想改回来，可以在设置的“学习规则”里撤销。",
   "home.did.refused": "没改的：{why}。",
   "home.did.skip": "跳过了，以后不再出这些题：{names}。在“已跳过的知识点”里能找到。",
-  "home.did.skip_none": "这门课里没找到这个知识点。"
+  "home.did.skip_none": "这门课里没找到这个知识点。",
+  "todo.ai_statement": "在作业对话里给出你的 AI 使用声明：课程要求附声明。给出之前作业不打包（不做 zip），也不能提交。",
+  "todo.ai_statement_packed": "这些压缩包是在你给出声明之前打的，里面没有你的声明，不要提交：{files}",
+  "main.aiStatement.ask": "**这份作业要求附 AI 使用声明。** 请在这里把你的声明发给我，我会让 Solver 一字不改地填进去。你发来之前，作业不会打包（不做 zip）：必须先有声明才能打包。",
+  "main.aiStatement.sample": "下面是按这份作业起草的示例，改成你的实际情况、填好方括号里的内容，再发给我："
 }

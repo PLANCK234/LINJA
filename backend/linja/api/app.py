@@ -18,7 +18,7 @@ import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -118,6 +118,10 @@ class FlagBody(BaseModel):
 
 class ChatBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+
+
+class AssignmentChatBody(ChatBody):
+    then: Literal["", "redo", "carry_on"] = ""  # the work starts with these words (REQUIREMENTS §4.12)
 
 
 class CourseChatBody(ChatBody):
@@ -783,8 +787,8 @@ def create_app(
         return _call(lambda: services.chat_messages(c, aid))  # type: ignore[no-any-return]
 
     @app.post("/api/assignments/{aid}/chat", status_code=202, dependencies=[Auth])
-    def chat_post(aid: int, body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
-        reply_id = _call(lambda: services.chat_post(c, aid, body.text))
+    def chat_post(aid: int, body: AssignmentChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        reply_id = _call(lambda: services.chat_post(c, aid, body.text, then=body.then, ctx=ctx))
         # The Solver may think for a minute; the student's requests must not wait for it.
         services.start_chat_reply(ctx, aid, reply_id)
         return {"reply_id": reply_id}

@@ -10,7 +10,7 @@ export function OpenFolder({
   path,
   label,
 }: {
-  kind: "assignment" | "course" | "library" | "term";
+  kind: "assignment" | "course" | "library" | "term" | "version";
   id: number;
   area?: string;
   /** A file inside the area: its folder opens with the file selected. */

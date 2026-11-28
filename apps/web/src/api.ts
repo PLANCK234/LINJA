@@ -717,9 +717,11 @@ export const api = {
     call<{ queued: number }>("POST", `/api/courses/${courseId}/library/download`, { category, folder }),
   chat: (id: number) => call<ChatMessage[]>("GET", `/api/assignments/${id}/chat`),
   activity: (id: number) => call<RunActivity>("GET", `/api/assignments/${id}/activity`),
-  sendChat: (id: number, text: string) => call<{ reply_id: number }>("POST", `/api/assignments/${id}/chat`, { text }),
+  // then: the work starts with these words ("从头重做" / "在原来的基础上继续", REQUIREMENTS §4.12).
+  sendChat: (id: number, text: string, then: "" | "redo" | "carry_on" = "") =>
+    call<{ reply_id: number }>("POST", `/api/assignments/${id}/chat`, { text, then }),
   revise: (id: number) => call<{ queued: number }>("POST", `/api/assignments/${id}/revise`),
-  openFolder: (kind: "assignment" | "course" | "library" | "term", id: number, area = "folder", path = "") =>
+  openFolder: (kind: "assignment" | "course" | "library" | "term" | "version", id: number, area = "folder", path = "") =>
     call<{ opened: string }>("POST", "/api/open", { kind, id, area, path }),
   slidePdf: async (fileId: number): Promise<string> => {
     // The PDF needs the auth header, so it is fetched and shown from a blob URL.

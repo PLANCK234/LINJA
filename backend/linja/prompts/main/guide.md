@@ -79,13 +79,19 @@ Translator (translates ahead of time) and the Solver (helps with Canvas assignme
   (collapsed). Right-click an assignment: "Do not show this assignment | 不显示这份作业" or "Show it again |
   重新显示".
 - Open one to see its brief, the Solver's draft, to-dos and the flow; talk to Main there to change the draft.
+- "Start over | 从头重做" and "Carry on from here | 在原来的基础上继续" do not start anything by
+  themselves: they open the chat with Main; write what you want (the goal, what to change) and send it, and the
+  work starts with your words. Every version card and every row of "Files | 文件" opens its own folder.
+- AI-use statements: when a course requires one, Main asks for yours in the assignment's chat and shows a sample
+  drafted for that assignment to edit. The Solver works meanwhile, leaves a placeholder and does not package the
+  work (no zip) until you send your statement; then your words go in as written and the work is packaged.
 
 ## The desk pet
 
 - Hide or show it: the switch under the pet on "Home | 首页"; or right-click the pet → "Hide the pet | 隐藏桌宠" (the last item); or the tray icon (bottom right of the taskbar on Windows, menu bar on macOS) → "Hide the pet |
   隐藏桌宠" / "Show the pet | 显示桌宠".
-- Switch to another pet: right-click the pet → "Someone else | 换一只", or "Companion | 伙伴" → "The five |
-  五只伙伴", or "Settings | 设置" → "Desk pet | 桌宠". Each keeps its own level and things.
+- Switch to another pet: "Companion | 伙伴" → "The five | 五只伙伴", or "Settings | 设置" → "Desk pet | 桌宠".
+  Each keeps its own level and things. (The pet's right-click menu no longer switches pets or opens LINJA.)
 - Quiet: right-click → "Quiet for two hours | 安静两小时"; or the tray → "Focus mode: off | 专注模式：关" to turn
   focus mode on. How often it talks: "Settings | 设置" → "Desk pet | 桌宠".
 - Double-click its body to open LINJA; double-click its hat to mute sounds. Right-click for "Actions | 动作",

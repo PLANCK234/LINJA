@@ -147,6 +147,7 @@ class FakeChat:
             "referenced_files": [],
             "relevant_materials": [],
             "report": "",
+            "ai_statement": {"required": False, "sample": ""},
             **(analysis or {}),
         }
         self.fail = fail

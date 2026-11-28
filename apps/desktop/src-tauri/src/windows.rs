@@ -17,7 +17,9 @@ use std::{
 };
 
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Manager, PhysicalPosition, Runtime, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+    webview::{NewWindowFeatures, NewWindowResponse},
     window::{Effect, EffectsBuilder},
 };
 
@@ -45,6 +47,40 @@ fn page_url(ep: &Endpoint, route: &str, extra: &str) -> Result<Url, String> {
     )
     .parse()
     .map_err(|e| format!("bad url: {e}"))
+}
+
+/// A web page outside LINJA: Canvas, a key page, a source. LINJA's own pages are on this computer.
+fn outside_page(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+}
+
+/// The system's default browser opens it (owner, 2026-11-28: "在 Canvas 中打开" did nothing in the
+/// desktop app). Only http(s) URLs come here, as one argument; no shell reads them.
+fn open_in_browser(url: &Url) {
+    #[cfg(target_os = "windows")]
+    let launched = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url.as_str()])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let launched = std::process::Command::new("open").arg(url.as_str()).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let launched = std::process::Command::new("xdg-open")
+        .arg(url.as_str())
+        .spawn();
+    if let Err(err) = launched {
+        eprintln!("[linja] could not open {url} in the browser: {err}");
+    }
+}
+
+/// A link that asks for a new window (target="_blank", window.open): an outside page goes to the
+/// browser; anything else is left to the webview as before.
+fn new_window<R: Runtime>(url: Url, _features: NewWindowFeatures) -> NewWindowResponse<R> {
+    if outside_page(&url) {
+        open_in_browser(&url);
+        return NewWindowResponse::Deny;
+    }
+    NewWindowResponse::Allow
 }
 
 /// Links in the pet window use linja://open/<route>; the shell opens the Dashboard
@@ -101,6 +137,11 @@ fn intercept_open(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             }
             return false;
         }
+        // An outside page never replaces a LINJA window: the browser shows it.
+        if outside_page(url) {
+            open_in_browser(url);
+            return false;
+        }
         if url.scheme() == "linja" {
             let route = url.path().to_string();
             let app = app.clone();
@@ -147,6 +188,7 @@ pub fn show_dashboard(app: &AppHandle, route: &str) {
                 .build(),
         )
         .on_navigation(intercept_open(app.clone()))
+        .on_new_window(new_window)
         .build();
     match built {
         Ok(window) => blend_new_window(&window),
@@ -270,6 +312,7 @@ fn open_page_window(app: &AppHandle, label: String, route: String, title: &str, 
         .inner_size(size.0, size.1)
         .min_inner_size(420.0, 420.0)
         .on_navigation(intercept_open(app.clone()))
+        .on_new_window(new_window)
         .build();
     match built {
         Ok(window) => blend_new_window(&window),
@@ -338,6 +381,7 @@ pub fn show_pet(app: &AppHandle) {
         .focused(false) // DESIGN §6: never takes keyboard focus
         .accept_first_mouse(true) // macOS: the click that wakes her counts (other systems: always)
         .on_navigation(intercept_open(app.clone()))
+        .on_new_window(new_window)
         .build();
     match built {
         Ok(window) => place_pet(&window),
@@ -587,6 +631,19 @@ mod tests {
             &[(0, 0, 1920, 1080), (1920, 0, 1920, 1080)]
         ));
         assert!(!within_reach((100, 1000), (360, 460), &one));
+    }
+
+    #[test]
+    fn only_pages_outside_linja_go_to_the_browser() {
+        let out = |u: &str| outside_page(&u.parse::<Url>().unwrap());
+        assert!(out(
+            "https://school.instructure.com/courses/1/assignments/2"
+        ));
+        assert!(out("http://example.org/"));
+        assert!(!out("http://127.0.0.1:8765/#/assignments/3"));
+        assert!(!out("http://localhost:5173/"));
+        assert!(!out("linja://window/courses/12"));
+        assert!(!out("file:///C:/Windows/notepad.exe"));
     }
 
     #[test]

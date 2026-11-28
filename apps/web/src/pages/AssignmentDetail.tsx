@@ -4,6 +4,7 @@ import { api, type AssignmentDetail, type Documents, type Fallback } from "../ap
 import { AssignmentBrief } from "../components/AssignmentBrief";
 import { AssignmentStage } from "../components/AgentStage";
 import { FlowStrip } from "../components/FlowStrip";
+import { OpenFolder } from "../components/OpenFolder";
 import { SolverChat } from "../components/SolverChat";
 import { OriginTag, StateBadge, SubmissionBadge } from "../components/Status";
 import { TodoItem } from "../components/TodoItem";
@@ -22,15 +23,16 @@ export function AssignmentDetailPage({ id }: { id: number }) {
   const [tab, setTab] = useState<Tab>("todo");
   // All hooks before the early return: React needs the same hooks on every render.
   const [problem, setProblem] = useState<string | null>(null);
+  const [mode, setMode] = useState<"" | "redo" | "carry_on">("");
   const a = detail.data;
   if (!a) return <Feedback error={detail.error} authError={detail.authError} />;
 
   const fail = (e: unknown) => setProblem(t("error.generic", { detail: e instanceof Error ? e.message : String(e) }));
   const start = () => void api.start(id, false).then(detail.reload).catch(fail);
-  // With an AI version, carrying on from it is the normal next step (REQUIREMENTS §4.12).
-  const carryOn = () => void api.revise(id).then(detail.reload).catch(fail);
-  const redo = () => {
-    if (window.confirm(t("detail.redoConfirm"))) void api.start(id, true).then(detail.reload).catch(fail);
+  // Redoing or carrying on starts from the student's own words in the chat (owner, 2026-11-28).
+  const ask = (m: "redo" | "carry_on") => {
+    setMode(m);
+    setTab("chat");
   };
   const hasAi = a.versions.some((v) => v.origin === "ai");
 
@@ -45,10 +47,10 @@ export function AssignmentDetailPage({ id }: { id: number }) {
           <div className="card-row">
             {hasAi ? (
               <>
-                <button className="button" type="button" onClick={redo}>
+                <button className="button" type="button" onClick={() => ask("redo")}>
                   {t("detail.redo")}
                 </button>
-                <button className="button button-primary" type="button" onClick={carryOn}>
+                <button className="button button-primary" type="button" onClick={() => ask("carry_on")}>
                   {t("detail.carryOn")}
                 </button>
               </>
@@ -88,7 +90,17 @@ export function AssignmentDetailPage({ id }: { id: number }) {
 
       <div className="tab-panel" role="tabpanel">
         {tab === "todo" && <TodoTab a={a} reload={detail.reload} />}
-        {tab === "chat" && <SolverChat id={a.id} canRevise={a.versions.some((v) => v.origin === "ai") && a.can_start} />}
+        {tab === "chat" && (
+          <SolverChat
+            id={a.id}
+            canRevise={a.versions.some((v) => v.origin === "ai") && a.can_start}
+            mode={mode}
+            onModeDone={() => {
+              setMode("");
+              detail.reload();
+            }}
+          />
+        )}
         {tab === "task" && <AssignmentBrief id={a.id} />}
         {tab === "answers" && <AnswersTab a={a} reload={detail.reload} />}
         {tab === "learn" && <LearnTab docs={docs.data} />}
@@ -143,7 +155,10 @@ function AnswersTab({ a, reload }: { a: AssignmentDetail; reload: () => void }) 
               </button>
             )}
           </div>
-          <span className="muted mono small">{v.path}</span>
+          <span className="card-row version-path">
+            <span className="muted mono small">{v.path}</span>
+            <OpenFolder kind="version" id={v.id} />
+          </span>
           <div className="card-row">
             {v.origin === "ai" && (
               <button className="button" type="button" onClick={() => run(api.mineSeed(a.id, v.id))}>

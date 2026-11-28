@@ -803,12 +803,6 @@ export function PetPage() {
           sound={sound}
           volume={volume}
           onClose={() => setMenu(null)}
-          onOpen={openDashboard}
-          onGrowth={() => {
-            const to = openHref("#/companion");
-            if (inShell) window.location.href = to.href;
-            else window.open(to.href, to.target);
-          }}
           growth={data.growth}
           onMotion={(id) => {
             setParty(false);
@@ -829,7 +823,6 @@ export function PetPage() {
           }}
           onQuiet={quiet}
           onHide={() => saveAndReload({ "pet.visible": false })}
-          onSwitch={(pet) => saveAndReload({ "pet.character": pet })}
           onTalk={() => setTalking(true)}
         />
       )}
