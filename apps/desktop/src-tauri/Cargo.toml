@@ -1,6 +1,6 @@
 [package]
 name = "linja-desktop"
-version = "0.2.0"
+version = "0.2.1"
 description = "LINJA desktop shell: keeps the backend running, tray, pet, Dashboard and Canvas windows"
 license = "AGPL-3.0-only"
 edition = "2024"

@@ -1,6 +1,6 @@
 [project]
 name = "linja"
-version = "0.2.0"
+version = "0.2.1"
 description = "LINJA (Life Is Not Just Academics): a local-first coursework assistant for Canvas."
 license = "AGPL-3.0-only"
 requires-python = ">=3.11"
