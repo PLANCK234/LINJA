@@ -146,11 +146,14 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
         "skip": [],
     }
 
-    def lesson(title: str, stage: int, first: int, last: int, file: int = fid) -> dict[str, Any]:
+    def lesson(
+        title: str, stage: int, first: int, last: int, file: int = fid, weight: str = "normal"
+    ) -> dict[str, Any]:
         return {
             "title": title,
             "stage": stage,
             "goals": _goals(),
+            "weight": weight,
             "parts": [{"file": f"f{file}", "from": first, "to": last}],
         }
 
@@ -159,10 +162,10 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
         "lessons": [
             lesson("What a race is", 1, 3, 17),
             lesson("Finding races", 1, 18, 32),
-            lesson("Locks", 1, 33, 47),
+            lesson("Locks", 1, 33, 47, weight="core"),
             lesson("Deadlock", 1, 48, 62),
             lesson("Caches", 2, 63, 77),
-            lesson("False sharing", 2, 78, 92),
+            lesson("False sharing", 2, 78, 92, weight="minor"),
             lesson("Notes", 2, 0, 0, nid),
         ],
         "skip": [{"file": f"f{fid}", "from": 1, "to": 2, "why": "contents"}],
@@ -171,7 +174,7 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
     result = lessons.plan(conn, cid, coach, "English")
     assert (result["lessons"], result["by"], result["problems"]) == (7, "coach", [])
     assert result["skipped"] == [{"title": "book.pdf", "from": 1, "to": 2, "why": "contents"}]
-    assert result["files"][0] | {"title": ""} == {
+    assert result["files"][0] | {"title": "", "id": 0} == {"id": 0, "whole": False,
         "title": "", "source": "bookmarks", "kind": "textbook", "entries": 5, "pages": 92
     }  # fmt: skip
     assert "split it" in coach.prompts[-1] and "goals" in coach.prompts[-1], "the problems go back to the Coach"
@@ -184,6 +187,13 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
     from linja.learning import units as unit_mod
 
     assert unit_mod.apply_proposal(conn, cid) == 0, "the usual proposal leaves the lessons alone"
+    # 分轻重: the goal ("learn OpenMP") makes locks key and false sharing optional, as the Coach said.
+    assert [u["weight"] for u in units] == ["normal", "normal", "core", "normal", "normal", "minor", "normal"]
+    assert result["weights"] == {"core": 1, "normal": 5, "minor": 1}
+    assert "learn OpenMP" in coach.prompts[-1], "the goal goes with the material"
+    too_many = {**good, "lessons": [x | {"weight": "minor"} for x in good["lessons"]]}  # type: ignore[attr-defined]
+    result = lessons.plan(conn, cid, Coach(too_many), "English")
+    assert result["weights"]["minor"] == 0 and "more than half" in result["problems"][0]
 
 
 def test_the_check_wants_section_starts_real_titles_goals_and_few_skipped_pages() -> None:

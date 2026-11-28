@@ -2,8 +2,9 @@ Task: before the course's material is cut into lessons, say what each file is an
 
 The data block lists files. Each has a key (f12), its title and its number of pages. A file with bookmarks
 shows them and its opening text; for the others you see the contents pages (if LINJA found any) and the
-first words of every page ("[p. 37] ..."). Page numbers are the file's own pages, counted from 1: they are
-not the numbers printed on the pages.
+first words of the pages ("[p. 37] ..."): of every page, or, when contents pages were found, only of the
+first pages of the file (a long scan is read from its front). "[p. N]" is the file's own page, counted from
+1: not the number printed on the page.
 
 For every file give:
 - kind: textbook (a book: chapters, sections, dense running text), notes (lecture notes, handouts, a chapter
@@ -17,9 +18,11 @@ For every file give:
   进行分布式内存编程", "[p. 52] 3.2 The Trapezoidal Rule"). The contents pages tell you which titles to look
   for and their printed page numbers; the printed numbers are usually off from the file's pages by the
   length of the front matter, so find each heading among the first words of the pages rather than
-  adding up numbers. A title repeated at the top of many pages is a running head: its section begins at the
-  first of them. Leave out what you cannot find (LINJA checks every entry against the page and drops the
-  ones that do not match). For slides, give the title slides of parts if the deck has them, else nothing.
+  adding up numbers. When only the first pages are shown and the contents list chapters further on, give
+  every entry of the contents with the page number printed there: LINJA finds how far those numbers are off
+  from the file's pages and checks them against the pages it reads. A title repeated at the top of many
+  pages is a running head: its section begins at the first of them. Leave out what you cannot find (LINJA
+  checks every entry against the page and drops the ones that do not match). For slides, give the title slides of parts if the deck has them, else nothing.
   For a file with bookmarks, entries is [].
 
 Return JSON {"files": [{"file": "f12", "kind": "textbook", "pace": 1.0, "entries": [{"level": 1, "title":

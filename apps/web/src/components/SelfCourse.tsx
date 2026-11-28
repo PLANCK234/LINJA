@@ -119,7 +119,7 @@ function FileReading({ file, scanning, onAgain }: { file: SelfCourse["files"][nu
   return (
     <span className="file-reading">
       <span className="muted small" title={t("self.read.cached")}>
-        {t("self.read.done", { done: r.done, total: r.total })}
+        {r.later ? t("self.read.later", { done: r.done, total: r.total, later: r.later }) : t("self.read.done", { done: r.done, total: r.total })}
       </span>
       {again(t("self.read.again"))}
     </span>
@@ -147,6 +147,12 @@ function LessonCutNote({ how }: { how: LessonCut }) {
       </summary>
       <div className="stack stack-tight">
         <p className="muted small">{t(how.by === "coach" ? "self.how.by.coach" : "self.how.by.cut")}</p>
+        {how.weights && (how.weights.core > 0 || how.weights.minor > 0) && (
+          <p className="muted small">
+            {t("self.how.weights", { core: how.weights.core, minor: how.weights.minor })}
+            {how.weights.minor > 0 && ` ${t("self.how.optional")}`}
+          </p>
+        )}
         {(how.files ?? []).filter((f) => f.pages > 0).map((f) => (
           <p key={f.title} className="muted small">
             {t(`self.how.source.${f.source}`, { title: f.title, kind: kind(f.kind), n: f.entries })}
@@ -158,7 +164,9 @@ function LessonCutNote({ how }: { how: LessonCut }) {
           </p>
         ))}
         {waiting.map((w) => (
-          <p key={w.title} className="attention small">{t("self.how.waiting", { title: w.title, pages: w.pages })}</p>
+          <p key={w.title} className={w.whole ? "muted small" : "attention small"}>
+            {t(w.whole ? "self.how.whole" : "self.how.waiting", { title: w.title, pages: w.pages })}
+          </p>
         ))}
         {(how.problems ?? []).length > 0 && (
           <details>
@@ -409,7 +417,11 @@ export function LessonHead({ unit, onDone }: { unit: Unit; onDone: () => void })
               ))}
             </ul>
           )}
-          {data?.brief ? <Rich text={data.brief} /> : <p className="muted small">{data?.writing ? t("self.lesson.writing") : ""}</p>}
+          {data?.brief ? (
+            <Rich text={data.brief} />
+          ) : (
+            <p className="muted small">{data?.reading ? t("self.lesson.reading", { n: data.reading }) : data?.writing ? t("self.lesson.writing") : ""}</p>
+          )}
         </div>
       )}
     </section>

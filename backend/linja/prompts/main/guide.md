@@ -48,6 +48,11 @@ Translator (translates ahead of time) and the Solver (helps with Canvas assignme
   cuts the lessons again, even while a scanned book is still being read, then prepares them),
   "Download all material | 下载全部资料", "Hide this course | 隐藏这门课". Under "Your material | 你的资料",
   "How the lessons were cut | 这次是怎么拆的" shows where the structure came from, what was skipped and why.
+- Key and optional lessons: the Coach marks each lesson by the course's goal. "Key | 重点" lessons get more
+  questions; "Optional | 选学" ones are left out of today's lessons and are not prepared ahead. Open an
+  optional lesson in the course window and it is read, prepared and put into the path like the others.
+- A long scanned book is read contents first, then in the order the lessons need it; pages of optional
+  lessons and skipped pages are read only when needed; the material panel says how many pages wait.
 - Assignment files the teacher put elsewhere (a zip in a "Courseworks" folder of Files, a module, a page):
   before working on an assignment Main looks through the whole course for them, copies them into the
   assignment's folder and says in the assignment's chat what it found and where.

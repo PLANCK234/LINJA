@@ -1523,5 +1523,15 @@
   "ai.how.claude": "Needs an API key from the Claude Console. Anthropic does not allow Claude Pro or Max plans to be used by other programs.",
   "ai.how.local": "Ollama, LM Studio, vLLM, or a model your school or company runs (for example DeepSeek). No sign-in; usually no key.",
   "ai.how.openai_compat": "Any other service that speaks the OpenAI interface: its address, a model, and a key if it asks for one.",
-  "ai.noModel": "No model chosen"
+  "ai.noModel": "No model chosen",
+  "self.read.later": "Read from the page pictures: {done} of {total} pages; {later} more are read when you need them",
+  "self.how.weights": "{core} key lessons, {minor} optional.",
+  "self.how.optional": "Optional lessons are not in today's lessons and are not prepared ahead; open one and it is read and prepared.",
+  "self.how.whole": "{title}: cut whole by its contents; {pages} pages are still being read, the next lessons first.",
+  "self.lesson.reading": "Reading this lesson's {n} pages first; the brief follows…",
+  "ws.weight.core": "Key",
+  "ws.weight.coreHint": "Central to your goal",
+  "ws.weight.minor": "Optional",
+  "ws.weight.minorHint": "Optional for your goal: open it to add it to your path",
+  "ws.weight.chosenHint": "Optional, and in your path since you opened it"
 }

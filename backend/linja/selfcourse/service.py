@@ -11,7 +11,7 @@ from typing import Any
 
 from linja import command, params, services
 from linja.backends.openai_compat import SearchUnavailable
-from linja.core.db import record_event
+from linja.core.db import record_event, utcnow
 from linja.i18n import default_language, language_name, t
 from linja.learning import skips
 from linja.selfcourse import SelfCourseError, collect, create, folders, is_self, lessons, overview, plan, scan, view
@@ -161,6 +161,26 @@ def lesson_brief(ctx: services.Context, conn: sqlite3.Connection, unit_id: int) 
     unit = conn.execute("SELECT * FROM learning_unit WHERE id = ?", (unit_id,)).fetchone()
     if unit is None:
         raise services.NotFound(f"lesson {unit_id}")
+    course_id = int(unit["course_id"])
+    if unit["weight"] == "minor" and unit["chosen_at"] is None:
+        # The student opened an optional lesson: it is in their path now, read and prepared like
+        # the others (REQUIREMENTS §4.15 分轻重).
+        conn.execute("UPDATE learning_unit SET chosen_at = ? WHERE id = ?", (utcnow(), unit_id))
+        record_event(conn, "lesson_chosen", "course", course_id, unit=unit_id)
+        if ctx.load_config().learning.auto:
+            from linja.learning import batches
+
+            batches.request(conn, course_id, "materials_changed", _unit_files(conn, unit_id))
+    left = lessons.unread_pages(conn, unit_id)
+    if left and not unit["brief"]:
+        # Its pages first; the brief is written from them once they are read.
+        from linja.selfcourse import scanread
+
+        cdir = Path(_course(conn, course_id)["dir"])
+        for fid in _unit_files(conn, unit_id):
+            scanread.wake(cdir, fid)
+        read_scans(ctx, conn, course_id)
+        return {"id": unit_id, "brief": "", "writing": True, "reading": left}
     if not unit["brief"]:
         cfg = ctx.load_config()
 
@@ -170,6 +190,12 @@ def lesson_brief(ctx: services.Context, conn: sqlite3.Connection, unit_id: int) 
 
         services._once(ctx, f"brief:{unit_id}", work)
     return {"id": unit_id, "brief": unit["brief"], "writing": not unit["brief"]}
+
+
+def _unit_files(conn: sqlite3.Connection, unit_id: int) -> list[int]:
+    return [
+        int(r[0]) for r in conn.execute("SELECT DISTINCT course_file_id FROM unit_part WHERE unit_id = ?", (unit_id,))
+    ]
 
 
 def lesson_done(ctx: services.Context, conn: sqlite3.Connection, unit_id: int, done: bool) -> dict[str, Any]:

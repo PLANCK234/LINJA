@@ -118,7 +118,7 @@ def test_main_reads_the_pages_and_the_text_is_kept_page_by_page(
     assert conn.execute("SELECT text_chars FROM course_file WHERE id = ?", (row["id"],)).fetchone()[0] > 0
     assert scanread.candidates(conn, cid) == [], "read once: never paid for twice"
     assert scanread.progress(conn, cid)[0] | {"title": ""} == {
-        "id": row["id"], "title": "", "done": 4, "total": 4, "failed": 0, "finished": True, "stopped": ""
+        "id": row["id"], "title": "", "done": 4, "total": 4, "failed": 0, "finished": True, "stopped": "", "later": 0
     }  # fmt: skip
     scan(conn, cid)  # the folder is looked at again: nothing changed, nothing read again
     assert scanread.candidates(conn, cid) == []
@@ -192,6 +192,7 @@ def test_the_whole_way_from_the_folder_to_lessons(ctx: Any, tmp_path: Path) -> N
         "failed": 0,
         "finished": True,
         "stopped": "",
+        "later": 0,
     }
     assert f["chars"] > 0 and not f["unreadable"]
     assert conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (made["id"],)).fetchone()[0] >= 1

@@ -377,6 +377,12 @@ function UnitList({
                   <span className="ws-unit-title">
                     {u.title}
                     {u.edited && <span className="ws-edited" title={t("ws.editedHint")} aria-label={t("ws.editedHint")} />}
+                    {u.lesson && u.weight === "core" && (
+                      <span className="tag ws-weight ws-weight-core" title={t("ws.weight.coreHint")}>{t("ws.weight.core")}</span>
+                    )}
+                    {u.lesson && u.weight === "minor" && (
+                      <span className="tag ws-weight" title={t(u.chosen ? "ws.weight.chosenHint" : "ws.weight.minorHint")}>{t("ws.weight.minor")}</span>
+                    )}
                   </span>
                   <span className="muted small">
                     {u.lesson

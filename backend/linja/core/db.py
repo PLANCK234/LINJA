@@ -764,10 +764,17 @@ ALTER TABLE course ADD COLUMN learn INTEGER;
 UPDATE course SET learn = 1 WHERE source = 'self';
 """
 
+# REQUIREMENTS §4.15 分轻重 (owner, 2026-11-28): a lesson's weight for the course's goal (core,
+# normal, minor) and when the student opened a minor one, which brings it into the path.
+SCHEMA_V24 = """
+ALTER TABLE learning_unit ADD COLUMN weight TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE learning_unit ADD COLUMN chosen_at TEXT;
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23,
+    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
 ]  # fmt: skip
 
 

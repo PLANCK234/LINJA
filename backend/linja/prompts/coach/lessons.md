@@ -4,8 +4,9 @@ minutes of careful study (reading the material and understanding it; the exercis
 The data block gives the course and its goal, either the stages already planned or the one stage being cut
 now (with the lessons just before it), and the material in study order. Each file has a key (f12), its kind,
 its pages (or only the part of them belonging to this stage), its sections with the pages and minutes each
-takes, and the first words of every page ("[p. 37] ..."); files that cannot be cut by page are "one piece".
-The minutes are LINJA's estimate from the kind of material and its text; trust them.
+takes, and the first words of the pages around each section start (of every page when there are no
+sections: "[p. 37] ..."); files that cannot be cut by page are "one piece". The minutes are LINJA's estimate
+from the kind of material and its text (pages not read yet count like the pages read); trust them.
 
 How to cut:
 - Follow the material's own structure. A lesson begins where a section begins: at the page of a section in
@@ -29,10 +30,16 @@ How to cut:
   Write titles, goals and stage names in {language}.
 - goals: 2 to 4 things the student can do after the lesson, specific to its pages ("explain why false
   sharing slows a loop down", "write an MPI program that sums an array with MPI_Reduce").
+- weight: how much the lesson matters for the course's goal. "core": the goal needs it directly (what the
+  student said they want to be able to do, or what an exam on the goal would test). "normal": groundwork the
+  core lessons build on, or ordinary content. "minor": little to do with the goal: history, background
+  reading, further topics the goal does not use. Without a goal, judge by the material itself and make only
+  plainly peripheral parts minor. Minor lessons are left out of the student's daily path until they open one,
+  so at most half of the course may be minor; most lessons are normal.
 - stages: when cutting a whole course, group the lessons into 2 to 8 stages a learner would recognise (for a
   short course 1 or 2) and keep the stages already planned when they fit; "stage" is the number of the stage,
   starting at 1. When cutting one stage, return "stages": [] and "stage": 1 for every lesson.
 
-Return JSON {"stages": ["..."], "lessons": [{"title": ..., "stage": 1, "goals": [...], "parts": [{"file": "f12",
+Return JSON {"stages": ["..."], "lessons": [{"title": ..., "stage": 1, "goals": [...], "weight": "normal", "parts": [{"file": "f12",
 "from": 13, "to": 24}]}], "skip": [{"file": "f12", "from": 1, "to": 12, "why": "front matter"}]}. For a one-piece
 file use "from": 0 and "to": 0.

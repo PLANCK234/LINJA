@@ -472,6 +472,9 @@ def listing(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
                 "stage_title": u["stage_title"],
                 "has_brief": bool(u["brief"]),
                 "done": u["done_at"] is not None,
+                # 分轻重: core / normal / minor; a minor lesson is in the path once opened.
+                "weight": u["weight"],
+                "chosen": u["chosen_at"] is not None,
                 **counts[int(u["id"])],
                 "parts": [
                     {

@@ -3452,6 +3452,16 @@ a.stage-agent:hover .face {
   overflow-wrap: anywhere;
 }
 
+/* A lesson's weight for the course's goal (REQUIREMENTS §4.15 分轻重). */
+.ws-weight {
+  margin-left: var(--space-2);
+}
+
+.ws-weight-core {
+  color: var(--color-text);
+  border-color: var(--color-text);
+}
+
 .ws-edited {
   display: inline-block;
   width: var(--space-1);

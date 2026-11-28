@@ -1523,5 +1523,15 @@
   "ai.how.claude": "需要 Claude 控制台的 API key。Anthropic 不允许把 Claude Pro / Max 会员给其他程序用。",
   "ai.how.local": "Ollama、LM Studio、vLLM，或学校、公司自己部署的模型（比如 DeepSeek）。不用登录，多数不用 key。",
   "ai.how.openai_compat": "其他使用 OpenAI 接口格式的服务：填地址和模型，服务要求才填 key。",
-  "ai.noModel": "还没选模型"
+  "ai.noModel": "还没选模型",
+  "self.read.later": "已从页面图片识别 {done}/{total} 页；另外 {later} 页等用到时再读",
+  "self.how.weights": "其中 {core} 节重点、{minor} 节选学。",
+  "self.how.optional": "选学的课不排进“今天的课”，也不提前准备；点开一节，就会识别它的页、写要点和出题。",
+  "self.how.whole": "{title}：已按目录整本拆好；还有 {pages} 页在识别，先读接下来要学的课。",
+  "self.lesson.reading": "先识别这节课的 {n} 页，读完再写课前要点……",
+  "ws.weight.core": "重点",
+  "ws.weight.coreHint": "你的目标直接需要的内容",
+  "ws.weight.minor": "选学",
+  "ws.weight.minorHint": "和你的目标关系不大；点开就加入学习路线",
+  "ws.weight.chosenHint": "选学，你点开过，已加入学习路线"
 }

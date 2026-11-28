@@ -21,7 +21,7 @@ from linja import prompts
 from linja.backends import BackendError
 from linja.core.db import record_event
 from linja.library.sync import _write_text_cache
-from linja.selfcourse import lessons
+from linja.selfcourse import lessons, structure
 from linja.settings import config as cfgmod
 from linja.workspace import scans
 
@@ -74,6 +74,14 @@ def reset(cdir: Path, file_id: int) -> None:
     st = state(cdir, file_id)
     if st:
         st.update(read=[], finished=False, stopped="", error="", failed={}, again=True)
+        _save_state(cdir, file_id, st)
+
+
+def wake(cdir: Path, file_id: int) -> None:
+    """Pages left for when they are needed are needed now (a minor lesson opened): read on."""
+    st = state(cdir, file_id)
+    if st.get("finished") and st.get("later"):
+        st.update(finished=False, stopped="")
         _save_state(cdir, file_id, st)
 
 
@@ -159,9 +167,57 @@ def progress(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
                 "failed": len(_failed(st)),
                 "finished": bool(st.get("finished")),
                 "stopped": st.get("stopped", ""),
+                "later": len(st.get("later") or []),
             }
         )
     return out
+
+
+def reading_order(
+    conn: sqlite3.Connection, cdir: Path, row: sqlite3.Row, st: dict[str, Any], todo: list[int]
+) -> tuple[list[int], set[int], str, str]:
+    """Which of ``todo`` to read, in what order (REQUIREMENTS §4.15 先读目录再按重点读): (pages in
+    order, pages left until they are needed, the phase, what is due before reading on: "look" (or
+    "look again") for
+    the Coach's survey, "cut" for the whole file's cut, or "").
+
+    A short scan is read from its start ("sequential"). A long one: its front, where the contents
+    are ("front"); the first pages of two chapters to check the contents' page numbers ("probe");
+    once cut whole by its structure, the pages of the lessons in the order they are needed
+    ("lessons"). Without a structure that holds, from its start after all."""
+    pictures = [int(n) for n in st.get("pictures") or []]
+    if len(pictures) <= lessons.PRIORITY_FROM:
+        return todo, set(), "sequential", ""
+    fid = int(row["id"])
+    if lessons.cut_whole(conn, int(row["course_id"]), fid):
+        order, _ = lessons.page_priority(conn, fid)
+        rank = {n: i for i, n in enumerate(order)}
+        first = sorted((n for n in todo if n in rank), key=rank.__getitem__)
+        return first, {n for n in todo if n not in rank}, "lessons", ""
+    total = int(st.get("total") or 0)
+    pages = (lessons.pages_of(cdir, fid) + [""] * total)[:total]
+    read = {int(n) for n in st.get("read") or []}
+    pics = set(pictures)
+    known = {n for n in range(1, total + 1) if n not in pics or n in read}
+    ready = next((n - 1 for n in range(1, total + 1) if n not in known), total)
+    front = [n for n in todo if n <= structure.FRONT]
+    if front:
+        return front + [n for n in todo if n > structure.FRONT], set(), "front", ""
+    f = structure.Paged(f"f{fid}", fid, str(row["title"]), Path(str(row["path"])), pages, ready, known)
+    looked = structure.looked(cdir, fid)
+    s = structure.cached(cdir, f)
+    if s.whole:
+        return todo, set(), "front", "cut"
+    if not looked:
+        return todo, set(), "front", "look"
+    probes = [n for n in s.probes if n in todo]
+    if probes:
+        return probes + [n for n in todo if n not in probes], set(), "probe", ""
+    if not s.found and ready < structure.FRONT_MAX:
+        return todo, set(), "front", ""  # no chapter of the contents found yet: read on from the front
+    if not s.found and looked < structure.FRONT_MAX:
+        return todo, set(), "front", "look again"  # a second look, with all of the front read
+    return todo, set(), "sequential", ""
 
 
 def _split(text: str, wanted: list[int]) -> dict[int, str]:
@@ -187,10 +243,12 @@ def read_file(
     allowed: Any,
     scratch: Path,
     every: Any = None,
+    restructure: Any = None,
 ) -> tuple[int, str]:
-    """Read the unread pages of one file. ``allowed()`` returns a reason to stop (usage limits) or
-    None; ``every()``, if given, is called after each batch of pages read. Returns (pages read now,
-    why it stopped or "")."""
+    """Read the unread pages of one file, in the order ``reading_order`` gives. ``allowed()``
+    returns a reason to stop (usage limits) or None; ``every()``, if given, is called after each
+    batch of a file read page by page; ``restructure()`` when the structure is due to be looked at
+    (the lessons are cut again). Returns (pages read now, why it stopped or "")."""
     fid, path = int(row["id"]), Path(str(row["path"]))
     st = state(cdir, fid)
     if st.get("hash") != row["content_hash"]:
@@ -206,16 +264,29 @@ def read_file(
     # Pages without a picture were once counted as read (2026-11-27): they are not.
     done = set(st.get("read", [])) - failed
     retry = will_retry(st)
-    todo = [n for n in st["pictures"] if n not in done and (n not in failed or retry)]
     st.update(finished=False, stopped="")
     read_now = 0
-    for start in range(0, len(todo), BATCH):
+    tried: set[str] = set()
+    attempted: set[int] = set()  # pages tried in this pass: not tried again until the next one
+    later: set[int] = set()
+    while True:
+        todo = [n for n in st["pictures"] if n not in done and n not in attempted and (n not in failed or retry)]
+        order, later, phase, due = reading_order(conn, cdir, row, st | {"read": sorted(done)}, todo)
+        if due and due not in tried and restructure is not None:
+            # The front is read (or the contents are checked): the structure is looked at, and the
+            # whole book cut by it when it holds, before reading on in the order it gives.
+            tried.add(due)
+            restructure()
+            continue
+        if not order:
+            break
         why = allowed()
         if why:
             st["stopped"] = ""  # a limit is temporary: the next pass goes on
             _save_state(cdir, fid, st)
             return read_now, why
-        batch = todo[start : start + BATCH]
+        batch = order[:BATCH]
+        attempted.update(batch)
         files: list[Path] = []
         shown: list[int] = []
         for n in batch:
@@ -230,6 +301,7 @@ def read_file(
             files.append(target)
             shown.append(n)
         if not files:
+            _save_state(cdir, fid, st)
             continue
         prompt = prompts.fill(
             prompts._read("main/read_pages.md"),
@@ -248,15 +320,16 @@ def read_file(
         chars = _write_text_cache(cdir, fid, "\n".join(p for p in pages if p.strip()))
         conn.execute("UPDATE course_file SET text_chars = ? WHERE id = ?", (chars, fid))
         record_event(conn, "scan_reading", "course", int(row["course_id"]), file=fid, done=len(done), total=total)
-        if every is not None:
-            every(len(shown))
+        if every is not None and phase == "sequential":
+            every(len(shown))  # a book read page by page is cut again as it is read
     st["read"] = sorted(done)
     st["finished"] = True
     st["tried_with"] = scans.method()
+    st["later"] = sorted(later)  # read when they are needed (a minor lesson opened, "read again")
     if st.get("failed"):
         # Said, never shown as done: how many pages gave no picture, and why (REQUIREMENTS §4.15).
         st["stopped"] = "part_failed" if done else "no_picture"
-    elif len(done) < len(st["pictures"]) and not read_now:
+    elif len(done) < len(st["pictures"]) - len(later) and not read_now:
         st["stopped"] = "unread"
     _save_state(cdir, fid, st)
     return read_now, ""
@@ -304,7 +377,9 @@ def read_course(ctx: Any, conn: sqlite3.Connection, course_id: int) -> dict[str,
             error = ""
             for chat in chats():
                 try:
-                    n, why = read_file(conn, cdir, row, chat, allowed, Path(tmp), every)
+                    n, why = read_file(
+                        conn, cdir, row, chat, allowed, Path(tmp), every, lambda: _recut(ctx, conn, course_id)
+                    )
                 except BackendError as err:
                     error = str(err)[:300]
                     log.info("%s could not read the pictures: %s", getattr(chat, "name", "AI"), error)
@@ -330,7 +405,14 @@ def read_course(ctx: Any, conn: sqlite3.Connection, course_id: int) -> dict[str,
                 _save_state(cdir, int(row["id"]), st)
                 record_event(conn, "scan_reading", "course", course_id, file=int(row["id"]), stopped=code)
     if total_read:
-        _recut(ctx, conn, course_id)
+        whole = [lessons.cut_whole(conn, course_id, int(r["id"])) for r in rows]
+        if not all(whole):
+            _recut(ctx, conn, course_id)
+        if any(whole) and cfg.learning.auto:
+            # Pages of the next lessons were read: they are prepared now (the cut stays as it is).
+            from linja.learning import batches
+
+            batches.request(conn, course_id, "materials_changed", [int(r["id"]) for r in rows])
     return {"read": total_read}
 
 

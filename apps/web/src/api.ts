@@ -302,16 +302,18 @@ export type SelfCourse = {
   lessons: { count: number; done: number; how: LessonCut | null };
   busy: ("refresh" | "plan" | "collect" | "scan")[];
 };
-export type ScanReading = { id: number; title: string; done: number; total: number; failed: number; finished: boolean; stopped: string };
+export type ScanReading = { id: number; title: string; done: number; total: number; failed: number; finished: boolean; stopped: string; later?: number };
 /** How the lessons were last cut (event lessons_planned, ARCHITECTURE §7 拆课说明). */
 export type LessonCut = {
   lessons: number;
   by: "coach" | "cut" | "none";
   minutes?: number;
   stages?: number;
-  files?: { title: string; source: "bookmarks" | "contents" | "headings" | "none"; kind: string; entries: number; pages: number }[];
+  weights?: { core: number; normal: number; minor: number };
+  files?: { id?: number; title: string; source: "bookmarks" | "contents" | "headings" | "none"; kind: string; entries: number; pages: number; whole?: boolean }[];
   skipped?: { title: string; from: number; to: number; why: string }[];
-  waiting?: { title: string; pages: number }[];
+  // whole: cut by its structure already; its pages are read in the order the lessons need them.
+  waiting?: { title: string; pages: number; whole?: boolean }[];
   problems?: string[];
 };
 export type TodayLesson = {
@@ -538,6 +540,9 @@ export type Unit = {
   stage_title?: string;
   has_brief?: boolean;
   done?: boolean;
+  // REQUIREMENTS §4.15 分轻重: a minor lesson is in the path once the student opened it.
+  weight?: "core" | "normal" | "minor";
+  chosen?: boolean;
 };
 export type Units = { units: Unit[]; other: { points: number; questions: number; due: number }; created?: number };
 /* The prompt compiler (ARCHITECTURE 9.1). */
@@ -765,7 +770,7 @@ export const api = {
   selfPlan: (id: number, text: string) => call<SelfCourse["plan"]>("POST", `/api/self-courses/${id}/plan`, { text }),
   selfCollect: (id: number, topic: string, details = "") => call<{ started: boolean }>("POST", `/api/self-courses/${id}/collect`, { topic, details }),
   lessonsToday: () => call<TodayLesson[]>("GET", "/api/lessons/today"),
-  unitBrief: (id: number) => call<{ id: number; brief: string; writing: boolean }>("GET", `/api/units/${id}/brief`),
+  unitBrief: (id: number) => call<{ id: number; brief: string; writing: boolean; reading?: number }>("GET", `/api/units/${id}/brief`),
   unitDone: (id: number, done: boolean) => call<{ id: number; done: boolean }>("POST", `/api/units/${id}/done`, { done }),
   say: (text: string, courseId: number | null = null) => call<SayResult>("POST", "/api/say", { text, course_id: courseId }),
   skipPoint: (pointId: number, reason: SkipReason) => call<{ point: number; questions: number }>("POST", `/api/points/${pointId}/skip`, { reason }),
@@ -903,6 +908,7 @@ const EVENT_TYPES = [
   "course_planned",
   "course_plan_asked",
   "lesson_brief",
+  "lesson_chosen",
   "lesson_done",
   "lessons_planned",
   "material_collected",

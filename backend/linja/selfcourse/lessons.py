@@ -193,9 +193,22 @@ class Material:
         return title, first, nxt - 1
 
 
-def _reading(cdir: Path, row: sqlite3.Row, pages: list[str]) -> tuple[int, set[int], int]:
-    """How much of a file has its text: (pages ready from the start, pages that will not be read,
-    pages still waiting to be read)."""
+@dataclass
+class Reading:
+    """How much of a file has its text."""
+
+    ready: int  # pages from the start with their text known
+    unknown: set[int]  # pages that will not be read (they failed, or reading stopped for good)
+    unread: set[int]  # pages still to be read (now, or when they are needed)
+    known: set[int]  # pages read, or with their text from the start
+    pictures: int = 0  # pages that are pictures to be read by the AI
+
+    @property
+    def left(self) -> int:
+        return len(self.unread)
+
+
+def _reading(cdir: Path, row: sqlite3.Row, pages: list[str]) -> Reading:
     from linja.selfcourse import scanread
     from linja.workspace import scans
 
@@ -211,13 +224,18 @@ def _reading(cdir: Path, row: sqlite3.Row, pages: list[str]) -> tuple[int, set[i
     if retry:
         failed = set()  # a better way to picture them is here: they are read again, not given up
     waiting = [n for n in pictures if n not in read and n not in failed]
+    known = {n for n in range(1, len(pages) + 1) if n not in set(pictures) or n in read}
     # Reading that will not go on by itself (finished, or stopped for a reason the student has to
-    # change, no AI among them): those pages are cut by their length alone.
+    # change, no AI among them): those pages are cut by their length alone. A long scan read by
+    # priority is finished with pages left for when they are needed: those are still to be read.
+    later = {int(n) for n in st.get("later") or []}
     if not retry and (st.get("finished") or st.get("stopped") in (scanread.FINAL | {"no_ai"})):
-        return len(pages), failed | set(waiting), 0
+        if later:
+            return Reading(len(pages), failed | (set(waiting) - later), set(waiting) & later, known, len(pictures))
+        return Reading(len(pages), failed | set(waiting), set(), known, len(pictures))
     if waiting:
-        return min(waiting) - 1, failed, len(pages) - min(waiting) + 1
-    return len(pages), failed, 0
+        return Reading(min(waiting) - 1, failed, set(waiting), known, len(pictures))
+    return Reading(len(pages), failed, set(), known, len(pictures))
 
 
 def gather(
@@ -245,16 +263,18 @@ def gather(
             if int(r["text_chars"] or 0) > 0:
                 order.append((r, [], set()))
             continue
-        ready, unknown, left = _reading(cdir, r, pages)
-        if left:
-            waiting.append({"title": r["title"], "pages": left})
-        if ready:
-            order.append((r, pages, unknown))
-            paged.append(structure.Paged(f"f{fid}", fid, r["title"], Path(r["path"]), pages, ready))
+        got = _reading(cdir, r, pages)
+        if got.ready:
+            order.append((r, pages, got))
+            # A scan read page by page is not asked about until it is read; a long one read by
+            # priority is, once its front is read (its answer does not go stale as it is read).
+            ask = not got.unread or got.pictures > PRIORITY_FROM
+            paged.append(structure.Paged(f"f{fid}", fid, r["title"], Path(r["path"]), pages, got.ready, got.known, ask))
+        elif got.left:
+            waiting.append({"title": r["title"], "pages": got.left, "whole": False})
     surveys = structure.survey(cdir, paged, coach, str(course["name"]), language)
-    ready_of = {p.file_id: p.ready for p in paged}
     out: list[Material] = []
-    for r, pages, unknown in order:
+    for r, pages, got in order:
         fid = int(r["id"])
         if not pages:
             out.append(
@@ -262,18 +282,24 @@ def gather(
             )
             continue
         s = surveys[fid]
+        # A structure that holds for the pages not read yet lets the whole file be cut now: those
+        # pages are counted like the body read so far (REQUIREMENTS §4.15 先读目录再按重点读).
+        whole = s.whole and bool(got.unread)
+        if got.left:
+            waiting.append({"title": r["title"], "pages": got.left, "whole": whole})
+        first_entry = min((e.page for e in s.entries), default=1)
         out.append(
             Material(
                 f"f{fid}",
                 fid,
                 r["title"],
                 len(pages),
-                structure.page_minutes(pages, s.kind, s.pace, unknown),
+                structure.page_minutes(pages, s.kind, s.pace, got.unknown, got.unread if whole else None, first_entry),
                 [(e.level, e.title, e.page) for e in s.entries],
                 s.kind,
                 s.source,
                 1,
-                ready_of[fid],
+                len(pages) if whole else got.ready,
                 [" ".join(p.split())[: structure.HEAD_CHARS] for p in pages],
             )
         )
@@ -286,6 +312,9 @@ def materials(conn: sqlite3.Connection, course_id: int) -> list[Material]:
 
 
 HEADS_UP_TO = 160  # pages: a part this long shows the Coach the first words of every page
+PRIORITY_FROM = 60  # picture pages above which a scan is read by priority (scanread.reading_order)
+WEIGHTS = ("core", "normal", "minor")
+MOST_MINOR = 0.5  # of the course's minutes; more minor than that and none is
 
 
 def describe(m: Material, heads: bool = False, max_level: int | None = None) -> str:
@@ -311,8 +340,17 @@ def describe(m: Material, heads: bool = False, max_level: int | None = None) -> 
             end = min(m.hi, start + 9)
             lines.append(f"  - p. {start}-{end} (~{round(m.span(start, end))} min)")
     if heads and m.heads and m.hi - m.lo < HEADS_UP_TO:
-        lines.append("  First words of each page:")
-        lines += [f"  [p. {n}] {m.heads[n - 1]}" for n in range(m.lo, m.hi + 1)]
+        # With sections, the pages around where each begins are enough to cut at a section start;
+        # without, every page (2026-11-28: the Coach's input is kept small).
+        starts = {p for _, _, p in entries}
+        shown = [
+            n for n in range(m.lo, m.hi + 1) if m.heads[n - 1] and (not starts or any(abs(n - p) <= 1 for p in starts))
+        ]
+        if shown:
+            lines.append(
+                "  First words of the pages around each section start:" if starts else "  First words of each page:"
+            )
+            lines += [f"  [p. {n}] {m.heads[n - 1]}" for n in shown]
     return "\n".join(lines)
 
 
@@ -352,11 +390,12 @@ SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["title", "stage", "goals", "parts"],
+                "required": ["title", "stage", "goals", "weight", "parts"],
                 "properties": {
                     "title": {"type": "string"},
                     "stage": {"type": "integer"},
                     "goals": {"type": "array", "items": {"type": "string"}},
+                    "weight": {"type": "string", "enum": list(WEIGHTS)},
                     "parts": _PARTS,
                 },
             },
@@ -391,6 +430,7 @@ class Lesson:
     parts: list[tuple[int, int | None, int | None]]  # file id, first, last page (None: the whole)
     minutes: int = 0
     by: str = ""  # "coach" or "cut"; "" takes the cut's
+    weight: str = "normal"  # for the course's goal: core, normal, minor (REQUIREMENTS §4.15 分轻重)
 
 
 @dataclass
@@ -541,6 +581,7 @@ def _check(
             goals[: GOALS[1]],
             [(m.file_id, first, last) for m, first, last in parts],
             round(sum(m.span(first, last) if first is not None else m.total for m, first, last in parts)),
+            weight=str(raw.get("weight")) if raw.get("weight") in WEIGHTS else "normal",
         )
         made.append((lesson, parts))
         if not title:
@@ -868,11 +909,12 @@ def plan(
     """Cut the course into lessons and store them. Returns how it went (also the event
     ``lessons_planned``, which the course page shows). ``asked``: the student asked for the
     Coach's cut, so it is made even while a book is still being read."""
-    if coach is not None and not asked and _still_reading(conn, course_id):
-        # The cut is made again every few dozen pages read: by rules until the book is read, then
-        # once by the Coach, so a long scan does not cost the Coach's whole cut each time.
+    mats, waiting = gather(conn, course_id, coach, language)  # the survey may ask the Coach (gather)
+    if coach is not None and not asked and any(not w.get("whole") for w in waiting):
+        # A book read page by page is cut again every few dozen pages: by rules until it is read,
+        # then once by the Coach, so a long scan does not cost the Coach's whole cut each time. A
+        # book whose structure holds for its unread pages is cut whole now, once (gather).
         coach = None
-    mats, waiting = gather(conn, course_id, coach, language)
     target = int(params.get(conn, "lesson.minutes"))
     course = conn.execute("SELECT * FROM course WHERE id = ?", (course_id,)).fetchone()
     if not mats:
@@ -922,6 +964,15 @@ def plan(
         if not lessons:
             lessons, stage_titles = by_rules(mats, target), []
     by = "coach" if any(x.by != "cut" for x in lessons) else "cut"
+    for x in lessons:
+        if x.by == "cut":
+            x.weight = "normal"
+    total_minutes = sum(x.minutes for x in lessons) or 1
+    if sum(x.minutes for x in lessons if x.weight == "minor") > MOST_MINOR * total_minutes:
+        problems.append("more than half of the course was made optional: every lesson is kept as normal")
+        for x in lessons:
+            if x.weight == "minor":
+                x.weight = "normal"
     made = store(conn, course_id, lessons, stage_titles, by)
     # job_mark holds a time elsewhere; here it holds what the cut was made from.
     conn.execute(
@@ -934,8 +985,17 @@ def plan(
         "by": by,
         "minutes": round(sum(x.minutes for x in lessons)),
         "stages": len(stage_titles),
+        "weights": {w: sum(1 for x in lessons if x.weight == w) for w in WEIGHTS},
         "files": [
-            {"title": m.title, "source": m.source, "kind": m.kind, "entries": len(m.outline), "pages": m.pages}
+            {
+                "id": m.file_id,
+                "title": m.title,
+                "source": m.source,
+                "kind": m.kind,
+                "entries": len(m.outline),
+                "pages": m.pages,
+                "whole": any(w["title"] == m.title and w.get("whole") for w in waiting),
+            }
             for m in mats
         ],
         "skipped": [{"title": s.title, "from": s.first, "to": s.last, "why": s.why} for s in skipped][:20],
@@ -946,18 +1006,44 @@ def plan(
     return how
 
 
-def _still_reading(conn: sqlite3.Connection, course_id: int) -> bool:
-    course = conn.execute("SELECT dir FROM course WHERE id = ?", (course_id,)).fetchone()
-    cdir = Path(course["dir"])
-    for r in conn.execute(
-        "SELECT * FROM course_file WHERE course_id = ? AND path IS NOT NULL AND category = 'slides' "
-        "AND lower(path) LIKE '%.pdf'",
-        (course_id,),
-    ):
-        pages = pages_of(cdir, int(r["id"]))
-        if pages and _reading(cdir, r, pages)[2]:
-            return True
-    return False
+def cut_whole(conn: sqlite3.Connection, course_id: int, file_id: int) -> bool:
+    """Whether the last cut took the whole of a file still being read, by its structure: reading
+    it further then changes nothing to cut."""
+    how = last_plan(conn, course_id) or {}
+    return any(int(f.get("id") or 0) == file_id and f.get("whole") for f in how.get("files") or [])
+
+
+def page_priority(conn: sqlite3.Connection, file_id: int) -> tuple[list[int], set[int]]:
+    """A file's pages in the order they are needed, and those left until they are: the next
+    ``lessons.ahead`` lessons to study, then core, normal and opened minor lessons; minor lessons
+    not opened and pages in no lesson (skipped) wait."""
+    rows = conn.execute(
+        "SELECT u.id, u.course_id, u.weight, u.chosen_at, u.done_at, p.page_from, p.page_to FROM unit_part p "
+        "JOIN learning_unit u ON u.id = p.unit_id WHERE p.course_file_id = ? AND p.page_from IS NOT NULL "
+        "ORDER BY u.position, u.id, p.position",
+        (file_id,),
+    ).fetchall()
+    ahead = int(params.get(conn, "lessons.ahead"))
+    first: list[int] = []
+    for r in rows:
+        if r["done_at"] is None and (r["weight"] != "minor" or r["chosen_at"]) and r["id"] not in first:
+            first.append(int(r["id"]))
+    first = first[:ahead]
+    rank = {"core": 1, "normal": 2, "minor": 3}
+
+    def key(r: sqlite3.Row) -> int:
+        return 0 if int(r["id"]) in first else rank.get(str(r["weight"]), 2)
+
+    order: list[int] = []
+    later: set[int] = set()
+    for r in sorted(rows, key=key):  # sorted() keeps the lessons' order within each rank
+        pages = range(int(r["page_from"]), int(r["page_to"] or r["page_from"]) + 1)
+        if r["weight"] == "minor" and not r["chosen_at"]:
+            later.update(pages)
+            continue
+        order += [n for n in pages if n not in order]
+    later -= set(order)
+    return order, later
 
 
 def last_plan(conn: sqlite3.Connection, course_id: int) -> dict[str, Any] | None:
@@ -995,7 +1081,7 @@ def cut_if_changed(conn: sqlite3.Connection, course_id: int, coach: ChatBackend 
 
 def store(conn: sqlite3.Connection, course_id: int, lessons: list[Lesson], stages: list[str], by: str) -> int:
     """Replace the lessons the student has not edited. A lesson with the same pages as before
-    keeps its brief and whether it was done."""
+    keeps its brief, whether it was done and whether the student opened it."""
     now = utcnow()
     kept: dict[str, sqlite3.Row] = {}
     for u in conn.execute("SELECT * FROM learning_unit WHERE course_id = ? AND user_edited = 0", (course_id,)):
@@ -1032,7 +1118,8 @@ def store(conn: sqlite3.Connection, course_id: int, lessons: list[Lesson], stage
             stage = min(lesson.stage, len(stages)) if stages else lesson.stage
             uid = conn.execute(
                 "INSERT INTO learning_unit (course_id, title, position, user_edited, created_at, updated_at, minutes, "
-                "goals, stage, stage_title, brief, planned_by, done_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "goals, stage, stage_title, brief, planned_by, done_at, weight, chosen_at) "
+                "VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     course_id,
                     lesson.title,
@@ -1046,6 +1133,8 @@ def store(conn: sqlite3.Connection, course_id: int, lessons: list[Lesson], stage
                     before["brief"] if before is not None else "",
                     lesson.by or by,
                     before["done_at"] if before is not None else None,
+                    lesson.weight if lesson.weight in WEIGHTS else "normal",
+                    before["chosen_at"] if before is not None else None,
                 ),
             ).lastrowid
             for i, (fid, first, last) in enumerate(parts):
@@ -1138,8 +1227,37 @@ def mark_done(conn: sqlite3.Connection, unit_id: int, done: bool = True) -> None
 
 
 def next_lesson(conn: sqlite3.Connection, course_id: int) -> sqlite3.Row | None:
+    """The next lesson to study: minor lessons only once the student opened them (分轻重)."""
     row: sqlite3.Row | None = conn.execute(
-        "SELECT * FROM learning_unit WHERE course_id = ? AND done_at IS NULL ORDER BY position, id LIMIT 1",
+        "SELECT * FROM learning_unit WHERE course_id = ? AND done_at IS NULL "
+        "AND (weight != 'minor' OR chosen_at IS NOT NULL) ORDER BY position, id LIMIT 1",
         (course_id,),
     ).fetchone()
     return row
+
+
+def unread_pages(conn: sqlite3.Connection, unit_id: int) -> int:
+    """Pages of a lesson still to be read: its brief and questions wait for them."""
+    from linja.selfcourse import scanread
+
+    course = conn.execute(
+        "SELECT c.dir FROM course c JOIN learning_unit u ON u.course_id = c.id WHERE u.id = ?", (unit_id,)
+    ).fetchone()
+    if course is None:
+        return 0
+    cdir = Path(course["dir"])
+    left = 0
+    for p in conn.execute(
+        "SELECT p.*, f.content_hash FROM unit_part p JOIN course_file f ON f.id = p.course_file_id "
+        "WHERE p.unit_id = ? AND p.page_from IS NOT NULL",
+        (unit_id,),
+    ):
+        st = scanread.state(cdir, int(p["course_file_id"]))
+        if st.get("hash") != p["content_hash"]:
+            continue
+        read = {int(n) for n in st.get("read") or []}
+        failed = {int(n) for n in st.get("failed") or {}}
+        pics = {int(n) for n in st.get("pictures") or []}
+        span = range(int(p["page_from"]), int(p["page_to"] or p["page_from"]) + 1)
+        left += sum(1 for n in span if n in pics and n not in read and (n not in failed or scanread.will_retry(st)))
+    return left

@@ -251,6 +251,24 @@ def _material(conn: sqlite3.Connection, course: sqlite3.Row, items: list[Any]) -
     return out
 
 
+# A lesson's weight for the course's goal (REQUIREMENTS §4.15 分轻重): what the Coach is told, and
+# the importance its points get at least / at most.
+WEIGHT_FOCUS = {
+    "core": "This lesson is central to the student's goal: cover its points thoroughly.",
+    "minor": "This lesson is optional for the student's goal: only its main points.",
+}
+WEIGHT_IMPORTANCE = {"core": (2, 3), "normal": (1, 3), "minor": (1, 1)}
+
+
+def weighted(importance: Any, weight: str) -> int:
+    lo, hi = WEIGHT_IMPORTANCE.get(weight, (1, 3))
+    try:
+        value = int(importance)
+    except (TypeError, ValueError):
+        value = 2
+    return max(lo, min(hi, value))
+
+
 def _lesson_pieces(conn: sqlite3.Connection, cdir: Path, f: sqlite3.Row) -> list[_Piece]:
     """The pages of a file in the lessons cut from it (REQUIREMENTS §4.15), in lesson order: the
     next ``lessons.ahead`` lessons not prepared yet, so a whole book is not done in one go."""
@@ -264,7 +282,7 @@ def _lesson_pieces(conn: sqlite3.Connection, cdir: Path, f: sqlite3.Row) -> list
         int(r[0])
         for r in conn.execute(
             "SELECT id FROM learning_unit WHERE course_id = ? AND planned_by IN ('coach', 'cut') AND learned = 0 "
-            "ORDER BY position, id LIMIT ?",
+            "AND (weight != 'minor' OR chosen_at IS NOT NULL) ORDER BY position, id LIMIT ?",
             (course_id, int(params.get(conn, "lessons.ahead")) if own else -1),
         )
     }
@@ -277,18 +295,19 @@ def _lesson_pieces(conn: sqlite3.Connection, cdir: Path, f: sqlite3.Row) -> list
         return []
     out = [_Piece("", "", fid=int(f["id"]))]  # a marker: this file is in lessons (dropped below)
     for p in conn.execute(
-        "SELECT p.page_from, p.page_to, u.id AS unit, u.title, u.position FROM unit_part p "
+        "SELECT p.page_from, p.page_to, u.id AS unit, u.title, u.position, u.weight FROM unit_part p "
         "JOIN learning_unit u ON u.id = p.unit_id WHERE p.course_file_id = ? AND p.page_from IS NOT NULL "
         "AND u.planned_by IN ('coach', 'cut') ORDER BY u.position, p.position",
         (f["id"],),
     ):
-        if int(p["unit"]) not in ahead:
-            continue
+        if int(p["unit"]) not in ahead or lessons.unread_pages(conn, int(p["unit"])):
+            continue  # pages still being read: prepared once all of them are
         text = lessons.page_text(cdir, int(f["id"]), int(p["page_from"]), int(p["page_to"])).strip()
         if text:
             title = f"{p['title']} ({f['title']}, p. {p['page_from']}-{p['page_to']})"
             order = _CATEGORY_ORDER.get(f["category"], len(CATEGORIES))
-            out.append(_Piece(title, text, fid=int(f["id"]), order=order, unit=int(p["unit"])))
+            focus = WEIGHT_FOCUS.get(str(p["weight"]), "")
+            out.append(_Piece(title, text, fid=int(f["id"]), focus=focus, order=order, unit=int(p["unit"])))
     return out
 
 
@@ -588,6 +607,9 @@ def run_batch(
                         continue  # one lecture must not take the whole batch
                     per_file[fid] += 1
                 source = pt["source"] if origin == "course" else f"{chunk[0].title} · {pt['source']}"
+                if lesson is not None:
+                    w = conn.execute("SELECT weight FROM learning_unit WHERE id = ?", (lesson,)).fetchone()
+                    pt = pt | {"importance": weighted(pt.get("importance"), str(w[0]) if w else "normal")}
                 touched[_upsert_point(conn, course_id, batch_id, pt | {"source": source}, fid, origin)] = None
             added = 0
             lesson_now = next((p.unit for p in chunk if p.unit is not None), None)

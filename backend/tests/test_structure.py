@@ -227,11 +227,11 @@ def test_a_book_still_being_read_is_cut_as_far_as_it_is_read(conn: sqlite3.Conne
     asked = Coach(survey=lambda _: {"files": []}, lessons_for=lambda _: {})
     lessons.plan(conn, cid, asked, "English", asked=True)
     assert asked.prompts, "the student asked: the Coach cuts what is read so far"
-    assert how["waiting"] == [{"title": "scan.pdf", "pages": 10}]
+    assert how["waiting"] == [{"title": "scan.pdf", "pages": 10, "whole": False}]
     last = conn.execute("SELECT MAX(page_to) FROM unit_part WHERE course_file_id = ?", (fid,)).fetchone()[0]
     assert last == 30, "pages not read yet are not cut"
     shown = self_service.details(conn, cid)["lessons"]["how"]
-    assert shown["waiting"] == [{"title": "scan.pdf", "pages": 10}]
+    assert shown["waiting"] == [{"title": "scan.pdf", "pages": 10, "whole": False}]
     scanread._save_state(cdir, fid, state | {"read": list(range(1, 39)), "failed": {"39": "x", "40": "x"},
                                              "finished": True, "stopped": "part_failed",
                                              "tried_with": scans.method()})  # fmt: skip
@@ -256,7 +256,7 @@ def test_pages_that_failed_the_old_way_are_still_to_be_read(conn: sqlite3.Connec
         scanread._save_state(cdir, fid, st)
         coach = Coach()  # would fail if asked
         how = lessons.plan(conn, cid, coach, "English")
-        assert coach.prompts == [] and how["waiting"] == [{"title": "scan.pdf", "pages": 10}]
+        assert coach.prompts == [] and how["waiting"] == [{"title": "scan.pdf", "pages": 10, "whole": False}]
 
 
 def test_nothing_read_yet_cuts_nothing_and_says_so(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -264,4 +264,4 @@ def test_nothing_read_yet_cuts_nothing_and_says_so(conn: sqlite3.Connection, tmp
     text_pdf(mats / "scan.pdf", [""] * 20)
     scan(conn, cid)
     how = lessons.plan(conn, cid, None, "English")
-    assert (how["lessons"], how["waiting"]) == (0, [{"title": "scan.pdf", "pages": 20}])
+    assert (how["lessons"], how["waiting"]) == (0, [{"title": "scan.pdf", "pages": 20, "whole": False}])
