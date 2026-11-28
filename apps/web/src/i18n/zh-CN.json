@@ -1555,5 +1555,9 @@
   "self.index.sep": "；",
   "self.index.study.minutes": "每节 {n} 分钟",
   "self.index.study.max": "最多 {n} 节",
-  "self.index.study.questions": "每节 {n} 道题"
+  "self.index.study.questions": "每节 {n} 道题",
+  "outline.label": "本页目录",
+  "outline.hide": "收起目录",
+  "outline.show": "展开目录",
+  "outline.codex": "ChatGPT（Codex）"
 }

@@ -1,3 +1,4 @@
+import { MARKED, Outlined } from "./components/Outline";
 import { HomePage } from "./pages/Home";
 import { PageGuard } from "./components/PageGuard";
 import { useEffect, useState } from "react";
@@ -108,7 +109,9 @@ export function App() {
     return (
       <main className="content">
         <LangSwitch />
-        <WelcomePage onDone={() => setOnboarded(true)} />
+        <Outlined of={MARKED}>
+          <WelcomePage onDone={() => setOnboarded(true)} />
+        </Outlined>
       </main>
     );
 

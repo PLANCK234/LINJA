@@ -41,7 +41,7 @@ export function CodexCard({ b, onReady }: { b: BackendInfo; onReady: () => void 
   };
 
   return (
-    <div className="card stack stack-tight">
+    <div className="card stack stack-tight" data-outline={t("outline.codex")}>
       <div className="card-row">
         <strong>Codex</strong>
         <span className={b.logged_in ? "status status-done" : "attention"}>

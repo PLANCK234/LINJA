@@ -1,3 +1,4 @@
+import { Outlined } from "../components/Outline";
 import { CheckUp } from "../components/CheckUp";
 import { LearningRules } from "../components/LearningRules";
 import { useEffect, useState } from "react";
@@ -22,7 +23,7 @@ export function SettingsPage() {
   const { data, error, authError, reload } = useData(api.settings, []);
   if (!data) return <Feedback error={error} authError={authError} />;
   return (
-    <div>
+    <Outlined>
       <h1>{t("settings.title")}</h1>
       <p className="muted mono small">{t("settings.workspace", { path: data.workspace })}</p>
       <TermSection s={data} reload={reload} />
@@ -36,7 +37,7 @@ export function SettingsPage() {
       <CanvasSection s={data} reload={reload} />
       <GeneralSection s={data} reload={reload} />
       <UpdateSection auto={data.updates.auto} onAuto={() => void api.updateSettings({ "updates.auto": !data.updates.auto }).then(reload)} />
-    </div>
+    </Outlined>
   );
 }
 
@@ -694,7 +695,7 @@ export function ApiRow({ b, reload }: { b: BackendInfo; reload: () => void }) {
       .catch(fail);
   };
   return (
-    <div className="row api-row">
+    <div className="row api-row" data-outline={t(`ai.kind.${b.name}`)}>
       <div className="row-main">
         <button type="button" className="api-head" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className={`api-logo api-${b.name}`} aria-hidden="true">

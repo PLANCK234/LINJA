@@ -1555,5 +1555,9 @@
   "self.index.sep": "; ",
   "self.index.study.minutes": "{n} min a lesson",
   "self.index.study.max": "at most {n} lessons",
-  "self.index.study.questions": "{n} questions a lesson"
+  "self.index.study.questions": "{n} questions a lesson",
+  "outline.label": "On this page",
+  "outline.hide": "Hide the outline",
+  "outline.show": "Show the outline",
+  "outline.codex": "ChatGPT (Codex)"
 }
