@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import time
@@ -50,7 +51,47 @@ TOOL_CACHE_DIRS = (
     "node_modules",
     ".mypy_cache",
     ".ruff_cache",
+    # Names a Solver gave its own (2026-11-28: 59009 files in a version); is_tool_dir finds the rest.
+    "_venv",
+    "_uv_cache",
+    "_deps",
+    "_python",
 )
+TOOL_MARKERS = ("pyvenv.cfg", "CACHEDIR.TAG")
+
+
+def is_tool_dir(path: Path) -> bool:
+    """A folder a tool made to run the work, not part of it: a virtual environment or package cache
+    (they mark themselves), installed packages, a downloaded Python."""
+    if path.name.startswith("cpython-") or path.name == "site-packages":
+        return True
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return False
+    return any(m in names for m in TOOL_MARKERS) or any(n.endswith(".dist-info") for n in names)
+
+
+def ignore_tools(folder: str, names: list[str]) -> set[str]:
+    """For copytree: tool caches by name, and folders that are tools by what they hold."""
+    out = set(shutil.ignore_patterns(*TOOL_CACHE_DIRS)(folder, names))
+    return out | {
+        n for n in names if n not in out and os.path.isdir(os.path.join(folder, n)) and is_tool_dir(Path(folder, n))
+    }
+
+
+def drop_tool_dirs(vdir: Path) -> int:
+    """Remove the tool caches an AI version was once archived with. Returns how many folders went."""
+    gone = 0
+    for folder, dirs, _files in os.walk(vdir):
+        drop = ignore_tools(folder, dirs)
+        for name in sorted(drop):
+            shutil.rmtree(Path(folder, name), onerror=paths._clear_readonly_and_retry)
+            gone += 1
+        dirs[:] = [d for d in dirs if d not in drop]
+    return gone
+
+
 DELIVERABLE_BUDGET_CHARS = 30_000
 # REQUIREMENTS §4.5 AI 使用声明 (owner, 2026-11-28): the Solver works on, but writes no statement and
 # packages nothing to hand in until the student has given theirs.
@@ -1057,7 +1098,7 @@ class Orchestrator:
                 vdir,
                 work / "out",
                 adir / ".linja" / "history" / f"{stamp}-run{run_id}-r{round_no}",
-                shutil.ignore_patterns(*TOOL_CACHE_DIRS),
+                ignore_tools,
             )
             paths.make_read_only(vdir)
             self.conn.execute(
@@ -1066,7 +1107,7 @@ class Orchestrator:
             )
         elif any((work / "out").iterdir()):
             version, vdir = paths.next_version_dir(adir, "ai")
-            shutil.copytree(work / "out", vdir, ignore=shutil.ignore_patterns(*TOOL_CACHE_DIRS))
+            shutil.copytree(work / "out", vdir, ignore=ignore_tools)
             paths.make_read_only(vdir)  # REQUIREMENTS §4.9.1: edited only by LINJA's next round
             self.conn.execute(
                 "INSERT INTO artifact (assignment_id, run_id, origin, version, path, manifest_json, created_at) "

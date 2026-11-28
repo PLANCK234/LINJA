@@ -113,6 +113,17 @@ def test_safe_filename(raw: str, expected: str) -> None:
     assert paths.safe_filename(raw) == expected
 
 
+def test_a_title_with_dots_is_not_cut_at_a_space() -> None:
+    """2026-11-28: "14 3.4.4 MPI_Allreduce 与数据分发" became "14 3.4.4 MPI_Allreduce " (Windows drops the
+    trailing space, and writing into the folder failed)."""
+    name = paths.safe_filename("14 3.4.4 MPI_Allreduce 与数据分发", 90)
+    assert name == "14 3.4.4 MPI_Allreduce 与数据分发"
+    cut = paths.safe_filename("1.2 " + "word " * 40, 30)
+    assert len(cut) <= 30 and not cut.endswith((" ", "."))
+    assert paths.safe_filename("report.final.PDF") == "report.final.PDF"
+    assert paths.safe_filename("x" * 200 + ".ipynb", 40).endswith(".ipynb")
+
+
 def test_slug_keeps_cjk_and_is_safe() -> None:
     assert paths.slug("In-Class Test – Week 03") == "In-Class-Test-Week-03"
     assert paths.slug("实验 1：图像滤波") == "实验-1-图像滤波"

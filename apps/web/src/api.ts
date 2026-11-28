@@ -911,6 +911,7 @@ const EVENT_TYPES = [
   "course_plan_asked",
   "lesson_brief",
   "lesson_chosen",
+  "version_cleaned",
   "lesson_done",
   "lessons_planned",
   "material_collected",

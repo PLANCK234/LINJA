@@ -22,17 +22,21 @@ _ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WIN_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
 
 
+_EXTENSION = re.compile(r"[A-Za-z0-9_-]{1,16}")
+
+
 def safe_filename(name: str, max_len: int = 120) -> str:
     name = _ILLEGAL.sub("_", name).strip().rstrip(". ")
     if not name:
         name = "file"
     stem, dot, ext = name.rpartition(".")
-    if not dot or not stem:
+    # Only something like an extension is one: "3.4.4 MPI_Allreduce 与数据分发" is a title with dots,
+    # and cutting its "extension" left a trailing space Windows drops (2026-11-28).
+    if not dot or not stem or not _EXTENSION.fullmatch(ext):
         stem, ext = name, ""
     if stem.upper() in _WIN_RESERVED:
         stem = f"_{stem}"
-    ext = ext[:16]
-    stem = stem[: max_len - len(ext) - 1] if ext else stem[:max_len]
+    stem = (stem[: max_len - len(ext) - 1] if ext else stem[:max_len]).rstrip(". ") or "file"
     return f"{stem}.{ext}" if ext else stem
 
 

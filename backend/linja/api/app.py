@@ -15,6 +15,7 @@ import asyncio
 import hmac
 import json
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -240,6 +241,8 @@ def create_app(
         if run_workers:
             executor.start()
             scheduler.start()
+            # Housekeeping that may take a minute on a big folder: never in the way of the first page.
+            threading.Thread(target=services.clean_versions, args=(ctx,), name="linja-clean", daemon=True).start()
         yield
         if run_workers:
             scheduler.stop()

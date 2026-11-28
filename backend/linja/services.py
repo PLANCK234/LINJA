@@ -3720,6 +3720,53 @@ def set_file_category(conn: sqlite3.Connection, file_id: int, category: str) -> 
 # ------------------------------------------------- the prompt compiler (ARCHITECTURE 9.1)
 
 
+def clean_versions(ctx: Context) -> int:
+    """AI versions archived with a tool's caches (a venv, a uv cache, installed packages; found
+    2026-11-28 with 59009 files in one version) lose them, once, when the backend starts. The
+    student's own versions are never touched (AGENTS.md rule 10). Returns how many were cleaned."""
+    from linja.roles.orchestrator import drop_tool_dirs, manifest_of
+
+    conn = ctx.connect()
+    cleaned = 0
+    try:
+        for r in conn.execute(
+            "SELECT ar.id, ar.path, a.dir FROM artifact ar JOIN assignment a ON a.id = ar.assignment_id "
+            "WHERE ar.origin = 'ai'"
+        ).fetchall():
+            vdir = Path(r["path"])
+            if not vdir.is_dir() or not vdir.resolve().is_relative_to(Path(r["dir"]).resolve()):
+                continue
+            try:
+                gone = drop_tool_dirs(vdir)
+            except OSError:
+                log.exception("could not clean the version %s", vdir)
+                continue
+            if gone:
+                conn.execute(
+                    "UPDATE artifact SET manifest_json = ? WHERE id = ?", (json.dumps(manifest_of(vdir)), r["id"])
+                )
+                db.record_event(conn, "version_cleaned", "artifact", int(r["id"]), folders=gone)
+                cleaned += 1
+    finally:
+        conn.close()
+    return cleaned
+
+
+def _lay_out_lessons(conn: sqlite3.Connection, course_id: int) -> None:
+    """A course of one's own shows its lessons as folders (课程/, REQUIREMENTS §4.15 整理好的视图): laid out
+    again whenever they are cut again (2026-11-28: a recut while a book was read left the view of an old
+    cut of 4 lessons beside 32 in LINJA)."""
+    from linja.selfcourse import view
+
+    row = conn.execute("SELECT source FROM course WHERE id = ?", (course_id,)).fetchone()
+    if row is None or row["source"] != "self":
+        return
+    try:
+        view.rebuild(conn, course_id)
+    except OSError:  # the lessons stand; the folders follow on the next look at the course
+        log.exception("could not lay out the lessons of course %s", course_id)
+
+
 def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force: bool = False) -> None:
     """Before the Coach learns a course: its subject, its material in study order, and
     descriptions of its labs. Each step falls back to rules when the model fails."""
@@ -3751,7 +3798,8 @@ def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force
                 coach = ctx.backend(cfg, "coach")
             except Exception:  # noqa: BLE001 - no model: the rules cut the lessons
                 coach = None
-        lessons.cut_if_changed(conn, course_id, coach, language_name(default_language()))
+        if lessons.cut_if_changed(conn, course_id, coach, language_name(default_language())):
+            _lay_out_lessons(conn, course_id)
     try:
         compiler.write_lab_briefs(conn, course_id, ctx.backend(cfg, "coach"), language_name(default_language()))
     except Exception as err:  # noqa: BLE001 - descriptions are extra; the batch goes on

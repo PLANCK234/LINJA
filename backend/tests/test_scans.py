@@ -409,3 +409,21 @@ def test_the_student_asking_for_the_coach_is_not_held_back_by_the_background_all
     _held_back(monkeypatch)
     self_service.replan(ctx, conn, cid)
     assert plans[-1] == (True, True)
+
+
+def test_the_lesson_folders_follow_every_cut(ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-11-28: the 课程 folder still showed an old cut of 4 lessons while LINJA had 32."""
+    from linja import services
+    from tests.test_selfcourse import WORDS, text_pdf
+
+    conn, cid, mats, _ = _text_course(ctx, monkeypatch)
+    root = folders(conn.execute("SELECT * FROM course WHERE id = ?", (cid,)).fetchone())["view"]
+
+    def shown() -> int:
+        return sum(1 for p in root.rglob("*") if p.is_dir() and p.parent != root)
+
+    text_pdf(mats / "two.pdf", [WORDS] * 120)
+    scan(conn, cid)
+    services.prepare_course(ctx, conn, cid)
+    units = conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (cid,)).fetchone()[0]
+    assert units > 2 and shown() == units, "one folder per lesson, as LINJA has them now"
