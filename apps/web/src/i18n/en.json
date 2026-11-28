@@ -1538,5 +1538,22 @@
   "chat.mode.cancel": "Cancel",
   "chat.mode.queued": "Sent. The Solver starts now; Main reports here.",
   "rules.key.lessons.max": "Most lessons in a course of your own",
-  "self.how.condensed": "The material is worth more than {most} lessons: about {hours} h that matter less for your goal were left out (listed under skipped; the material is still in its folder)."
+  "self.how.condensed": "The material is worth more than {most} lessons: about {hours} h that matter less for your goal were left out (listed under skipped; the material is still in its folder).",
+  "self.index.title": "What the material holds",
+  "self.index.hint": "Tick what you want to learn; only that is cut into lessons, read and questioned. Choose how deep each part goes.",
+  "self.index.pages": "p. {from}–{to}",
+  "self.index.whole": "the whole file",
+  "self.index.minutes": "about {n} min",
+  "self.index.depthLabel": "How deep",
+  "self.index.depth.deep": "In detail",
+  "self.index.depth.normal": "Normal",
+  "self.index.depth.light": "Main line only",
+  "self.index.apply": "Cut what is ticked",
+  "self.index.applying": "Cutting…",
+  "self.index.talk": "Or just tell the Coach in the plan conversation.",
+  "self.index.study": "This course's requirements: {items}",
+  "self.index.sep": "; ",
+  "self.index.study.minutes": "{n} min a lesson",
+  "self.index.study.max": "at most {n} lessons",
+  "self.index.study.questions": "{n} questions a lesson"
 }

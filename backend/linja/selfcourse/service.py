@@ -55,8 +55,14 @@ def details(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
         "SELECT COUNT(*), SUM(done_at IS NOT NULL) FROM learning_unit WHERE course_id = ?", (course_id,)
     ).fetchone()
     out["lessons"] = {"count": n, "done": done or 0, "how": lessons.last_plan(conn, course_id)}
+    from linja.selfcourse import scope
+
+    out["index"] = scope.index(conn, course_id)  # 资料目录, with what is in the scope
+    out["study"] = scope.settings(conn, course_id)
     # What is being done for this course right now: looking at the folder, planning, collecting.
-    out["busy"] = sorted(w for w in ("refresh", "plan", "collect", "scan") if f"{w}:{course_id}" in services._BUSY)
+    out["busy"] = sorted(
+        w for w in ("refresh", "plan", "collect", "scan", "scope") if f"{w}:{course_id}" in services._BUSY
+    )
     from linja.selfcourse import scanread
 
     reading = {r["id"]: r for r in scanread.progress(conn, course_id)}
@@ -279,12 +285,53 @@ def plan_say(ctx: services.Context, conn: sqlite3.Connection, course_id: int, te
             )
             return
         found = (answer["plan"].get("materials") or {}).get("find") or []
-        if answer["done"] and found and cfg.learning.collect:
+        # Collected once, when the plan is first made: later turns of the talk do not search again.
+        if answer["done"] and answer["first"] and found and cfg.learning.collect:
             topic = "; ".join(f"{x.get('what', '')} ({x.get('search', '')})" for x in found[:8])
             _collect(ctx, c, course_id, topic, answer["plan"].get("goal", ""))
+        if answer["scope"] or answer["recut"]:
+            _cut_scope(ctx, c, course_id, everything=answer["recut"])
 
     services._once(ctx, f"plan:{course_id}", work)
     return plan.state(conn, course_id) | {"waiting": True}
+
+
+def _cut_scope(ctx: services.Context, conn: sqlite3.Connection, course_id: int, everything: bool = False) -> None:
+    """Cut what the scope now holds (only its new or changed parts unless ``everything``), lay the
+    lessons out and prepare them. The student asked: only a pause or the day's limit holds it back."""
+    from linja import usage
+    from linja.learning import batches
+
+    cfg = ctx.load_config()
+    coach = None
+    if usage.blocked(conn, cfg, "ask", "coach") is None:
+        try:
+            coach = ctx.backend(cfg, "coach")
+        except Exception as err:  # noqa: BLE001 - no model: the rules cut, said in the cut's notes
+            log.info("no Coach for the lessons: %s", err)
+    lessons.plan(conn, course_id, coach, _language(), asked=everything)
+    view.rebuild(conn, course_id)
+    read_scans(ctx, conn, course_id)  # pages of the new parts are read when they are scans
+    if cfg.learning.auto:
+        ids = [int(r[0]) for r in conn.execute("SELECT id FROM course_file WHERE course_id = ?", (course_id,))]
+        batches.request(conn, course_id, "materials_changed", ids)
+
+
+def set_scope(
+    ctx: services.Context, conn: sqlite3.Connection, course_id: int, parts: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The student ticked chapters in the index (REQUIREMENTS §4.15): the scope is theirs; what is
+    new in it is cut in the background."""
+    from linja.selfcourse import scope
+
+    _own(conn, course_id)
+    chosen = [
+        scope.Part(int(p["file_id"]), int(p.get("from") or 0), int(p.get("to") or 0), str(p.get("depth") or "normal"))
+        for p in parts
+    ]
+    problems = scope.replace(conn, course_id, chosen, "user")
+    services._once(ctx, f"scope:{course_id}", lambda c: _cut_scope(ctx, c, course_id))
+    return details(conn, course_id) | {"problems": problems}
 
 
 def collect_now(ctx: services.Context, conn: sqlite3.Connection, course_id: int, topic: str, details: str = "") -> None:

@@ -60,8 +60,14 @@ Translator (translates ahead of time) and the Solver (helps with Canvas assignme
   in (PDF, PPTX, DOCX, Markdown, code, photos). LINJA looks every few minutes; "Sort it now | 现在整理" looks
   at once. Scanned pages show the AI's reading progress next to the file; if it stopped, the reason and
   "Read again | 重新识别" are there.
-- Plan: "Plan with the Coach | 和 Coach 一起定计划": the Coach asks a few questions (goal, what is known,
-  time), then plans. Lessons can be cut again: "Cut into lessons again | 重新拆课".
+- What to learn: LINJA first makes an index of the material ("What the material holds | 资料目录" on the course
+  page: chapters, pages, rough time, what each covers) and cuts only the first chapter so the student can start.
+  The student picks the rest: tick chapters there and choose "In detail | 重点细讲", "Normal | 正常" or "Main line
+  only | 只讲要点", then "Cut what is ticked | 按勾选整理"; or say it to the Coach in "Plan with the Coach | 和 Coach
+  一起定计划" ("focus on chapter 3", "25-minute lessons", "at most 10 lessons", "more code exercises"). These
+  requirements belong to that course; the numbers LINJA uses otherwise are only defaults. Only what is chosen is
+  cut, read and questioned; lessons already there stay. "Cut into lessons again | 重新拆课" cuts everything
+  chosen again.
 - Web material: say "collect material for <course>" (or "帮我找<课程>的资料"); the Searcher saves what it finds.
 - Skip a topic: say "I already know <topic>" in the course; it is listed under skipped points and can be
   restored.

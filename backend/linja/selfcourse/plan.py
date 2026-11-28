@@ -30,13 +30,51 @@ _ITEM = {
     "required": ["what", "search", "why"],
     "properties": {"what": {"type": "string"}, "search": {"type": "string"}, "why": {"type": "string"}},
 }
+# What the student wants learned and how (REQUIREMENTS §4.15 学什么拆什么): parts of the index, and the
+# course's own requirements; "change" false leaves each as it is.
+_SCOPE: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["change", "parts"],
+    "properties": {
+        "change": {"type": "boolean"},
+        "parts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["file", "from", "to", "depth"],
+                "properties": {
+                    "file": {"type": "string"},
+                    "from": {"type": "integer"},
+                    "to": {"type": "integer"},
+                    "depth": {"type": "string", "enum": ["deep", "normal", "light"]},
+                },
+            },
+        },
+    },
+}
+_SETTINGS: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["change", "lesson_minutes", "max_lessons", "questions_per_lesson", "notes"],
+    "properties": {
+        "change": {"type": "boolean"},
+        "lesson_minutes": {"type": "integer"},
+        "max_lessons": {"type": "integer"},
+        "questions_per_lesson": {"type": "integer"},
+        "notes": {"type": "string"},
+    },
+}
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["done", "reply", "plan"],
+    "required": ["done", "reply", "plan", "scope", "settings"],
     "properties": {
         "done": {"type": "boolean"},
         "reply": {"type": "string"},
+        "scope": _SCOPE,
+        "settings": _SETTINGS,
         "plan": {
             "type": "object",
             "additionalProperties": False,
@@ -110,10 +148,15 @@ def say(conn: sqlite3.Connection, course_id: int, text: str, coach: ChatBackend,
     talk = list(now["talk"])
     if text.strip():
         talk.append({"who": "user", "text": text.strip()[:2000]})
-    rounds = sum(1 for x in talk if x["who"] == "coach")
+    rounds = sum(1 for x in talk if x["who"] == "coach" and x.get("kind") != "opening")  # the index is no question
+    from linja.selfcourse import scope
+
+    study = scope.settings(conn, course_id)
     sections = [
         ("Course", f"name: {course['name']}\ngoal given: {course['goal'] or '(none)'}"),
         ("Material in the folder", _folder_facts(conn, course)),
+        ("Index of the material (what is in the scope is cut into lessons)", scope.describe(conn, course_id)),
+        ("The course's requirements now (0: the default)", json.dumps(study, ensure_ascii=False)),
     ]
     _, block = data_block(sections)
     lines = "\n\n".join(f"{'Student' if x['who'] == 'user' else 'Coach'}: {x['text']}" for x in talk[-12:])
@@ -127,12 +170,44 @@ def say(conn: sqlite3.Connection, course_id: int, text: str, coach: ChatBackend,
     reply = str(data.get("reply") or "").strip()
     plan = data.get("plan") if isinstance(data.get("plan"), dict) else {}
     done = bool(data.get("done")) or rounds >= MAX_ROUNDS
+    changed = _wishes(conn, course_id, data)
+    if changed["problems"]:
+        reply += "\n\n" + t("self.scope.problems", items="; ".join(changed["problems"][:5]))
     talk.append({"who": "coach", "text": reply[:3000]})
+    first = now["status"] != "planned"
     _save(conn, course_id, "planned" if done else "asking", plan, talk)
     if done:
         apply(conn, course_id, plan)
     record_event(conn, "course_planned" if done else "course_plan_asked", "course", course_id)
-    return {"done": done, "reply": reply, "plan": plan, "talk": talk}
+    return {"done": done, "reply": reply, "plan": plan, "talk": talk, "first": first, **changed}
+
+
+def _wishes(conn: sqlite3.Connection, course_id: int, data: dict[str, Any]) -> dict[str, Any]:
+    """What the student asked for, through the Coach: the scope and the course's requirements, checked
+    by the program (files and pages of this course, numbers in range). Says whether the lessons must be
+    cut again: "scope" (only what changed) or "all" (a new lesson length)."""
+    from linja.selfcourse import scope
+
+    out: dict[str, Any] = {"scope": False, "recut": False, "problems": []}
+    s = data.get("scope") or {}
+    if s.get("change"):
+        parts = []
+        for x in s.get("parts") or []:
+            key = str(x.get("file") or "")
+            if not key.startswith("f") or not key[1:].isdigit():
+                out["problems"].append(f"no file {key}")
+                continue
+            parts.append(scope.Part(int(key[1:]), int(x.get("from") or 0), int(x.get("to") or 0), str(x.get("depth"))))
+        out["problems"] += scope.replace(conn, course_id, parts, "user")
+        out["scope"] = True
+    w = data.get("settings") or {}
+    if w.get("change"):
+        before = scope.settings(conn, course_id)
+        now, trouble = scope.set_settings(conn, course_id, w)
+        out["problems"] += trouble
+        out["recut"] = now["lesson_minutes"] != before["lesson_minutes"]
+        out["scope"] = out["scope"] or now["max_lessons"] != before["max_lessons"]
+    return out
 
 
 def apply(conn: sqlite3.Connection, course_id: int, plan: dict[str, Any]) -> None:

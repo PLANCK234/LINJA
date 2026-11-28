@@ -344,11 +344,12 @@ SCHEMA: dict[str, Any] = {
                         "items": {
                             "type": "object",
                             "additionalProperties": False,
-                            "required": ["level", "title", "page"],
+                            "required": ["level", "title", "page", "about"],
                             "properties": {
                                 "level": {"type": "integer"},
                                 "title": {"type": "string"},
                                 "page": {"type": "integer"},
+                                "about": {"type": "string"},
                             },
                         },
                     },
@@ -475,6 +476,7 @@ def survey(
                             "level": int(e.get("level") or 1),
                             "title": str(e.get("title") or ""),
                             "page": int(e.get("page") or 0),
+                            "about": str(e.get("about") or "")[:300],
                         }
                         for e in (item.get("entries") or [])[:400]
                     ],

@@ -273,5 +273,12 @@
   "todo.ai_statement": "Give your AI-use statement in the assignment's chat: the course requires one. Until then the work is not packaged (no zip) and cannot be handed in.",
   "todo.ai_statement_packed": "These archives were made before your statement and do not contain it; do not hand them in: {files}",
   "main.aiStatement.ask": "**This assignment requires an AI-use statement.** Please send me yours here; I will have the Solver put your words in exactly as you write them. Until you do, the work is not packaged (no zip): the statement has to come first.",
-  "main.aiStatement.sample": "A sample drafted for this assignment; change it to what is true for you, fill in the [brackets], and send it back:"
+  "main.aiStatement.sample": "A sample drafted for this assignment; change it to what is true for you, fill in the [brackets], and send it back:",
+  "self.opening.head": "I have looked through the material. Roughly, it covers:",
+  "self.opening.chapter": "- {title} (about {hours} h){about}",
+  "self.opening.about": ": {about}",
+  "self.opening.more": "- … and {n} more",
+  "self.opening.started": "So that you can start now, I have cut {titles} into lessons.",
+  "self.opening.ask": "What would you like to learn? Which parts should I teach in detail, and which only in outline? How long should a lesson be, and how many lessons at most? Tell me here, or tick chapters in the index on the course page.",
+  "self.scope.problems": "(Some of that could not be taken: {items})"
 }

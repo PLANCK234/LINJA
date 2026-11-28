@@ -13,7 +13,7 @@ from linja.backends import ChatResult
 from linja.selfcourse import create, folders, lessons, scan, scanread, structure
 from linja.selfcourse import service as self_service
 from linja.workspace import scans
-from tests.test_selfcourse import WORDS, text_pdf
+from tests.test_selfcourse import WORDS, everything, text_pdf
 
 
 class Coach:
@@ -159,9 +159,12 @@ CHAPTERS = [("Chapter 1 Threads", 1), ("Chapter 2 Memory", 101), ("Chapter 3 Mes
 def test_a_long_book_is_divided_into_stages_and_each_is_cut_on_its_own(
     conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
+    """The two-level cut a Canvas course's long material gets (a course of one's own is cut by its
+    scope, chapter by chapter: test_scope.py)."""
     cid, mats, _ = _course_with(conn, tmp_path, "Parallel")
     chapter_book(mats / "book.pdf", CHAPTERS, 300)
     scan(conn, cid)
+    conn.execute("UPDATE course SET source = 'canvas' WHERE id = ?", (cid,))
     fid = conn.execute("SELECT id FROM course_file WHERE course_id = ?", (cid,)).fetchone()[0]
 
     def survey(prompt: str) -> dict[str, Any]:
@@ -204,6 +207,7 @@ def test_without_the_coach_a_long_book_is_cut_by_its_chapters(conn: sqlite3.Conn
     cid, mats, _ = _course_with(conn, tmp_path, "Parallel")
     chapter_book(mats / "book.pdf", CHAPTERS, 300)
     scan(conn, cid)
+    everything(conn, cid)
     how = lessons.plan(conn, cid, None, "English")
     assert how["by"] == "cut" and how["files"][0]["source"] == "headings"
     units = conn.execute("SELECT * FROM learning_unit WHERE course_id = ? ORDER BY position", (cid,)).fetchall()
@@ -278,33 +282,32 @@ def test_a_course_of_ones_own_keeps_what_matters_most_in_at_most_its_lessons(
     scan(conn, cid)
     fid = conn.execute("SELECT id FROM course_file WHERE course_id = ?", (cid,)).fetchone()[0]
     params.set_value(conn, "lessons.max", 6, "user")  # 300 pages are about 15 lessons: condense to 6
-    share = {"Threads": 3, "Memory": 2, "Messages": 1}
+    everything(conn, cid)
 
     def survey(prompt: str) -> dict[str, Any]:
         return {"files": [{"file": f"f{fid}", "kind": "textbook", "pace": 1.0, "entries": [
             {"level": 1, "title": t, "page": p} for t, p in CHAPTERS]}]}  # fmt: skip
 
-    def stages(prompt: str) -> dict[str, Any]:
-        assert "At most 6 lessons" in prompt and "Condense" in prompt
-        return {"stages": [
-            {"title": t.split(" ", 2)[2], "lessons": share[t.split(" ", 2)[2]],
-             "parts": [{"file": f"f{fid}", "from": p, "to": p + 99}]} for t, p in CHAPTERS
-        ], "skip": []}  # fmt: skip
-
     def lessons_for(prompt: str) -> dict[str, Any]:
-        first, last = map(int, re.search(r"this part is pages (\d+)-(\d+)", prompt).groups())  # type: ignore[union-attr]
+        # One call may carry several chapters: the lessons are shared out, the rest of each is skipped.
+        windows = [tuple(map(int, w)) for w in re.findall(r"this part is pages (\d+)-(\d+)", prompt)]
         n = int(re.search(r"At most (\d+) lessons", prompt).group(1))  # type: ignore[union-attr]
-        keep = [{"title": f"Key topic from p. {a}", "stage": 1, "goals": ["a", "b"], "weight": "core",
-                 "parts": [{"file": f"f{fid}", "from": a, "to": a + 19}]} for a in range(first, first + 20 * n, 20)]  # fmt: skip
-        end = first + 20 * n
-        return {"stages": [], "lessons": keep,
-                "skip": [{"file": f"f{fid}", "from": end, "to": last, "why": "condensed: background"}]}  # fmt: skip
+        assert "Condense" in prompt
+        keep, skip = [], []
+        for i, (first, last) in enumerate(windows):
+            k = n // len(windows) + (1 if i < n % len(windows) else 0)
+            keep += [{"title": f"Key topic from p. {a}", "stage": 1, "goals": ["a", "b"], "weight": "core",
+                      "parts": [{"file": f"f{fid}", "from": a, "to": a + 19}]} for a in range(first, first + 20 * k, 20)]  # fmt: skip
+            skip.append({"file": f"f{fid}", "from": first + 20 * k, "to": last, "why": "condensed: background"})
+        return {"stages": [], "lessons": keep, "skip": skip}
 
-    how = lessons.plan(conn, cid, Coach(survey, stages, lessons_for), "English")
+    coach = Coach(survey, None, lessons_for)
+    how = lessons.plan(conn, cid, coach, "English")
     assert (how["lessons"], how["most"], how["problems"]) == (6, 6, [])
     assert how["condensed"] > 300, "what was left out is said"
+    assert len(coach.prompts) == 1 + 2, "the survey, then the chapters in two calls (no stage plan)"
     units = conn.execute("SELECT * FROM learning_unit WHERE course_id = ? ORDER BY position", (cid,)).fetchall()
-    assert [u["stage_title"] for u in units] == ["Threads"] * 3 + ["Memory"] * 2 + ["Messages"]
+    assert [u["stage_title"] for u in units] == [t for t, _ in CHAPTERS for _ in range(2)]
 
 
 def test_the_check_holds_the_lesson_count_and_what_a_condensed_cut_keeps() -> None:
@@ -333,8 +336,9 @@ def test_without_the_coach_lessons_are_joined_down_to_the_cap(conn: sqlite3.Conn
     chapter_book(mats / "book.pdf", CHAPTERS, 300)
     scan(conn, cid)
     params.set_value(conn, "lessons.max", 6, "user")
+    everything(conn, cid)
     how = lessons.plan(conn, cid, None, "English")
     units = conn.execute("SELECT * FROM learning_unit WHERE course_id = ?", (cid,)).fetchall()
-    assert len(units) == 6 and any("joined into 6" in p for p in how["problems"])
+    assert len(units) == 6 and any("joined into 2" in p for p in how["problems"])
     covered = conn.execute("SELECT MIN(page_from), MAX(page_to) FROM unit_part").fetchone()
     assert tuple(covered) == (1, 300), "the rules leave nothing out: they cannot tell what matters"

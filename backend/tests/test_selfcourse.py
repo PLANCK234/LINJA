@@ -52,6 +52,18 @@ def text_pdf(path: Path, pages: list[str], outline: list[tuple[str, int, int]] |
 WORDS = "threads share memory and a race happens when two of them write the same place " * 11  # ~ 900 chars
 
 
+def everything(conn: sqlite3.Connection, cid: int) -> None:
+    """The student chose to learn all of the course's material (REQUIREMENTS §4.15 学什么拆什么)."""
+    from linja.selfcourse import scope
+
+    course = conn.execute("SELECT dir FROM course WHERE id = ?", (cid,)).fetchone()
+    parts = []
+    for r in conn.execute("SELECT id FROM course_file WHERE course_id = ? AND path IS NOT NULL", (cid,)):
+        n = len(lessons.pages_of(Path(course["dir"]), int(r[0])))
+        parts.append(scope.Part(int(r[0]), 1 if n else 0, n))
+    assert scope.replace(conn, cid, parts, "user") == []
+
+
 class Coach:
     """A model that answers each call with the next prepared answer (or one function)."""
 
@@ -171,6 +183,7 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
         "skip": [{"file": f"f{fid}", "from": 1, "to": 2, "why": "contents"}],
     }
     coach = Coach({"files": []}, bad, good)  # the survey first: nothing to add to the bookmarks
+    everything(conn, cid)
     result = lessons.plan(conn, cid, coach, "English")
     assert (result["lessons"], result["by"], result["problems"]) == (7, "coach", [])
     assert result["skipped"] == [{"title": "book.pdf", "from": 1, "to": 2, "why": "contents"}]
@@ -192,7 +205,7 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
     assert result["weights"] == {"core": 1, "normal": 5, "minor": 1}
     assert "learn OpenMP" in coach.prompts[-1], "the goal goes with the material"
     too_many = {**good, "lessons": [x | {"weight": "minor"} for x in good["lessons"]]}  # type: ignore[attr-defined]
-    result = lessons.plan(conn, cid, Coach(too_many), "English")
+    result = lessons.plan(conn, cid, Coach(too_many), "English", asked=True)
     assert result["weights"]["minor"] == 0 and "more than half" in result["problems"][0]
 
 
@@ -251,6 +264,7 @@ def test_a_section_too_long_for_one_lesson_may_be_cut_between_its_pages() -> Non
 def test_without_a_good_answer_the_rules_cut_by_length(conn: sqlite3.Connection, book: tuple[int, Path]) -> None:
     cid, _ = book
     scan(conn, cid)
+    everything(conn, cid)
     lessons.plan(conn, cid, Coach({"stages": [], "lessons": [], "skip": []}), "English")
     units = conn.execute("SELECT * FROM learning_unit WHERE course_id = ? ORDER BY position", (cid,)).fetchall()
     assert {u["planned_by"] for u in units} == {"cut"}
@@ -283,6 +297,7 @@ def test_the_check_finds_gaps_overlaps_and_bad_pages() -> None:
 def test_a_book_is_learned_lesson_by_lesson_a_few_ahead(conn: sqlite3.Connection, book: tuple[int, Path]) -> None:
     cid, _ = book
     scan(conn, cid)
+    everything(conn, cid)
     lessons.plan(conn, cid, None, "English")
     params.set_value(conn, "lessons.ahead", 2, "user")
     course = conn.execute("SELECT * FROM course WHERE id = ?", (cid,)).fetchone()
@@ -484,6 +499,7 @@ def test_the_view_lays_out_lessons_with_links_and_keeps_the_students_pages(
 ) -> None:
     cid, mats = book
     scan(conn, cid)
+    everything(conn, cid)
     lessons.plan(conn, cid, None, "English")
     assert view.rebuild(conn, cid) >= 3
     course = conn.execute("SELECT * FROM course WHERE id = ?", (cid,)).fetchone()
@@ -521,6 +537,7 @@ def test_a_lesson_of_a_book_has_the_caps_of_one_deck(conn: sqlite3.Connection, b
 
     cid, _ = book
     scan(conn, cid)
+    everything(conn, cid)
     lessons.plan(conn, cid, None, "English")
     params.set_value(conn, "lessons.ahead", 1, "user")
     params.set_value(conn, "points.per_file", 4, "user")

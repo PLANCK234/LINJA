@@ -15,9 +15,9 @@ import pytest
 from linja import params
 from linja.backends import ChatResult
 from linja.learning import batches
-from linja.selfcourse import create, folders, lessons, scan, scanread, structure
+from linja.selfcourse import create, folders, lessons, plan, scan, scanread, structure
 from tests.test_scans import _scanned_pdf
-from tests.test_selfcourse import WORDS
+from tests.test_selfcourse import WORDS, everything
 
 PAGES = 100
 OFFSET = 10  # the book's page 1 is the file's page 11
@@ -130,7 +130,13 @@ def test_a_long_scan_is_read_contents_first_then_cut_whole_then_read_lesson_by_l
     how = lessons.last_plan(conn, cid)
     assert how is not None and how["files"][0]["whole"] and how["files"][0]["source"] == "contents"
     assert how["waiting"] == [{"title": "book.pdf", "pages": PAGES - 30, "whole": True}]
-    assert coach.cuts >= 1, "the whole book's cut may use the Coach, once"
+    assert coach.cuts >= 1, "the cut may use the Coach, once the structure holds"
+    span = conn.execute("SELECT MIN(page_from), MAX(page_to) FROM unit_part").fetchone()
+    assert tuple(span) == (11, 39), "only the first chapter, to start with (REQUIREMENTS §4.15 学什么拆什么)"
+    talk = plan.state(conn, cid)["talk"]
+    assert talk and talk[-1]["kind"] == "opening" and "Chapter 2 Memory" in talk[-1]["text"], "and the Coach asks"
+    everything(conn, cid)  # the student chose the whole book
+    lessons.plan(conn, cid, coach, "English")
     last = conn.execute("SELECT MAX(page_to) FROM unit_part").fetchone()[0]
     assert last == PAGES, "the whole book is in lessons before it is read"
 

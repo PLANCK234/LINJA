@@ -195,6 +195,17 @@ class SayBody(BaseModel):
     course_id: int | None = None
 
 
+class ScopePart(BaseModel):
+    file_id: int
+    from_: int = Field(0, alias="from")
+    to: int = 0
+    depth: Literal["deep", "normal", "light"] = "normal"
+
+
+class ScopeBody(BaseModel):
+    parts: list[ScopePart] = Field(max_length=500)
+
+
 class CollectBody(BaseModel):
     topic: str = Field(min_length=1, max_length=500)
     details: str = Field(default="", max_length=800)
@@ -313,6 +324,11 @@ def create_app(
     def self_replan(course_id: int, c: sqlite3.Connection = Conn) -> dict[str, bool]:
         _call(lambda: self_service.replan(ctx, c, course_id))
         return {"started": True}
+
+    @app.put("/api/self-courses/{course_id}/scope", dependencies=[Auth])
+    def self_scope(course_id: int, body: ScopeBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:
+        parts = [{"file_id": p.file_id, "from": p.from_, "to": p.to, "depth": p.depth} for p in body.parts]
+        return _call(lambda: self_service.set_scope(ctx, c, course_id, parts))  # type: ignore[no-any-return]
 
     @app.post("/api/self-courses/{course_id}/plan", dependencies=[Auth])
     def self_plan(course_id: int, body: ChatBody, c: sqlite3.Connection = Conn) -> dict[str, Any]:

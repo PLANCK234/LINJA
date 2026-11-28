@@ -893,6 +893,7 @@ def _ask_lessons(
     stage: str = "",
     before: list[str] | None = None,
     most: int | None = None,
+    wishes: str = "",
 ) -> tuple[list[Lesson], list[str], list[str], list[Skipped]]:
     sections = [("Course", f"{name}\nGoal: {goal}")]
     if stage:
@@ -904,6 +905,8 @@ def _ask_lessons(
     sections.append(("Material in study order", "\n\n".join(describe(m, heads=True) for m in mats)))
     if most is not None:
         sections.append(("Limit", _limit(mats, target, most)))
+    if wishes:
+        sections.append(("The student's wishes", wishes))
     _, block = data_block(sections)
     talk = f"{prompts.coach('lessons', language=language, minutes=str(target))}\n\n{block}\n"
     kept: dict[str, Any] = {}
@@ -984,8 +987,10 @@ def plan(
         # then once by the Coach, so a long scan does not cost the Coach's whole cut each time. A
         # book whose structure holds for its unread pages is cut whole now, once (gather).
         coach = None
-    target = int(params.get(conn, "lesson.minutes"))
     course = conn.execute("SELECT * FROM course WHERE id = ?", (course_id,)).fetchone()
+    if course["source"] == "self":
+        return _plan_own(conn, course, mats, waiting, coach, language, asked)
+    target = int(params.get(conn, "lesson.minutes"))
     if not mats:
         record_event(conn, "lessons_planned", "course", course_id, lessons=0, by="none", waiting=waiting)
         return {"lessons": 0, "by": "none", "problems": [], "waiting": waiting}
@@ -1089,6 +1094,280 @@ def plan(
         "problems": problems[:20],
     }
     record_event(conn, "lessons_planned", "course", course_id, **how)
+    return how
+
+
+# ------------------------------------------------------------------ a course of one's own, by its scope
+
+DEPTH_NOTES = {
+    "deep": "The student wants this taught in detail: every section, worked examples, nothing glossed over.",
+    "light": "The student wants only the main line of this: the key ideas, not every detail.",
+}
+
+
+def _record(conn: sqlite3.Connection, course_id: int, how: dict[str, Any]) -> dict[str, Any]:
+    conn.execute(
+        "INSERT INTO job_mark (key, fired_at) VALUES (?, ?) "
+        "ON CONFLICT (key) DO UPDATE SET fired_at = excluded.fired_at",
+        (f"lessons:{course_id}", signature(conn, course_id)),
+    )
+    record_event(conn, "lessons_planned", "course", course_id, **how)
+    return how
+
+
+def _unit_spans(conn: sqlite3.Connection, unit_id: int) -> list[tuple[int, int, int]]:
+    return [
+        (int(r[0]), int(r[1] or 0), int(r[2] or 0))
+        for r in conn.execute(
+            "SELECT course_file_id, page_from, page_to FROM unit_part WHERE unit_id = ? ORDER BY position", (unit_id,)
+        )
+    ]
+
+
+def _inside(span: tuple[int, int, int], row: sqlite3.Row) -> bool:
+    fid, a, b = span
+    return fid == row["course_file_id"] and (row["page_from"] == 0 or (row["page_from"] <= a and b <= row["page_to"]))
+
+
+def _meets(span: tuple[int, int, int], row: sqlite3.Row) -> bool:
+    fid, a, b = span
+    return fid == row["course_file_id"] and (row["page_from"] == 0 or not (b < row["page_from"] or a > row["page_to"]))
+
+
+def _drop_lessons(conn: sqlite3.Connection, course_id: int, rows: list[sqlite3.Row], fresh: list[sqlite3.Row]) -> int:
+    """Lessons left out of the scope, or over a part about to be cut again: removed when not studied
+    yet and not changed by the student (a finished lesson stays)."""
+    gone = 0
+    for u in conn.execute(
+        "SELECT id FROM learning_unit WHERE course_id = ? AND user_edited = 0 AND done_at IS NULL "
+        "AND planned_by IN ('coach', 'cut')",
+        (course_id,),
+    ).fetchall():
+        spans = _unit_spans(conn, int(u["id"]))
+        outside = any(not any(_inside(sp, r) for r in rows) for sp in spans)
+        again = any(_meets(sp, r) for sp in spans for r in fresh)
+        if outside or again:
+            conn.execute("DELETE FROM unit_part WHERE unit_id = ?", (u["id"],))
+            conn.execute("DELETE FROM learning_unit WHERE id = ?", (u["id"],))
+            gone += 1
+    return gone
+
+
+def _add_lessons(conn: sqlite3.Connection, course_id: int, new: list[tuple[Lesson, str]], order: dict[int, int]) -> int:
+    """New lessons go between the ones there by their place in the material; the order of those there
+    (the student may have changed it) is kept. Stages are numbered again by their first lesson."""
+    now = utcnow()
+
+    def key(fid: int, first: int) -> tuple[int, int]:
+        return (order.get(fid, 9999), first)
+
+    there = []
+    for u in conn.execute("SELECT id FROM learning_unit WHERE course_id = ? ORDER BY position, id", (course_id,)):
+        spans = _unit_spans(conn, int(u["id"]))
+        there.append(("old", int(u["id"]), key(spans[0][0], spans[0][1]) if spans else (9999, 0)))
+    placed: list[tuple[str, Any, tuple[int, int]]] = list(there)
+    for lesson, title in sorted(new, key=lambda x: key(x[0].parts[0][0], x[0].parts[0][1] or 0)):
+        k = key(lesson.parts[0][0], lesson.parts[0][1] or 0)
+        at = next((i for i, x in enumerate(placed) if x[0] == "old" and x[2] > k), len(placed))
+        placed.insert(at, ("new", (lesson, title), k))
+    made = 0
+    for position, (kind, item, _) in enumerate(placed, start=1):
+        if kind == "old":
+            conn.execute("UPDATE learning_unit SET position = ? WHERE id = ?", (position, item))
+            continue
+        lesson, title = item
+        uid = conn.execute(
+            "INSERT INTO learning_unit (course_id, title, position, user_edited, created_at, updated_at, minutes, "
+            "goals, stage, stage_title, brief, planned_by, done_at, weight, chosen_at) "
+            "VALUES (?, ?, ?, 0, ?, ?, ?, ?, 0, ?, '', ?, NULL, ?, NULL)",
+            (course_id, lesson.title, position, now, now, lesson.minutes, json.dumps(lesson.goals, ensure_ascii=False),
+             title, lesson.by or "cut", lesson.weight if lesson.weight in WEIGHTS else "normal"),
+        ).lastrowid  # fmt: skip
+        for i, (fid, first, last) in enumerate(lesson.parts):
+            conn.execute(
+                "INSERT INTO unit_part (unit_id, course_file_id, page_from, page_to, position) VALUES (?, ?, ?, ?, ?)",
+                (uid, fid, first, last, i),
+            )
+        made += 1
+    numbers: dict[str, int] = {}
+    for u in conn.execute(
+        "SELECT id, stage_title FROM learning_unit WHERE course_id = ? ORDER BY position", (course_id,)
+    ):
+        n = numbers.setdefault(str(u["stage_title"] or ""), len(numbers) + 1)
+        conn.execute("UPDATE learning_unit SET stage = ? WHERE id = ?", (n, u["id"]))
+    return made
+
+
+def _plan_own(
+    conn: sqlite3.Connection,
+    course: sqlite3.Row,
+    mats: list[Material],
+    waiting: list[dict[str, Any]],
+    coach: ChatBackend | None,
+    language: str,
+    asked: bool,
+) -> dict[str, Any]:
+    """A course of one's own (REQUIREMENTS §4.15 先有索引、学什么拆什么): only the parts of its scope not
+    cut yet are cut, by the course's own requirements; the lessons there stay. ``asked``: the student
+    asked for the whole scope to be cut again."""
+    from linja.selfcourse import scope
+
+    course_id = int(course["id"])
+    if not mats:
+        how = {"lessons": 0, "by": "none", "problems": [], "waiting": waiting}
+        record_event(conn, "lessons_planned", "course", course_id, **how)
+        return how
+    target = scope.lesson_minutes(conn, course_id)
+    most = scope.max_lessons(conn, course_id)
+    wishes = scope.settings(conn, course_id)["notes"]
+    started = scope.ensure(conn, course_id, mats, target)
+    if asked:
+        conn.execute("UPDATE course_scope SET cut_at = NULL WHERE course_id = ?", (course_id,))
+    rows = scope.rows(conn, course_id)
+    fresh = [r for r in rows if r["cut_at"] is None]
+    removed = _drop_lessons(conn, course_id, rows, fresh)
+    have = conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (course_id,)).fetchone()[0]
+    budget = max(0, most - have)
+    by_file = {m.file_id: m for m in mats}
+    plan_row = conn.execute("SELECT plan FROM course_plan WHERE course_id = ?", (course_id,)).fetchone()
+    goal = course["goal"] or (json.loads(plan_row["plan"]) if plan_row else {}).get("goal", "")
+
+    # The parts to cut now, each with its depth; a scan not read that far is cut as far as it is read.
+    pieces: list[tuple[sqlite3.Row, Material, bool]] = []
+    for r in fresh:
+        m = by_file.get(int(r["course_file_id"]))
+        if m is None:
+            continue
+        if not m.pages:
+            pieces.append((r, m, True))
+            continue
+        lo, hi = max(int(r["page_from"]), m.lo), min(int(r["page_to"]), m.hi)
+        if lo <= hi:
+            pieces.append((r, m.window(lo, hi), hi >= int(r["page_to"])))
+    problems: list[str] = []
+    skipped: list[Skipped] = []
+    new: list[tuple[Lesson, str]] = []
+    if pieces and budget <= 0:
+        problems.append(f"the course has {have} lessons, its limit is {most}: nothing more was cut")
+    elif pieces:
+
+        def length(depth: str) -> int:
+            return max(15, min(120, round(target * scope.DEPTH_MINUTES.get(depth, 1.0))))
+
+        def chapter_of(lesson: Lesson) -> str:
+            fid, first, _ = lesson.parts[0]
+            m = by_file.get(fid)
+            if m is None or not m.pages or not first:
+                return ""
+            return next((t for t, a, b in scope.chapters(m) if a <= first <= b), "")
+
+        # A part worth more than STAGED lessons is cut chapter by chapter (one call each); small
+        # neighbours of the same depth go together in one call.
+        items: list[tuple[str, Material]] = []
+        for r, part, _ in pieces:
+            depth = str(r["depth"])
+            split = scope.chapters(part) if part.pages and part.total > STAGED * length(depth) else []
+            items += [(depth, part.window(a, b)) for _, a, b in split] or [(depth, part)]
+        groups: list[tuple[str, list[Material]]] = []
+        for depth, part in items:
+            if (
+                groups
+                and groups[-1][0] == depth
+                and sum(x.total for x in groups[-1][1]) + part.total <= STAGED * length(depth)
+            ):
+                groups[-1][1].append(part)
+            else:
+                groups.append((depth, [part]))
+        need = sum(sum(x.total for x in parts) / length(depth) for depth, parts in groups)
+        for depth, parts in groups:
+            minutes = length(depth)
+            first = parts[0]
+            title = first.section_at(first.lo)[0] if first.pages else Path(first.title).stem
+            size = sum(x.total for x in parts)
+            share = max(1, round(budget * (size / minutes) / need)) if need > budget else None
+            note = "\n".join(x for x in (wishes, DEPTH_NOTES.get(depth, "")) if x)
+            got: list[Lesson] = []
+            names: list[str] = []
+            if coach is not None:
+                before = [x[0].title for x in new[-5:]]
+                got, trouble, names, gone = _ask_lessons(
+                    coach, course["name"], goal, [], parts, minutes, language, title, before, share, note
+                )
+                if trouble:
+                    problems += [f"{title}: {p}" for p in trouble]
+                    got = []
+                else:
+                    skipped += gone
+            if not got:
+                got = by_rules(parts, minutes)
+            if share is not None and len(got) > share:
+                problems.append(f"{title}: {len(got)} lessons joined into {share} (the rules cannot tell what matters)")
+                got = _join_to(got, share)
+            for x in got:
+                if x.by == "cut":
+                    x.weight = "normal"
+                if depth == "deep":
+                    x.weight = "core"
+            # The Coach's own stage names when it gave them, else the chapter the lesson begins in.
+            new += [
+                (x, names[x.stage - 1] if x.by != "cut" and 0 < x.stage <= len(names) else chapter_of(x) or title)
+                for x in got
+            ]
+        if len(new) > budget:
+            problems.append(f"{len(new)} new lessons were joined into {budget} to stay within {most}")
+            joined = _join_to([x for x, _ in new], budget)
+            titles = {id(x): t for x, t in new}
+            new = [(x, titles.get(id(x), "")) for x in joined]
+    minor = sum(x.minutes for x, _ in new if x.weight == "minor")
+    if new and minor > MOST_MINOR * (sum(x.minutes for x, _ in new) or 1):
+        problems.append("more than half of the new lessons were made optional: they are kept as normal")
+        for x, _ in new:
+            if x.weight == "minor":
+                x.weight = "normal"
+    order = {m.file_id: i for i, m in enumerate(mats)}
+    made = _add_lessons(conn, course_id, new, order)
+    for r, _, whole in pieces:
+        if whole and not (pieces and budget <= 0):
+            conn.execute("UPDATE course_scope SET cut_at = ? WHERE id = ?", (utcnow(), r["id"]))
+    total = conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (course_id,)).fetchone()[0]
+    left_out = sum(m.total for _, m, _ in pieces) - sum(x.minutes for x, _ in new)
+    by = "coach" if any(x.by != "cut" for x, _ in new) else ("cut" if new else "kept")
+    how = {
+        "lessons": total,
+        "new": made,
+        "removed": removed,
+        "by": by,
+        "minutes": round(
+            conn.execute(
+                "SELECT COALESCE(SUM(minutes), 0) FROM learning_unit WHERE course_id = ?", (course_id,)
+            ).fetchone()[0]
+        ),
+        "stages": conn.execute(
+            "SELECT COUNT(DISTINCT stage_title) FROM learning_unit WHERE course_id = ?", (course_id,)
+        ).fetchone()[0],
+        "weights": {w: sum(1 for x, _ in new if x.weight == w) for w in WEIGHTS},
+        "most": most,
+        "condensed": max(0, round(left_out)) if new and left_out > target else 0,
+        "scope": {"parts": len(rows), "started": started == "started"},
+        "files": [
+            {
+                "id": m.file_id,
+                "title": m.title,
+                "source": m.source,
+                "kind": m.kind,
+                "entries": len(m.outline),
+                "pages": m.pages,
+                "whole": any(w["title"] == m.title and w.get("whole") for w in waiting),
+            }
+            for m in mats
+        ],
+        "skipped": [{"title": s.title, "from": s.first, "to": s.last, "why": s.why} for s in skipped][:20],
+        "waiting": waiting,
+        "problems": problems[:20],
+    }
+    _record(conn, course_id, how)
+    if rows:  # the Coach speaks once there is a start (not while the contents are still being looked for)
+        scope.say_opening(conn, course_id)
     return how
 
 

@@ -1538,5 +1538,22 @@
   "chat.mode.cancel": "取消",
   "chat.mode.queued": "已发送，Solver 现在开始，Main 会在这里汇报。",
   "rules.key.lessons.max": "自学课程最多拆几节",
-  "self.how.condensed": "资料超过 {most} 节课的量：对你的目标不那么重要的约 {hours} 小时内容没拆进课（列在跳过的页里，资料本身还在文件夹中）。"
+  "self.how.condensed": "资料超过 {most} 节课的量：对你的目标不那么重要的约 {hours} 小时内容没拆进课（列在跳过的页里，资料本身还在文件夹中）。",
+  "self.index.title": "资料目录",
+  "self.index.hint": "勾选想学的部分：只有勾选的会拆成课、识别和出题。每部分可以选讲多细。",
+  "self.index.pages": "第 {from}–{to} 页",
+  "self.index.whole": "整份",
+  "self.index.minutes": "约 {n} 分钟",
+  "self.index.depthLabel": "讲多细",
+  "self.index.depth.deep": "重点细讲",
+  "self.index.depth.normal": "正常",
+  "self.index.depth.light": "只讲要点",
+  "self.index.apply": "按勾选整理",
+  "self.index.applying": "正在整理……",
+  "self.index.talk": "也可以直接在和 Coach 的对话里说。",
+  "self.index.study": "这门课的要求：{items}",
+  "self.index.sep": "；",
+  "self.index.study.minutes": "每节 {n} 分钟",
+  "self.index.study.max": "最多 {n} 节",
+  "self.index.study.questions": "每节 {n} 道题"
 }

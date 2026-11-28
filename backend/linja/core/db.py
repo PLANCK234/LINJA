@@ -771,10 +771,28 @@ ALTER TABLE learning_unit ADD COLUMN weight TEXT NOT NULL DEFAULT 'normal';
 ALTER TABLE learning_unit ADD COLUMN chosen_at TEXT;
 """
 
+# REQUIREMENTS §4.15 先有索引、学什么拆什么 (owner, 2026-11-28): what of a course of one's own is to be
+# learned (cut_at: when that part was cut into lessons; NULL, not yet) and the course's own requirements.
+SCHEMA_V25 = """
+CREATE TABLE course_scope (
+    id INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES course(id),
+    course_file_id INTEGER NOT NULL REFERENCES course_file(id),
+    page_from INTEGER NOT NULL,
+    page_to INTEGER NOT NULL,
+    depth TEXT NOT NULL DEFAULT 'normal',
+    chosen_by TEXT NOT NULL,
+    cut_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX course_scope_course ON course_scope(course_id);
+ALTER TABLE course ADD COLUMN study_json TEXT NOT NULL DEFAULT '{}';
+"""
+
 MIGRATIONS: list[str] = [
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
     SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
-    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
+    SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24, SCHEMA_V25,
 ]  # fmt: skip
 
 

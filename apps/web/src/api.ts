@@ -300,8 +300,15 @@ export type SelfCourse = {
   scanned_at: string | null;
   plan: { status: "none" | "asking" | "planned" | "failed"; plan: Partial<CoursePlan>; talk: { who: "user" | "coach" | "error"; text: string }[]; waiting?: boolean };
   lessons: { count: number; done: number; how: LessonCut | null };
-  busy: ("refresh" | "plan" | "collect" | "scan")[];
+  busy: ("refresh" | "plan" | "collect" | "scan" | "scope")[];
+  /** 资料目录 (REQUIREMENTS §4.15 先有索引、学什么拆什么): what is in the scope is cut into lessons. */
+  index?: StudyFile[];
+  /** The course's own requirements; 0 or "" is the default. */
+  study?: { lesson_minutes: number; max_lessons: number; questions_per_lesson: number; notes: string };
 };
+export type Depth = "deep" | "normal" | "light";
+export type StudyChapter = { title: string; from: number; to: number; minutes: number; about: string; in_scope: boolean; depth: Depth };
+export type StudyFile = { file_id: number; title: string; pages: number; minutes: number; chapters: StudyChapter[] };
 export type ScanReading = { id: number; title: string; done: number; total: number; failed: number; finished: boolean; stopped: string; later?: number };
 /** How the lessons were last cut (event lessons_planned, ARCHITECTURE §7 拆课说明). */
 export type LessonCut = {
@@ -772,6 +779,8 @@ export const api = {
   selfScan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/scan`),
   selfReread: (id: number, fileId: number) => call<SelfCourse>("POST", `/api/self-courses/${id}/files/${fileId}/reread`),
   selfReplan: (id: number) => call<{ started: boolean }>("POST", `/api/self-courses/${id}/replan`),
+  selfScope: (id: number, parts: { file_id: number; from: number; to: number; depth: Depth }[]) =>
+    call<SelfCourse & { problems: string[] }>("PUT", `/api/self-courses/${id}/scope`, { parts }),
   selfPlan: (id: number, text: string) => call<SelfCourse["plan"]>("POST", `/api/self-courses/${id}/plan`, { text }),
   selfCollect: (id: number, topic: string, details = "") => call<{ started: boolean }>("POST", `/api/self-courses/${id}/collect`, { topic, details }),
   lessonsToday: () => call<TodayLesson[]>("GET", "/api/lessons/today"),
@@ -914,6 +923,8 @@ const EVENT_TYPES = [
   "course_plan_asked",
   "lesson_brief",
   "lesson_chosen",
+  "scope_changed",
+  "scope_started",
   "version_cleaned",
   "lesson_done",
   "lessons_planned",

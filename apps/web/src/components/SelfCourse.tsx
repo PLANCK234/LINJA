@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { api, type LessonCut, type Question, type SelfCourse, type SkipReason, type Unit } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type Depth, type LessonCut, type Question, type SelfCourse, type SkipReason, type StudyChapter, type StudyFile, type Unit } from "../api";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { openCourseWindow } from "./CourseList";
@@ -193,10 +193,12 @@ export function OwnCourse({ courseId, onLessons }: { courseId: number; onLessons
   const busy = (data?.busy.length ?? 0) > 0 || Boolean(data?.plan.waiting);
   // While something is being done for the course, look again now and then.
   useEffect(() => {
-    if (!busy && data?.plan.status !== "asking") return undefined;
+    // A reply is awaited only after the student spoke (the Coach's opening asks, but waits for nobody).
+    const awaiting = data?.plan.status === "asking" && data.plan.talk.at(-1)?.who === "user";
+    if (!busy && !awaiting) return undefined;
     const timer = window.setInterval(reload, 2500);
     return () => window.clearInterval(timer);
-  }, [busy, data?.plan.status, reload]);
+  }, [busy, data?.plan.status, data?.plan.talk, reload]);
   useEffect(() => {
     if (!data) return;
     if (lessons.current >= 0 && data.lessons.count !== lessons.current) onLessons();
@@ -251,6 +253,7 @@ export function OwnCourse({ courseId, onLessons }: { courseId: number; onLessons
             </div>
           )}
         </section>
+        <StudyIndex course={data} onChanged={reload} />
         <Collect course={data} onStarted={reload} />
         {data.asked.length > 0 && (
           <section className="card stack stack-tight">
@@ -520,6 +523,98 @@ export function TodayLessons() {
           </button>
         ))}
       </div>
+    </section>
+  );
+}
+
+/** 资料目录: what the material holds, what of it is learned and how deep (REQUIREMENTS §4.15 先有索引、
+ * 学什么拆什么). Ticks and the conversation with the Coach change the same scope. */
+function StudyIndex({ course, onChanged }: { course: SelfCourse; onChanged: () => void }) {
+  const files = course.index ?? [];
+  const key = (f: StudyFile, c: StudyChapter) => `${f.file_id}:${c.from}`;
+  const shown = useMemo(() => {
+    const out: Record<string, Depth | ""> = {};
+    for (const f of files) for (const c of f.chapters) out[key(f, c)] = c.in_scope ? c.depth : "";
+    return out;
+  }, [files]);
+  const [picked, setPicked] = useState<Record<string, Depth | "">>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    setPicked(shown);
+  }, [shown]);
+  if (files.length === 0) return null;
+  const changed = Object.keys(shown).some((k) => (picked[k] ?? "") !== shown[k]);
+  const busy = course.busy.includes("scope");
+  const apply = () => {
+    const parts = files.flatMap((f) =>
+      f.chapters.filter((c) => picked[key(f, c)]).map((c) => ({ file_id: f.file_id, from: c.from, to: c.to, depth: picked[key(f, c)] as Depth })),
+    );
+    void api.selfScope(course.id, parts).then(
+      (r) => {
+        setProblem(r.problems.length ? r.problems.join("; ") : null);
+        onChanged();
+      },
+      (e: unknown) => setProblem(errorText(e)),
+    );
+  };
+  const study = course.study;
+  const asked = study
+    ? [
+        study.lesson_minutes ? t("self.index.study.minutes", { n: study.lesson_minutes }) : "",
+        study.max_lessons ? t("self.index.study.max", { n: study.max_lessons }) : "",
+        study.questions_per_lesson ? t("self.index.study.questions", { n: study.questions_per_lesson }) : "",
+        study.notes,
+      ].filter(Boolean)
+    : [];
+  return (
+    <section className="card stack stack-tight study-index" aria-labelledby={`study-index-${course.id}`}>
+      <h2 id={`study-index-${course.id}`}>{t("self.index.title")}</h2>
+      <p className="muted small">{t("self.index.hint")}</p>
+      {files.map((f) => (
+        <div key={f.file_id} className="stack stack-tight">
+          <p className="small">{f.title}</p>
+          <ul className="study-chapters">
+            {f.chapters.map((c) => {
+              const k = key(f, c);
+              const depth = picked[k] ?? "";
+              return (
+                <li key={k} className={depth ? "is-picked" : ""}>
+                  <label className="study-pick">
+                    <input type="checkbox" checked={Boolean(depth)} onChange={(e) => setPicked({ ...picked, [k]: e.target.checked ? "normal" : "" })} />
+                    <span>
+                      <span>{c.title}</span>
+                      <span className="muted small">
+                        {" · "}
+                        {c.from ? t("self.index.pages", { from: c.from, to: c.to }) : t("self.index.whole")}
+                        {" · "}
+                        {t("self.index.minutes", { n: c.minutes })}
+                      </span>
+                      {c.about && <span className="muted small study-about">{c.about}</span>}
+                    </span>
+                  </label>
+                  {depth && (
+                    <select className="study-depth" value={depth} aria-label={t("self.index.depthLabel")} onChange={(e) => setPicked({ ...picked, [k]: e.target.value as Depth })}>
+                      {(["deep", "normal", "light"] as const).map((d) => (
+                        <option key={d} value={d}>
+                          {t(`self.index.depth.${d}`)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+      {asked.length > 0 && <p className="muted small">{t("self.index.study", { items: asked.join(t("self.index.sep")) })}</p>}
+      <div className="card-row">
+        <span className="muted small">{t("self.index.talk")}</span>
+        <button className="button button-primary" type="button" disabled={!changed || busy} onClick={apply}>
+          {busy ? t("self.index.applying") : t("self.index.apply")}
+        </button>
+      </div>
+      {problem && <p role="status" className="attention small">{problem}</p>}
     </section>
   );
 }

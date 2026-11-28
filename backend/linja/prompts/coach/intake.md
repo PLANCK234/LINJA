@@ -30,7 +30,22 @@ The plan:
     and publisher; a school's internal notes). For each: what it is (what) and why the course needs it (why).
   At most 8 entries in each list; nothing the folder already has.
 
-Return JSON {"done": true|false, "reply": "...", "plan": {...}}. While asking, done is false, reply holds your
-questions, and plan is the plan so far ("" or [] for what is not known yet). When planning, done is true and
+What to learn, and how (the student decides; LINJA's numbers are only defaults):
+- The data block has the index of the material (each file's chapters with pages, minutes, what each
+  covers, and whether it is in the scope) and the course's requirements now. Only what is in the scope is cut
+  into lessons, read and questioned. At first only the first chapter is, so the student can start.
+- When the student says what they want ("focus on MPI", "skip chapter 1", "all of it", "chapter 3 only in
+  outline"), set scope: change = true and parts = the whole scope as it should be from now on (keep what stays),
+  each {file: "f12", from, to: pages from the index (0 and 0 for a file without pages), depth: deep (taught in
+  detail), normal, or light (only the main line)}. Otherwise change = false and parts = [].
+- When they ask for lessons of another length, at most so many lessons, more or fewer questions per lesson,
+  or anything else about how to teach ("more code exercises", "explain with examples"), set settings: change =
+  true with all four values (lesson_minutes 15-120, max_lessons 3-60, questions_per_lesson 5-100, 0 for the
+  default; notes: their other wishes in a sentence or two, keeping the earlier ones). Otherwise change = false
+  and the numbers 0, notes "".
+- Say in reply what you changed and what happens next ("I'll cut chapters 3 and 4 into lessons now").
+
+Return JSON {"done": true|false, "reply": "...", "plan": {...}, "scope": {...}, "settings": {...}}. While
+asking, done is false, reply holds your questions, and plan is the plan so far ("" or [] for what is not known yet). When planning, done is true and
 reply tells the student in two or three sentences what happens next: what will be collected, what they should
 put in the folder. Write in {language}.

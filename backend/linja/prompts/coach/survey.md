@@ -23,7 +23,12 @@ For every file give:
   from the file's pages and checks them against the pages it reads. A title repeated at the top of many
   pages is a running head: its section begins at the first of them. Leave out what you cannot find (LINJA
   checks every entry against the page and drops the ones that do not match). For slides, give the title slides of parts if the deck has them, else nothing.
-  For a file with bookmarks, entries is [].
+  For a file with bookmarks, entries is [] unless you add what its chapters cover (below): then list its
+  chapters (level 1) with the bookmarks' titles and pages.
+- about: for each chapter (level 1), one short sentence in {language} of what it teaches, from its sections
+  in the contents or its first pages ("MPI 的基本概念、点对点通信和集合通信"); "" for sections. This is the
+  index the student chooses from, so say what is learned, not "this chapter introduces".
 
 Return JSON {"files": [{"file": "f12", "kind": "textbook", "pace": 1.0, "entries": [{"level": 1, "title":
-"第3章 用MPI进行分布式内存编程", "page": 37}]}]}, one item for every file listed.
+"第3章 用MPI进行分布式内存编程", "page": 37, "about": "MPI 的基本概念、点对点通信和集合通信"}]}]}, one item for every
+file listed.

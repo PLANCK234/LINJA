@@ -152,14 +152,31 @@ def recover_interrupted(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE learning_batch SET status = 'pending' WHERE status = 'running'")
 
 
-def caps(conn: sqlite3.Connection) -> tuple[int, int, int]:
+def caps(conn: sqlite3.Connection, course_id: int | None = None) -> tuple[int, int, int]:
     """Points per file, questions per file, questions per point: parameters Main and the student
-    may tune (linja/params.py); the constants above are their defaults."""
-    return (
-        int(params.get(conn, "points.per_file")),
-        int(params.get(conn, "questions.per_file")),
-        int(params.get(conn, "questions.per_point")),
-    )
+    may tune (linja/params.py); a course of one's own may have its own questions per lesson
+    (REQUIREMENTS §4.15, the course's requirements)."""
+    per_file = int(params.get(conn, "questions.per_file"))
+    if course_id is not None and _own(conn, course_id):
+        from linja.selfcourse import scope
+
+        per_file = scope.questions_per_lesson(conn, course_id)
+    return int(params.get(conn, "points.per_file")), per_file, int(params.get(conn, "questions.per_point"))
+
+
+def _own(conn: sqlite3.Connection, course_id: int) -> bool:
+    row = conn.execute("SELECT source FROM course WHERE id = ?", (course_id,)).fetchone()
+    return row is not None and row["source"] == "self"
+
+
+def wishes(conn: sqlite3.Connection, course_id: int) -> str:
+    """The student's own words on how to teach a course of their own, for the Coach's points and questions."""
+    if not _own(conn, course_id):
+        return ""
+    from linja.selfcourse import scope
+
+    notes = scope.settings(conn, course_id)["notes"]
+    return f"The student asks: {notes}" if notes else ""
 
 
 def lessons_in(conn: sqlite3.Connection, file_id: int) -> int:
@@ -553,7 +570,7 @@ def run_batch(
                     ).fetchone()
                     is None
                 ]
-        user_focus = str(batch["focus"] or "")
+        user_focus = "\n".join(x for x in (str(batch["focus"] or ""), wishes(conn, course_id)) if x)
         chunks = _chunks(material)
     except Exception as err:  # noqa: BLE001 - recorded on the batch; the executor keeps running
         chunks, scale, user_focus = [], 1.0, ""
@@ -566,7 +583,7 @@ def run_batch(
                 pieces_left[ref] = pieces_left.get(ref, 0) + 1
     try:
         per_file: dict[int, int] = {}
-        points_cap, per_file_cap, _ = caps(conn)
+        points_cap, per_file_cap, _ = caps(conn, course_id)
         # A lesson of a book has the caps of one deck (REQUIREMENTS §4.15): counted per lesson,
         # however many chunks its pages take.
         per_unit: dict[int, int] = {}
@@ -784,7 +801,7 @@ def _questions_for(
     )
     friction = practice.friction_points(conn)
     skipped = skipped_points(conn, course_id)
-    _, per_file_cap, per_point_cap = caps(conn)
+    _, per_file_cap, per_point_cap = caps(conn, course_id)
     used: set[str] = set()  # languages of the code questions written now
     added = 0
     for start in range(0, len(order), POINTS_PER_QUESTION_CALL):
@@ -935,7 +952,7 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
     files that are not slides, on points past a file's cap, and over the per-point cap. A question in the
     student's open mistake book stays; attempts and history are untouched. Returns how many."""
     keep_open = "NOT EXISTS (SELECT 1 FROM review_item ri WHERE ri.question_id = q.id AND ri.graduated = 0)"
-    points_cap, per_file_cap, per_point_cap = caps(conn)
+    points_cap, per_file_cap, per_point_cap = caps(conn, course_id)
     retired = conn.execute(
         "UPDATE question SET retired = 1 WHERE course_id = ? AND retired = 0 AND "
         + keep_open.replace("q.id", "question.id")
