@@ -130,7 +130,12 @@ def test_every_pet_has_a_persona_in_the_fixed_form() -> None:
         assert slot in task
 
 
-def test_a_chat_is_answered_in_the_pets_voice_from_the_facts(conn: sqlite3.Connection, tmp_path: Path) -> None:
+def test_a_chat_is_answered_in_the_pets_voice_from_the_facts(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Keep the seeded deadline in the same time window regardless of when CI runs.
+    original_facts = pet_talk.facts
+    monkeypatch.setattr(pet_talk, "facts", lambda conn, now=None: original_facts(conn, now=NOW))
     _seed_questions(conn, tmp_path)
     conn.execute(
         "INSERT INTO assignment (course_id, source, external_id, title, content_hash, state, dir, discovered_at, "
