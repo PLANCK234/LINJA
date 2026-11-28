@@ -299,10 +299,21 @@ export type SelfCourse = {
   asked: { id: number; body: string; done: boolean }[];
   scanned_at: string | null;
   plan: { status: "none" | "asking" | "planned" | "failed"; plan: Partial<CoursePlan>; talk: { who: "user" | "coach" | "error"; text: string }[]; waiting?: boolean };
-  lessons: { count: number; done: number };
+  lessons: { count: number; done: number; how: LessonCut | null };
   busy: ("refresh" | "plan" | "collect" | "scan")[];
 };
-export type ScanReading = { id: number; title: string; done: number; total: number; finished: boolean; stopped: string };
+export type ScanReading = { id: number; title: string; done: number; total: number; failed: number; finished: boolean; stopped: string };
+/** How the lessons were last cut (event lessons_planned, ARCHITECTURE §7 拆课说明). */
+export type LessonCut = {
+  lessons: number;
+  by: "coach" | "cut" | "none";
+  minutes?: number;
+  stages?: number;
+  files?: { title: string; source: "bookmarks" | "contents" | "headings" | "none"; kind: string; entries: number; pages: number }[];
+  skipped?: { title: string; from: number; to: number; why: string }[];
+  waiting?: { title: string; pages: number }[];
+  problems?: string[];
+};
 export type TodayLesson = {
   course_id: number;
   course: string;

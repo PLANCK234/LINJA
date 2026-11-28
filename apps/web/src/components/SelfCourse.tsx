@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Question, type SelfCourse, type SkipReason, type Unit } from "../api";
+import { api, type LessonCut, type Question, type SelfCourse, type SkipReason, type Unit } from "../api";
 import { localTime, t } from "../i18n";
 import { useData } from "../useData";
 import { openCourseWindow } from "./CourseList";
@@ -101,7 +101,7 @@ function FileReading({ file, scanning, onAgain }: { file: SelfCourse["files"][nu
   if (r.stopped) {
     return (
       <span className="file-reading">
-        <span className="attention small">{t(`self.read.stopped.${r.stopped}`)}</span>
+        <span className="attention small">{t(`self.read.stopped.${r.stopped}`, { done: r.done, total: r.total, failed: r.failed })}</span>
         {r.stopped !== "password" && r.stopped !== "damaged" && again(t("self.read.again"))}
       </span>
     );
@@ -123,6 +123,53 @@ function FileReading({ file, scanning, onAgain }: { file: SelfCourse["files"][nu
       </span>
       {again(t("self.read.again"))}
     </span>
+  );
+}
+
+/** How the lessons were cut, so a strange cut can be seen and questioned (REQUIREMENTS §4.15 拆成一节一节的课). */
+function LessonCutNote({ how }: { how: LessonCut }) {
+  const waiting = how.waiting ?? [];
+  if (how.lessons === 0) {
+    return (
+      <div className="stack stack-tight">
+        {waiting.length === 0 && <p className="muted small">{t("self.how.nothing")}</p>}
+        {waiting.map((w) => (
+          <p key={w.title} className="muted small">{t("self.how.waiting", { title: w.title, pages: w.pages })}</p>
+        ))}
+      </div>
+    );
+  }
+  const kind = (k: string) => t(`self.how.kind.${k}`);
+  return (
+    <details className="lesson-cut">
+      <summary className="muted small">
+        {t("self.how.title")}: {t("self.how.summary", { n: how.lessons, hours: Math.round((how.minutes ?? 0) / 6) / 10, stages: Math.max(1, how.stages ?? 1) })}
+      </summary>
+      <div className="stack stack-tight">
+        <p className="muted small">{t(how.by === "coach" ? "self.how.by.coach" : "self.how.by.cut")}</p>
+        {(how.files ?? []).filter((f) => f.pages > 0).map((f) => (
+          <p key={f.title} className="muted small">
+            {t(`self.how.source.${f.source}`, { title: f.title, kind: kind(f.kind), n: f.entries })}
+          </p>
+        ))}
+        {(how.skipped ?? []).map((s) => (
+          <p key={`${s.title}-${s.from}`} className="muted small">
+            {t("self.how.skipped", { title: s.title, from: s.from, to: s.to, why: s.why })}
+          </p>
+        ))}
+        {waiting.map((w) => (
+          <p key={w.title} className="attention small">{t("self.how.waiting", { title: w.title, pages: w.pages })}</p>
+        ))}
+        {(how.problems ?? []).length > 0 && (
+          <details>
+            <summary className="muted small">{t("self.how.problems", { n: (how.problems ?? []).length })}</summary>
+            <ul className="muted small">
+              {(how.problems ?? []).map((p, i) => <li key={i}>{p}</li>)}
+            </ul>
+          </details>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -183,6 +230,7 @@ export function OwnCourse({ courseId, onLessons }: { courseId: number; onLessons
             {t("self.lessons.count", { n: data.lessons.count, done: data.lessons.done })}
             {data.scanned_at ? ` · ${t("self.folder.scanned", { at: localTime(data.scanned_at) })}` : ""}
           </p>
+          {data.lessons.how && <LessonCutNote how={data.lessons.how} />}
           {data.lessons.count > 0 && (
             <div className="card-row">
               <button className="button" type="button" onClick={() => run(api.selfReplan(courseId))} title={t("self.lessons.replanHint")}>

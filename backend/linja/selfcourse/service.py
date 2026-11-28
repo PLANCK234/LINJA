@@ -54,7 +54,7 @@ def details(conn: sqlite3.Connection, course_id: int) -> dict[str, Any]:
     n, done = conn.execute(
         "SELECT COUNT(*), SUM(done_at IS NOT NULL) FROM learning_unit WHERE course_id = ?", (course_id,)
     ).fetchone()
-    out["lessons"] = {"count": n, "done": done or 0}
+    out["lessons"] = {"count": n, "done": done or 0, "how": lessons.last_plan(conn, course_id)}
     # What is being done for this course right now: looking at the folder, planning, collecting.
     out["busy"] = sorted(w for w in ("refresh", "plan", "collect", "scan") if f"{w}:{course_id}" in services._BUSY)
     from linja.selfcourse import scanread

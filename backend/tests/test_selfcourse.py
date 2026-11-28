@@ -123,6 +123,10 @@ def test_the_library_never_moves_the_students_files(conn: sqlite3.Connection, bo
 # ------------------------------------------------------------------ lessons
 
 
+def _goals(*g: str) -> list[str]:
+    return list(g) or ["say what it is", "use it once"]
+
+
 def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
     conn: sqlite3.Connection, book: tuple[int, Path]
 ) -> None:
@@ -131,7 +135,9 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
     fid = conn.execute("SELECT id FROM course_file WHERE title = 'book.pdf'").fetchone()[0]
     nid = conn.execute("SELECT id FROM course_file WHERE title = 'notes.md'").fetchone()[0]
     mats = lessons.materials(conn, cid)
-    assert "p. 33-62: 1.2 Locks" in lessons.describe(next(m for m in mats if m.file_id == fid))
+    book_m = next(m for m in mats if m.file_id == fid)
+    assert book_m.kind == "textbook" and book_m.source == "bookmarks"
+    assert "p. 33-62: 1.2 Locks (~60 min)" in lessons.describe(book_m), "a page of a book takes at least 2 minutes"
     bad = {
         "stages": ["Threads"],
         "lessons": [
@@ -139,33 +145,97 @@ def test_a_book_is_cut_into_lessons_the_coach_proposes_and_the_program_checks(
         ],
         "skip": [],
     }
+
+    def lesson(title: str, stage: int, first: int, last: int, file: int = fid) -> dict[str, Any]:
+        return {
+            "title": title,
+            "stage": stage,
+            "goals": _goals(),
+            "parts": [{"file": f"f{file}", "from": first, "to": last}],
+        }
+
     good = {
         "stages": ["Threads", "Memory"],
         "lessons": [
-            {
-                "title": "Races",
-                "stage": 1,
-                "goals": ["spot a race"],
-                "parts": [{"file": f"f{fid}", "from": 3, "to": 32}],
-            },
-            {"title": "Locks", "stage": 1, "goals": [], "parts": [{"file": f"f{fid}", "from": 33, "to": 62}]},
-            {"title": "Memory", "stage": 2, "goals": [], "parts": [{"file": f"f{fid}", "from": 63, "to": 92}]},
-            {"title": "Notes", "stage": 2, "goals": [], "parts": [{"file": f"f{nid}", "from": 0, "to": 0}]},
+            lesson("What a race is", 1, 3, 17),
+            lesson("Finding races", 1, 18, 32),
+            lesson("Locks", 1, 33, 47),
+            lesson("Deadlock", 1, 48, 62),
+            lesson("Caches", 2, 63, 77),
+            lesson("False sharing", 2, 78, 92),
+            lesson("Notes", 2, 0, 0, nid),
         ],
         "skip": [{"file": f"f{fid}", "from": 1, "to": 2, "why": "contents"}],
     }
-    coach = Coach(bad, good)
+    coach = Coach({"files": []}, bad, good)  # the survey first: nothing to add to the bookmarks
     result = lessons.plan(conn, cid, coach, "English")
-    assert result == {"lessons": 4, "by": "coach", "problems": []}
-    assert "split it" in coach.prompts[1], "the problems go back to the Coach once"
+    assert (result["lessons"], result["by"], result["problems"]) == (7, "coach", [])
+    assert result["skipped"] == [{"title": "book.pdf", "from": 1, "to": 2, "why": "contents"}]
+    assert result["files"][0] | {"title": ""} == {
+        "title": "", "source": "bookmarks", "kind": "textbook", "entries": 5, "pages": 92
+    }  # fmt: skip
+    assert "split it" in coach.prompts[-1] and "goals" in coach.prompts[-1], "the problems go back to the Coach"
     units = conn.execute("SELECT * FROM learning_unit WHERE course_id = ? ORDER BY position", (cid,)).fetchall()
-    assert [u["title"] for u in units] == ["Races", "Locks", "Memory", "Notes"]
-    assert [u["stage_title"] for u in units] == ["Threads", "Threads", "Memory", "Memory"]
-    assert all(25 <= u["minutes"] <= 40 for u in units[:3])
+    assert [u["title"] for u in units][:3] == ["What a race is", "Finding races", "Locks"]
+    assert [u["stage_title"] for u in units][3:5] == ["Threads", "Memory"]
+    assert all(24 <= u["minutes"] <= 56 for u in units[:6])
     assert lessons.planned(conn, cid)
+    assert lessons.last_plan(conn, cid)["lessons"] == 7  # type: ignore[index]
     from linja.learning import units as unit_mod
 
     assert unit_mod.apply_proposal(conn, cid) == 0, "the usual proposal leaves the lessons alone"
+
+
+def test_the_check_wants_section_starts_real_titles_goals_and_few_skipped_pages() -> None:
+    outline = [
+        (1, "1 Threads", 1),
+        (2, "1.1 Races", 1),
+        (2, "1.2 Locks", 11),
+        (1, "2 Memory", 21),
+        (2, "2.1 Caches", 21),
+    ]
+    outline += [(2, "2.2 Sharing", 31)]
+    m = lessons.Material("f1", 1, "Parallel.pdf", 40, [2.0] * 40, outline, "textbook", "bookmarks")
+
+    def answer(*cuts: tuple[str, int, int], goals: int = 2, skip: list[Any] | None = None) -> list[str]:
+        made = {
+            "stages": [],
+            "lessons": [
+                {
+                    "title": t,
+                    "stage": 1,
+                    "goals": ["g1", "g2", "g3"][:goals],
+                    "parts": [{"file": "f1", "from": a, "to": b}],
+                }
+                for t, a, b in cuts
+            ],
+            "skip": skip or [],
+        }
+        return lessons.check(made, [m], 20)[1]
+
+    assert answer(("Races", 1, 10), ("Locks", 11, 20), ("Caches", 21, 30), ("Sharing", 31, 40)) == []
+    mid = answer(("Races", 1, 14), ("Locks", 15, 20), ("Caches", 21, 30), ("Sharing", 31, 40))
+    assert any('starts on p. 15, inside the section "1.2 Locks"' in p for p in mid)
+    numbered = answer(("Parallel (1)", 1, 10), ("Parallel (2)", 11, 20), ("Caches", 21, 30), ("Sharing", 31, 40))
+    assert any("numbered pieces" in p for p in numbered)
+    twice = answer(("Races", 1, 10), ("Races", 11, 20), ("Caches", 21, 30), ("Sharing", 31, 40))
+    assert any("the same title" in p for p in twice)
+    named = answer(("Parallel", 1, 10), ("Locks", 11, 20), ("Caches", 21, 30), ("Sharing", 31, 40))
+    assert any("file's name" in p for p in named)
+    assert any("give 2 to 4 goals" in p for p in answer(("Races", 1, 10), ("Locks", 11, 20), ("Caches", 21, 30),
+                                                        ("Sharing", 31, 40), goals=1))  # fmt: skip
+    skipped = answer(("Races", 1, 10), ("Caches", 21, 30), skip=[{"file": "f1", "from": 11, "to": 20, "why": "x"},
+                     {"file": "f1", "from": 31, "to": 40, "why": "y"}])  # fmt: skip
+    assert any("skip only front matter" in p for p in skipped)
+
+
+def test_a_section_too_long_for_one_lesson_may_be_cut_between_its_pages() -> None:
+    m = lessons.Material("f1", 1, "b.pdf", 40, [2.0] * 40, [(1, "Everything", 1), (1, "End", 39)], "textbook")
+    cut = {"stages": [], "skip": [], "lessons": [
+        {"title": "First half", "stage": 1, "goals": _goals(), "parts": [{"file": "f1", "from": 1, "to": 19}]},
+        {"title": "Second half", "stage": 1, "goals": _goals(), "parts": [{"file": "f1", "from": 20, "to": 40}]},
+    ]}  # fmt: skip
+    assert lessons.check(cut, [m], 40)[1] == []
 
 
 def test_without_a_good_answer_the_rules_cut_by_length(conn: sqlite3.Connection, book: tuple[int, Path]) -> None:
@@ -180,7 +250,8 @@ def test_without_a_good_answer_the_rules_cut_by_length(conn: sqlite3.Connection,
     ).fetchall()
     covered = [n for a, b in parts for n in range(a, b + 1)]
     assert covered == list(range(1, 93)), "every page once"
-    assert all(u["minutes"] <= 60 for u in units)
+    assert all(u["minutes"] <= 56 for u in units)
+    assert not any("(" in u["title"] for u in units), "rule titles are sections or pages, not numbered pieces"
 
 
 def test_the_check_finds_gaps_overlaps_and_bad_pages() -> None:
@@ -421,7 +492,7 @@ def test_the_view_lays_out_lessons_with_links_and_keeps_the_students_pages(
 
 def test_api(client: TestClient, ctx: services.Context) -> None:
     made = client.post("/api/self-courses", headers=H, json={"name": "并行计算"}).json()
-    assert made["folders"]["materials"].endswith("资料") and made["lessons"] == {"count": 0, "done": 0}
+    assert made["folders"]["materials"].endswith("资料") and made["lessons"] == {"count": 0, "done": 0, "how": None}
     assert client.get(f"/api/self-courses/{made['id']}", headers=H).status_code == 200
     rules = client.get("/api/params", headers=H).json()
     assert any(p["key"] == "lesson.minutes" for p in rules["params"])

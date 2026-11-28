@@ -1,10 +1,16 @@
 """Cutting material into lessons (REQUIREMENTS §4.15 拆成一节一节的课, ARCHITECTURE §7).
 
-The Coach sees every file's outline (several levels), its pages and how long each part takes to
-study, and cuts the whole into lessons of about ``lesson.minutes`` (40 by default). The program
-checks the answer: files and pages exist, pages are neither used twice nor forgotten, lessons
-are of a sensible length. A bad answer goes back once with the problems listed; a second bad
-one, or no model, gives way to a cut by the outline and the page lengths.
+Four steps, the program checking each (2026-11-27: a 267-page scanned book had become four
+lessons, because nothing of it had been read and every page counted half a minute):
+
+1. Only pages with their text are cut; a scan still being read is cut up to its first unread page.
+2. The structure: bookmarks, the Coach's chapters checked against the pages, or headings
+   (structure.py).
+3. Minutes per page by the kind of material and its difficulty, within limits (structure.py).
+4. Material worth more than ``STAGED`` lessons is first divided into stages and then cut stage by
+   stage; less is cut at once. Every answer is checked (pages, coverage, length, section starts,
+   titles, goals); problems go back to the Coach twice, and what is still wrong is cut by rules
+   from the same structure and minutes.
 
 Pages: a PDF's pages, a PPTX's slides. Other files (Markdown, Word, code) are one piece each.
 Their text is cached per page in the course's working folder (``_course/pages/<file>.json``).
@@ -17,7 +23,7 @@ import logging
 import re
 import sqlite3
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,16 +32,12 @@ from linja.backends import ChatBackend
 from linja.core.db import record_event, utcnow
 from linja.library.sync import text_of
 from linja.packs.loader import data_block
+from linja.selfcourse import structure
 
 log = logging.getLogger(__name__)
 
 MAX_PAGES = 2000
 _CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
-# Study pace, reading with care: about 150 English words (900 letters) or 300 Chinese
-# characters a minute; the questions of a lesson come on top and are not counted here.
-LATIN_PER_MIN = 900
-CJK_PER_MIN = 300
-MIN_PAGE_MINUTES = 0.5  # a figure-only page still takes a moment
 
 
 # ------------------------------------------------------------------ pages
@@ -125,40 +127,15 @@ def page_text(cdir: Path, file_id: int, first: int, last: int) -> str:
 
 
 def minutes_for(text: str) -> float:
+    """Minutes for a piece that has no pages (Markdown, Word, code), from its words."""
     cjk = len(_CJK.findall(text))
     latin = len(text) - cjk
-    return cjk / CJK_PER_MIN + latin / LATIN_PER_MIN
-
-
-def page_minutes(pages: list[str]) -> list[float]:
-    return [max(MIN_PAGE_MINUTES, minutes_for(p)) for p in pages]
+    return cjk / structure.CJK_PER_MIN + latin / structure.OTHER_PER_MIN
 
 
 def outline(path: Path, depth: int = 3) -> list[tuple[int, str, int]]:
-    """A PDF's outline to ``depth`` levels: (level, title, first page), in page order."""
-    if path.suffix.lower() != ".pdf":
-        return []
-    out: list[tuple[int, str, int]] = []
-    try:
-        from pypdf import PdfReader
-
-        reader = PdfReader(str(path))
-
-        def walk(items: list[Any], level: int) -> None:
-            for item in items:
-                if isinstance(item, list):
-                    if level < depth:
-                        walk(item, level + 1)
-                    continue
-                try:
-                    out.append((level, str(item.title).strip(), reader.get_destination_page_number(item) + 1))
-                except Exception:  # noqa: BLE001, S112 - a broken entry is skipped
-                    continue
-
-        walk(list(reader.outline), 1)
-    except Exception:  # noqa: BLE001 - untrusted files
-        return []
-    return sorted(out, key=lambda e: (e[2], e[0]))
+    """A PDF's bookmarks to ``depth`` levels: (level, title, first page), in page order."""
+    return [(e.level, e.title, e.page) for e in structure.bookmarks(path, depth)]
 
 
 # ------------------------------------------------------------------ the material
@@ -166,31 +143,93 @@ def outline(path: Path, depth: int = 3) -> list[tuple[int, str, int]]:
 
 @dataclass
 class Material:
+    """A file, or the pages ``lo``..``hi`` of it, as the cut sees it."""
+
     key: str  # "f<id>"
     file_id: int
     title: str
     pages: int  # 0: one piece, not paged
     minutes: list[float]  # per page; one entry for a piece
-    outline: list[tuple[int, str, int]] = field(default_factory=list)
+    outline: list[tuple[int, str, int]] = field(default_factory=list)  # (level, title, first page)
+    kind: str = "other"
+    source: str = "none"  # where the outline came from (structure.Survey.source)
+    lo: int = 1
+    hi: int = 0  # 0: the last page
+    heads: list[str] = field(default_factory=list)  # the first words of each page
+
+    def __post_init__(self) -> None:
+        if self.pages and not self.hi:
+            self.hi = self.pages
 
     @property
     def total(self) -> float:
-        return sum(self.minutes)
+        if not self.pages:
+            return sum(self.minutes)
+        return self.span(self.lo, self.hi)
+
+    @property
+    def whole(self) -> bool:
+        return (self.lo, self.hi) == (1, self.pages)
 
     def span(self, first: int, last: int) -> float:
         if not self.pages:
-            return self.total
+            return sum(self.minutes)
         return sum(self.minutes[first - 1 : last])
 
+    def window(self, lo: int, hi: int) -> Material:
+        return replace(self, lo=lo, hi=hi)
 
-def materials(conn: sqlite3.Connection, course_id: int) -> list[Material]:
-    """What there is to cut, in Main's study order."""
+    def starts(self) -> list[int]:
+        """First pages of the sections inside this part."""
+        return sorted({p for _, _, p in self.outline if self.lo <= p <= self.hi})
+
+    def section_at(self, page: int) -> tuple[str, int, int]:
+        """The deepest section holding ``page``: its title, first and last page (within this part)."""
+        title, first, level = self.title, self.lo, 0
+        for lv, t, p in self.outline:
+            if self.lo <= p <= page and (p > first or lv >= level):
+                title, first, level = t, p, lv
+        nxt = next((p for p in self.starts() if p > page), self.hi + 1)
+        return title, first, nxt - 1
+
+
+def _reading(cdir: Path, row: sqlite3.Row, pages: list[str]) -> tuple[int, set[int], int]:
+    """How much of a file has its text: (pages ready from the start, pages that will not be read,
+    pages still waiting to be read)."""
+    from linja.selfcourse import scanread
+    from linja.workspace import scans
+
+    st = scanread.state(cdir, int(row["id"]))
+    if st.get("hash") != row["content_hash"]:
+        st = {}
+    pictures = [int(n) for n in st.get("pictures") or []]
+    if not pictures and scans.is_scan(pages) and Path(str(row["path"])).suffix.lower() == ".pdf":
+        pictures = scans.needs_reading(pages)  # a scan not started yet
+    read = {int(n) for n in st.get("read") or []}
+    failed = {int(n) for n in st.get("failed") or {}}
+    waiting = [n for n in pictures if n not in read and n not in failed]
+    # Reading that will not go on by itself (finished, or stopped for a reason the student has to
+    # change, no AI among them): those pages are cut by their length alone.
+    if st.get("finished") or st.get("stopped") in (scanread.FINAL | {"no_ai"}):
+        return len(pages), failed | set(waiting), 0
+    if waiting:
+        return min(waiting) - 1, failed, len(pages) - min(waiting) + 1
+    return len(pages), failed, 0
+
+
+def gather(
+    conn: sqlite3.Connection, course_id: int, coach: ChatBackend | None = None, language: str = "English"
+) -> tuple[list[Material], list[dict[str, Any]]]:
+    """What there is to cut, in Main's study order, and the files whose pages are still being read
+    ({"title", "pages"} waiting)."""
     course = conn.execute("SELECT * FROM course WHERE id = ?", (course_id,)).fetchone()
     cdir = Path(course["dir"])
-    out = []
+    order: list[tuple[sqlite3.Row, list[str], set[int]]] = []
+    paged: list[structure.Paged] = []
+    waiting: list[dict[str, Any]] = []
     for r in conn.execute(
         "SELECT * FROM course_file WHERE course_id = ? AND path IS NOT NULL AND category = 'slides' "
-        "AND text_chars > 0 ORDER BY COALESCE(learn_order, 9999), title, id",
+        "AND (text_chars > 0 OR lower(path) LIKE '%.pdf') ORDER BY COALESCE(learn_order, 9999), title, id",
         (course_id,),
     ):
         fid = int(r["id"])
@@ -199,33 +238,106 @@ def materials(conn: sqlite3.Connection, course_id: int) -> list[Material]:
             # A Canvas deck has no page cache yet (only folders of one's own are read page by page).
             cache_pages(cdir, fid, Path(r["path"]))
             pages = pages_of(cdir, fid)
-        if pages:
-            out.append(Material(f"f{fid}", fid, r["title"], len(pages), page_minutes(pages), outline(Path(r["path"]))))
-        else:
-            out.append(Material(f"f{fid}", fid, r["title"], 0, [max(1.0, minutes_for(text_of(cdir, fid)))]))
-    return out
+        if not pages:
+            if int(r["text_chars"] or 0) > 0:
+                order.append((r, [], set()))
+            continue
+        ready, unknown, left = _reading(cdir, r, pages)
+        if left:
+            waiting.append({"title": r["title"], "pages": left})
+        if ready:
+            order.append((r, pages, unknown))
+            paged.append(structure.Paged(f"f{fid}", fid, r["title"], Path(r["path"]), pages, ready))
+    surveys = structure.survey(cdir, paged, coach, str(course["name"]), language)
+    ready_of = {p.file_id: p.ready for p in paged}
+    out: list[Material] = []
+    for r, pages, unknown in order:
+        fid = int(r["id"])
+        if not pages:
+            out.append(
+                Material(f"f{fid}", fid, r["title"], 0, [max(1.0, minutes_for(text_of(cdir, fid)))], kind="notes")
+            )
+            continue
+        s = surveys[fid]
+        out.append(
+            Material(
+                f"f{fid}",
+                fid,
+                r["title"],
+                len(pages),
+                structure.page_minutes(pages, s.kind, s.pace, unknown),
+                [(e.level, e.title, e.page) for e in s.entries],
+                s.kind,
+                s.source,
+                1,
+                ready_of[fid],
+                [" ".join(p.split())[: structure.HEAD_CHARS] for p in pages],
+            )
+        )
+    return out, waiting
 
 
-def describe(m: Material) -> str:
-    """One file for the Coach: pages, minutes, and the outline with the minutes of each entry."""
+def materials(conn: sqlite3.Connection, course_id: int) -> list[Material]:
+    """What there is to cut, by the program's own judgement (no Coach)."""
+    return gather(conn, course_id)[0]
+
+
+HEADS_UP_TO = 160  # pages: a part this long shows the Coach the first words of every page
+
+
+def describe(m: Material, heads: bool = False, max_level: int | None = None) -> str:
+    """One file (or part of one) for the Coach: kind, pages, minutes, the sections with the minutes
+    of each, and the first words of each page when asked."""
     if not m.pages:
         return f"{m.key}: {m.title} (one piece, about {round(m.total)} min)"
-    lines = [f"{m.key}: {m.title} ({m.pages} pages, about {round(m.total)} min in all)"]
-    entries = m.outline[:400]
+    part = "" if m.whole else f"; this part is pages {m.lo}-{m.hi}"
+    lines = [f"{m.key}: {m.title} ({m.kind}, {m.pages} pages{part}, about {round(m.total)} min)"]
+    entries = [(lv, t, p) for lv, t, p in m.outline if m.lo <= p <= m.hi and (max_level is None or lv <= max_level)][
+        :400
+    ]
+    if entries and entries[0][2] > m.lo:
+        end = entries[0][2] - 1
+        lines.append(f"  - p. {m.lo}-{end}: (before the first section) (~{round(m.span(m.lo, end))} min)")
     for i, (level, title, page) in enumerate(entries):
-        nxt = next((p for lv, _, p in entries[i + 1 :] if lv <= level), m.pages + 1)
+        nxt = next((p for lv, _, p in entries[i + 1 :] if lv <= level), m.hi + 1)
         end = max(page, nxt - 1)
         lines.append(f"{'  ' * level}- p. {page}-{end}: {title[:120]} (~{round(m.span(page, end))} min)")
     if not entries:
-        # No outline: the pages in blocks of ten, so the Coach can still cut by length.
-        for start in range(1, m.pages + 1, 10):
-            end = min(m.pages, start + 9)
+        # No sections: the pages in blocks of ten, so the Coach can still cut by length.
+        for start in range(m.lo, m.hi + 1, 10):
+            end = min(m.hi, start + 9)
             lines.append(f"  - p. {start}-{end} (~{round(m.span(start, end))} min)")
+    if heads and m.heads and m.hi - m.lo < HEADS_UP_TO:
+        lines.append("  First words of each page:")
+        lines += [f"  [p. {n}] {m.heads[n - 1]}" for n in range(m.lo, m.hi + 1)]
     return "\n".join(lines)
 
 
 # ------------------------------------------------------------------ the Coach's cut
 
+_PARTS: dict[str, Any] = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["file", "from", "to"],
+        "properties": {"file": {"type": "string"}, "from": {"type": "integer"}, "to": {"type": "integer"}},
+    },
+}
+_SKIP: dict[str, Any] = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["file", "from", "to", "why"],
+        "properties": {
+            "file": {"type": "string"},
+            "from": {"type": "integer"},
+            "to": {"type": "integer"},
+            "why": {"type": "string"},
+        },
+    },
+}
 SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -242,36 +354,28 @@ SCHEMA: dict[str, Any] = {
                     "title": {"type": "string"},
                     "stage": {"type": "integer"},
                     "goals": {"type": "array", "items": {"type": "string"}},
-                    "parts": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "required": ["file", "from", "to"],
-                            "properties": {
-                                "file": {"type": "string"},
-                                "from": {"type": "integer"},
-                                "to": {"type": "integer"},
-                            },
-                        },
-                    },
+                    "parts": _PARTS,
                 },
             },
         },
-        "skip": {
+        "skip": _SKIP,
+    },
+}
+STAGE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["stages", "skip"],
+    "properties": {
+        "stages": {
             "type": "array",
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["file", "from", "to", "why"],
-                "properties": {
-                    "file": {"type": "string"},
-                    "from": {"type": "integer"},
-                    "to": {"type": "integer"},
-                    "why": {"type": "string"},
-                },
+                "required": ["title", "parts"],
+                "properties": {"title": {"type": "string"}, "parts": _PARTS},
             },
         },
+        "skip": _SKIP,
     },
 }
 
@@ -283,98 +387,250 @@ class Lesson:
     goals: list[str]
     parts: list[tuple[int, int | None, int | None]]  # file id, first, last page (None: the whole)
     minutes: int = 0
+    by: str = ""  # "coach" or "cut"; "" takes the cut's
 
 
-EDGE_SLACK = 2  # cover pages and blank pages at either end may go unmentioned
+@dataclass
+class Skipped:
+    title: str
+    first: int
+    last: int
+    why: str
 
 
-def check(answer: dict[str, Any], mats: list[Material], target: int) -> tuple[list[Lesson], list[str], list[str]]:
-    """The lessons in the answer, the problems with them, and the stage titles."""
-    by_key = {m.key: m for m in mats}
-    problems: list[str] = []
-    lessons: list[Lesson] = []
-    used: dict[str, list[tuple[int, int, int]]] = {}  # key -> (first, last, lesson index)
-    for i, raw in enumerate(answer.get("lessons") or []):
-        title = str(raw.get("title") or "").strip()[:160] or f"Lesson {i + 1}"
-        parts: list[tuple[int, int | None, int | None]] = []
-        minutes = 0.0
-        for p in raw.get("parts") or []:
-            m = by_key.get(str(p.get("file")))
-            if m is None:
-                problems.append(f'lesson {i + 1} "{title}": no file {p.get("file")}')
-                continue
-            if not m.pages:
-                parts.append((m.file_id, None, None))
-                minutes += m.total
-                used.setdefault(m.key, []).append((0, 0, i))
-                continue
-            first, last = int(p.get("from") or 0), int(p.get("to") or 0)
-            if not 1 <= first <= last <= m.pages:
-                problems.append(f'lesson {i + 1} "{title}": pages {first}-{last} are not in {m.key} (1-{m.pages})')
-                continue
-            parts.append((m.file_id, first, last))
-            minutes += m.span(first, last)
-            used.setdefault(m.key, []).append((first, last, i))
-        if not parts:
-            problems.append(f'lesson {i + 1} "{title}": no valid parts')
-            continue
-        lessons.append(
-            Lesson(
-                title,
-                max(1, int(raw.get("stage") or 1)),
-                [str(g).strip()[:200] for g in raw.get("goals") or [] if str(g).strip()][:6],
-                parts,
-                round(minutes),
-            )
-        )
-    for s in answer.get("skip") or []:
-        m = by_key.get(str(s.get("file")))
-        if m is None:
-            continue
-        if not m.pages:
-            used.setdefault(m.key, []).append((0, 0, -1))
-        else:
-            first, last = int(s.get("from") or 0), int(s.get("to") or 0)
-            if 1 <= first <= last <= m.pages:
-                used.setdefault(m.key, []).append((first, last, -1))
+EDGE_SLACK = 2  # cover pages and blank pages at either end of a file may go unmentioned
+SHORTEST, LONGEST = 0.6, 1.4  # of the target, for a lesson
+MOST_SKIPPED = 0.2  # of a file's pages in one part
+STAGED = 10  # lessons' worth of material above which stages are planned first
+SMALLEST_STAGE = 2  # lessons' worth; a smaller stage joins its neighbour
+TRIES = 3  # the Coach's first answer and two more with the problems listed
+GOALS = (2, 4)
+_NUMBERED = re.compile(
+    r"\s*(?:[（(]\s*(?:[一二三四五六七八九十百上中下]+|\d+)\s*[)）]"  # noqa: RUF001 - Chinese brackets
+    r"|[-–—:：·,，]?\s*(?:part|lesson|section|unit|piece)\s*\d+"  # noqa: RUF001
+    r"|[-–—:：·,，]?\s*第\s*[\d一二三四五六七八九十]+\s*(?:部分|节课|部|课))\s*$",  # noqa: RUF001
+    re.IGNORECASE,
+)
+
+
+def _windows(mats: list[Material]) -> dict[str, list[Material]]:
+    out: dict[str, list[Material]] = {}
     for m in mats:
-        spans = used.get(m.key, [])
+        out.setdefault(m.key, []).append(m)
+    return out
+
+
+def _within(windows: list[Material], first: int, last: int) -> Material | None:
+    return next((m for m in windows if m.lo <= first <= last <= m.hi), None)
+
+
+def _parts(
+    raw: list[Any], by_key: dict[str, list[Material]], where: str, problems: list[str]
+) -> list[tuple[Material, int | None, int | None]]:
+    out: list[tuple[Material, int | None, int | None]] = []
+    for p in raw or []:
+        windows = by_key.get(str(p.get("file")))
+        if not windows:
+            problems.append(f"{where}: no file {p.get('file')}")
+            continue
+        m = windows[0]
+        if not m.pages:
+            out.append((m, None, None))
+            continue
+        first, last = int(p.get("from") or 0), int(p.get("to") or 0)
+        w = _within(windows, first, last)
+        if w is None:
+            allowed = ", ".join(f"{x.lo}-{x.hi}" for x in windows)
+            problems.append(f"{where}: pages {first}-{last} are not in {m.key} (pages {allowed})")
+            continue
+        out.append((w, first, last))
+    return out
+
+
+def _coverage(
+    mats: list[Material], used: dict[tuple[str, int], list[tuple[int, int, int]]], problems: list[str]
+) -> None:
+    """Every page of every part in exactly one lesson or skipped; neighbours may share one page."""
+    for m in mats:
+        spans = used.get((m.key, m.lo), [])
         if not m.pages:
             if not spans:
                 problems.append(f"{m.key} ({m.title}) is in no lesson and not skipped")
             continue
-        count = [0] * (m.pages + 2)
-        owner: list[set[int]] = [set() for _ in range(m.pages + 2)]
+        count: dict[int, int] = {}
+        owner: dict[int, set[int]] = {}
         for first, last, idx in spans:
             for n in range(first, last + 1):
-                count[n] += 1
-                owner[n].add(idx)
-        missing = [n for n in range(1 + EDGE_SLACK, m.pages + 1 - EDGE_SLACK) if count[n] == 0]
+                count[n] = count.get(n, 0) + 1
+                owner.setdefault(n, set()).add(idx)
+        start = m.lo + (EDGE_SLACK if m.lo == 1 else 0)
+        end = m.hi - (EDGE_SLACK if m.hi == m.pages else 0)
+        missing = [n for n in range(start, end + 1) if not count.get(n)]
         if missing:
             problems.append(f"{m.key} ({m.title}): pages {_ranges(missing)} are in no lesson and not skipped")
-        # A page shared by two lessons in a row (a section ends mid-page) is fine; anything
-        # else in two lessons is not. A skipped page may also be in a lesson.
-        twice = []
+        twice: list[int] = []
         shared: dict[tuple[int, int], list[int]] = {}
-        for n in range(1, m.pages + 1):
-            mine = owner[n] - {-1}
+        for n in range(m.lo, m.hi + 1):
+            mine = owner.get(n, set()) - {-1}
             if len(mine) > 2 or (len(mine) == 2 and max(mine) - min(mine) != 1):
                 twice.append(n)
             elif len(mine) == 2:
                 shared.setdefault((min(mine), max(mine)), []).append(n)
         twice += [n for pages in shared.values() if len(pages) > 1 for n in pages]  # one boundary page at most
-        twice.sort()
         if twice:
-            problems.append(f"{m.key} ({m.title}): pages {_ranges(twice)} are in more than one lesson")
-    lo, hi = 0.5 * target, 1.6 * target
-    for i, lesson in enumerate(lessons):
-        whole_only = all(first is None for _, first, _ in lesson.parts)
-        if lesson.minutes > hi and not (whole_only and len(lesson.parts) == 1):
-            problems.append(f'lesson {i + 1} "{lesson.title}" takes about {lesson.minutes} min: split it')
-        elif lesson.minutes < lo and i < len(lessons) - 1 and not whole_only:
-            problems.append(f'lesson {i + 1} "{lesson.title}" takes only about {lesson.minutes} min: join it')
-    stages = [str(s).strip()[:120] for s in answer.get("stages") or [] if str(s).strip()]
+            problems.append(f"{m.key} ({m.title}): pages {_ranges(sorted(twice))} are in more than one lesson")
+        skipped = {n for n in range(m.lo, m.hi + 1) if owner.get(n) == {-1}}
+        size = m.hi - m.lo + 1
+        if size >= 10 and len(skipped) > MOST_SKIPPED * size:
+            problems.append(
+                f"{m.key} ({m.title}): {len(skipped)} of its {size} pages are skipped; skip only front matter, "
+                "contents, index, bibliography or a duplicate, and put the rest into lessons"
+            )
+
+
+def _skips(
+    raw: list[Any], by_key: dict[str, list[Material]], used: dict[tuple[str, int], list[tuple[int, int, int]]]
+) -> list[Skipped]:
+    out: list[Skipped] = []
+    for s in raw or []:
+        windows = by_key.get(str(s.get("file")))
+        if not windows:
+            continue
+        m = windows[0]
+        if not m.pages:
+            used.setdefault((m.key, m.lo), []).append((0, 0, -1))
+            out.append(Skipped(m.title, 0, 0, str(s.get("why") or "")[:200]))
+            continue
+        first, last = int(s.get("from") or 0), int(s.get("to") or 0)
+        w = _within(windows, first, last)
+        if w is not None:
+            used.setdefault((w.key, w.lo), []).append((first, last, -1))
+            out.append(Skipped(m.title, first, last, str(s.get("why") or "")[:200]))
+    return out
+
+
+def check(answer: dict[str, Any], mats: list[Material], target: int) -> tuple[list[Lesson], list[str], list[str]]:
+    """The lessons in the answer, the problems with them, and the stage titles."""
+    lessons, problems, stages, _ = _check(answer, mats, target)
     return lessons, problems, stages
+
+
+def _check(
+    answer: dict[str, Any], mats: list[Material], target: int
+) -> tuple[list[Lesson], list[str], list[str], list[Skipped]]:
+    by_key = _windows(mats)
+    problems: list[str] = []
+    made: list[tuple[Lesson, list[tuple[Material, int | None, int | None]]]] = []
+    used: dict[tuple[str, int], list[tuple[int, int, int]]] = {}
+    for i, raw in enumerate(answer.get("lessons") or []):
+        title = str(raw.get("title") or "").strip()[:160]
+        where = f'lesson {i + 1} "{title}"'
+        parts = _parts(raw.get("parts") or [], by_key, where, problems)
+        if not parts:
+            problems.append(f"{where}: no valid parts")
+            continue
+        for m, first, last in parts:
+            used.setdefault((m.key, m.lo), []).append((first or 0, last or 0, len(made)))
+        goals = [str(g).strip()[:200] for g in raw.get("goals") or [] if str(g).strip()]
+        lesson = Lesson(
+            title or f"Lesson {i + 1}",
+            max(1, int(raw.get("stage") or 1)),
+            goals[: GOALS[1]],
+            [(m.file_id, first, last) for m, first, last in parts],
+            round(sum(m.span(first, last) if first is not None else m.total for m, first, last in parts)),
+        )
+        made.append((lesson, parts))
+        if not title:
+            problems.append(f"lesson {i + 1}: give it a title")
+        if len(goals) < GOALS[0]:
+            problems.append(f"{where}: give {GOALS[0]} to {GOALS[1]} goals")
+    skipped = _skips(answer.get("skip") or [], by_key, used)
+    _coverage(mats, used, problems)
+    skip_ends = {(s.title, s.last) for s in skipped}
+    lo, hi = SHORTEST * target, LONGEST * target
+    for i, (lesson, parts) in enumerate(made):
+        where = f'lesson {i + 1} "{lesson.title}"'
+        whole_only = all(first is None for _, first, _ in parts)
+        if lesson.minutes > hi and not (whole_only and len(parts) == 1):
+            problems.append(f"{where} takes about {lesson.minutes} min: split it (at most {round(hi)})")
+        elif lesson.minutes < lo and i < len(made) - 1 and not whole_only:
+            problems.append(
+                f"{where} takes only about {lesson.minutes} min: join it with a neighbour (at least {round(lo)})"
+            )
+        for m, first, _ in parts:
+            if first is None or not m.starts():
+                continue
+            if first <= m.lo + (EDGE_SLACK if m.lo == 1 else 0) or (m.title, first - 1) in skip_ends:
+                continue
+            if any(abs(first - s) <= 1 for s in m.starts()):
+                continue
+            section, s0, s1 = m.section_at(first)
+            if m.span(s0, s1) > hi:
+                continue  # a section too long for one lesson may be cut between its pages
+            problems.append(
+                f'{where} starts on p. {first}, inside the section "{section[:80]}" (p. {s0}-{s1}): '
+                "start at the beginning of a section"
+            )
+    _title_problems([lesson for lesson, _ in made], [parts for _, parts in made], problems)
+    stages = [str(s).strip()[:120] for s in answer.get("stages") or [] if str(s).strip()]
+    return [lesson for lesson, _ in made], problems, stages, skipped
+
+
+def _title_problems(
+    lessons: list[Lesson], parts: list[list[tuple[Material, int | None, int | None]]], problems: list[str]
+) -> None:
+    """Titles say what a lesson teaches: not numbered pieces of one name, not the file's name."""
+    seen: dict[str, int] = {}
+    bases: dict[str, list[int]] = {}
+    for i, lesson in enumerate(lessons):
+        key = structure._norm(lesson.title)
+        if key in seen:
+            problems.append(f'lessons {seen[key] + 1} and {i + 1} have the same title "{lesson.title}"')
+        seen.setdefault(key, i)
+        if _NUMBERED.search(lesson.title):
+            bases.setdefault(structure._norm(_NUMBERED.sub("", lesson.title)), []).append(i)
+        for m, _, _ in parts[i]:
+            if m.starts() and key == structure._norm(Path(m.title).stem):
+                problems.append(
+                    f'lesson {i + 1} is titled with the file\'s name "{lesson.title}": use the title of its section'
+                )
+                break
+    for base, idx in bases.items():
+        if len(idx) > 1 or base in {structure._norm(Path(m.title).stem) for ps in parts for m, _, _ in ps}:
+            names = ", ".join(f'"{lessons[i].title}"' for i in idx[:4])
+            problems.append(f"lessons {names} are numbered pieces of one name: name each after what it teaches")
+
+
+def _check_stages(
+    answer: dict[str, Any], mats: list[Material]
+) -> tuple[list[tuple[str, list[Material]]], list[str], list[Skipped]]:
+    by_key = _windows(mats)
+    problems: list[str] = []
+    stages: list[tuple[str, list[Material]]] = []
+    used: dict[tuple[str, int], list[tuple[int, int, int]]] = {}
+    titles: set[str] = set()
+    for i, raw in enumerate(answer.get("stages") or []):
+        title = str(raw.get("title") or "").strip()[:120]
+        where = f'stage {i + 1} "{title}"'
+        parts = _parts(raw.get("parts") or [], by_key, where, problems)
+        if not title:
+            problems.append(f"stage {i + 1}: give it a title")
+        elif structure._norm(title) in titles:
+            problems.append(f"{where}: another stage has the same title")
+        titles.add(structure._norm(title))
+        if not parts:
+            problems.append(f"{where}: no valid parts")
+            continue
+        for m, first, last in parts:
+            used.setdefault((m.key, m.lo), []).append((first or 0, last or 0, len(stages)))
+        windows = [m if first is None else m.window(first, last or first) for m, first, last in parts]
+        stages.append((title or f"Stage {i + 1}", windows))
+    skipped = _skips(answer.get("skip") or [], by_key, used)
+    # Stages may not share pages at all; reuse the lesson rule with neighbours far apart.
+    for key, spans in used.items():
+        used[key] = [(a, b, 2 * idx if idx >= 0 else idx) for a, b, idx in spans]
+    _coverage(mats, used, problems)
+    return stages, problems, skipped
 
 
 def _ranges(pages: list[int]) -> str:
@@ -391,70 +647,133 @@ def _ranges(pages: list[int]) -> str:
 # ------------------------------------------------------------------ the cut by rules
 
 
+def _cut_part(m: Material, target: int) -> list[Lesson]:
+    """One paged part cut at section starts near the target length; a section too long for one
+    lesson is cut between its pages."""
+    starts = set(m.starts())
+    hi = LONGEST * target
+    out: list[Lesson] = []
+    first, acc = m.lo, 0.0
+    for n in range(m.lo, m.hi + 1):
+        acc += m.minutes[n - 1]
+        if n == m.hi:
+            break
+        cut = False
+        if starts and (n + 1) in starts:
+            following = next((p for p in sorted(starts) if p > n + 1), m.hi + 1)
+            rest = m.span(n + 1, following - 1)
+            cut = acc >= SHORTEST * target and (acc >= target or acc + rest > hi)
+        elif acc >= target:
+            _, s0, s1 = m.section_at(n)
+            cut = not starts or m.span(s0, s1) > hi or acc >= hi
+        if cut:
+            out.append(Lesson(_rule_title(m, first, n), 1, [], [(m.file_id, first, n)], round(acc), "cut"))
+            first, acc = n + 1, 0.0
+    out.append(Lesson(_rule_title(m, first, m.hi), 1, [], [(m.file_id, first, m.hi)], round(acc), "cut"))
+    if len(out) > 1 and out[-1].minutes < 0.3 * target:
+        tail = out.pop()
+        fid, a, _ = out[-1].parts[-1]
+        out[-1].parts[-1] = (fid, a, tail.parts[0][2])
+        out[-1].minutes += tail.minutes
+    return out
+
+
+def _rule_title(m: Material, first: int, last: int) -> str:
+    inside = [t for _, t, p in m.outline if first <= p <= last]
+    if inside:
+        return inside[0][:160]
+    section, s0, _ = m.section_at(first)
+    if m.starts() and s0 >= m.lo and section != m.title:
+        return f"{section[:140]} · p. {first}-{last}"
+    return f"{Path(m.title).stem[:120]} · p. {first}-{last}"
+
+
 def by_rules(mats: list[Material], target: int) -> list[Lesson]:
-    """Without the Coach: whole small files together, long files cut at outline entries (or
-    page breaks) as near to the target length as possible."""
+    """Without the Coach: small whole files together, long ones cut at their sections."""
     out: list[Lesson] = []
     pending: list[Material] = []
 
     def flush() -> None:
         if pending:
-            title = pending[0].title if len(pending) == 1 else f"{pending[0].title} …"
+            title = Path(pending[0].title).stem if len(pending) == 1 else f"{Path(pending[0].title).stem} …"
             out.append(
-                Lesson(title, 1, [], [(m.file_id, None, None) for m in pending], round(sum(m.total for m in pending)))
+                Lesson(
+                    title,
+                    1,
+                    [],
+                    [(m.file_id, None, None) for m in pending],
+                    round(sum(m.total for m in pending)),
+                    "cut",
+                )
             )
             pending.clear()
 
     for m in mats:
-        if not m.pages or m.total <= 1.3 * target:
-            if pending and sum(x.total for x in pending) + m.total > 1.3 * target:
+        if not m.pages:
+            if pending and sum(x.total for x in pending) + m.total > LONGEST * target:
                 flush()
-            if m.pages:
-                flush()
-                out.append(Lesson(m.title, 1, [], [(m.file_id, 1, m.pages)], round(m.total)))
-            else:
-                pending.append(m)
+            pending.append(m)
             continue
         flush()
-        starts = sorted({p for _, _, p in m.outline if 1 < p <= m.pages})
-        first, acc = 1, 0.0
-        for n in range(1, m.pages + 1):
-            acc += m.minutes[n - 1]
-            if n < m.pages:
-                at_break = (n + 1) in starts or not starts
-                if not at_break and acc < 1.5 * target:
-                    continue
-                if at_break:
-                    # Cut here unless the next section still fits into this lesson.
-                    nxt = next((p for p in starts if p > n + 1), m.pages + 1)
-                    rest = m.span(n + 1, nxt - 1) if starts else m.minutes[n]
-                    if acc < 0.5 * target or (acc < target and acc + rest <= 1.3 * target):
-                        continue
-            inside = [t for _, t, p in m.outline if first <= p <= n]
-            title = inside[0] if inside else next((t for _, t, p in reversed(m.outline) if p <= first), m.title)
-            out.append(Lesson(title[:160], 1, [], [(m.file_id, first, n)], round(acc)))
-            first, acc = n + 1, 0.0
-    flush()
-    # The last piece of a file may be tiny: join it to the one before when they are the same file.
-    merged: list[Lesson] = []
-    for lesson in out:
-        prev = merged[-1] if merged else None
-        if (
-            prev is not None
-            and lesson.minutes < 0.3 * target
-            and prev.parts[-1][0] == lesson.parts[0][0]
-            and prev.parts[-1][2] is not None
-            and lesson.parts[0][1] == prev.parts[-1][2] + 1
-        ):
-            fid, first, _ = prev.parts[-1]
-            prev.parts[-1] = (fid, first, lesson.parts[0][2])
-            prev.minutes += lesson.minutes
+        if m.total <= LONGEST * target:
+            out.append(Lesson(_rule_title(m, m.lo, m.hi) if not m.whole else Path(m.title).stem, 1, [],
+                              [(m.file_id, m.lo, m.hi)], round(m.total), "cut"))  # fmt: skip
             continue
-        merged.append(lesson)
-    return merged
+        out += _cut_part(m, target)
+    flush()
+    return out
+
+
+def rule_stages(mats: list[Material], target: int) -> list[tuple[str, list[Material]]]:
+    """Stages without the Coach: a book's chapters, other files one by one; small ones joined."""
+    stages: list[tuple[str, list[Material]]] = []
+    for m in mats:
+        chapters = [(t, p) for lv, t, p in m.outline if lv == 1 and m.lo <= p <= m.hi] if m.pages else []
+        if len(chapters) >= 2:
+            for i, (title, page) in enumerate(chapters):
+                start = m.lo if i == 0 else page
+                end = chapters[i + 1][1] - 1 if i + 1 < len(chapters) else m.hi
+                stages.append((title[:120], [m.window(start, end)]))
+        elif not m.pages and stages:
+            stages[-1][1].append(m)
+        else:
+            stages.append((Path(m.title).stem[:120], [m]))
+    return _join_small(stages, target)
+
+
+def _join_small(stages: list[tuple[str, list[Material]]], target: int) -> list[tuple[str, list[Material]]]:
+    out: list[tuple[str, list[Material]]] = []
+    for title, parts in stages:
+        size = sum(p.total for p in parts)
+        if out and (size < SMALLEST_STAGE * target or sum(p.total for p in out[-1][1]) < SMALLEST_STAGE * target):
+            before_title, before = out[-1]
+            bigger = before_title if sum(p.total for p in before) >= size else title
+            out[-1] = (bigger, before + parts)
+        else:
+            out.append((title, list(parts)))
+    return out
 
 
 # ------------------------------------------------------------------ planning
+
+
+def _ask(coach: ChatBackend, talk: str, schema: dict[str, Any], checker: Any) -> tuple[Any, list[str]]:
+    """The Coach's answer, checked; problems go back to it up to twice."""
+    got: Any = None
+    problems: list[str] = []
+    for attempt in range(TRIES):
+        try:
+            result = coach.complete(talk, schema)
+            answer = result.data if isinstance(result.data, dict) else json.loads(str(result.text))
+        except Exception as err:  # noqa: BLE001 - the caller cuts by rules instead; said in the result
+            return None, [f"{type(err).__name__}: {err}"[:300]]
+        got, problems = checker(answer)
+        if got and not problems:
+            return got, []
+        if attempt < TRIES - 1:
+            talk += f"\n\n## Your answer number {attempt + 1} had these problems; answer again, fixed\n\n"
+            talk += "\n".join(f"- {p}" for p in problems[:40])
+    return got, problems
 
 
 def ask_coach(
@@ -465,31 +784,75 @@ def ask_coach(
     mats: list[Material],
     target: int,
     language: str,
+    stage: str = "",
+    before: list[str] | None = None,
 ) -> tuple[list[Lesson], list[str], list[str]]:
-    """The Coach's cut, checked; problems go back to it once. Returns lessons, problems, stages."""
-    sections = [
-        ("Course", f"{name}\nGoal: {goal}"),
-        ("Stages already planned", "\n".join(f"- {x}" for x in planned_stages) or "(none)"),
-        ("Material in study order", "\n\n".join(describe(m) for m in mats)),
-    ]
+    """The Coach's lessons for ``mats`` (a whole course, or one stage of it), checked. Returns
+    lessons, problems, stage titles."""
+    lessons, problems, stages, _ = _ask_lessons(
+        coach, name, goal, planned_stages, mats, target, language, stage, before
+    )
+    return lessons, problems, stages
+
+
+def _ask_lessons(
+    coach: ChatBackend,
+    name: str,
+    goal: str,
+    planned_stages: list[str],
+    mats: list[Material],
+    target: int,
+    language: str,
+    stage: str = "",
+    before: list[str] | None = None,
+) -> tuple[list[Lesson], list[str], list[str], list[Skipped]]:
+    sections = [("Course", f"{name}\nGoal: {goal}")]
+    if stage:
+        sections.append(
+            ("This stage", f"{stage}\nLessons just before it:\n" + "\n".join(f"- {t}" for t in before or []))
+        )
+    else:
+        sections.append(("Stages already planned", "\n".join(f"- {x}" for x in planned_stages) or "(none)"))
+    sections.append(("Material in study order", "\n\n".join(describe(m, heads=True) for m in mats)))
     _, block = data_block(sections)
     talk = f"{prompts.coach('lessons', language=language, minutes=str(target))}\n\n{block}\n"
-    lessons: list[Lesson] = []
-    problems: list[str] = []
-    stages: list[str] = []
-    for attempt in range(2):
-        try:
-            result = coach.complete(talk, SCHEMA)
-            answer = result.data if isinstance(result.data, dict) else json.loads(str(result.text))
-        except Exception as err:  # noqa: BLE001 - the caller cuts by rules instead; said in the result
-            return [], [f"{type(err).__name__}: {err}"[:300]], []
-        lessons, problems, stages = check(answer, mats, target)
-        if lessons and not problems:
-            break
-        if attempt == 0:
-            talk += "\n\n## Your previous answer had these problems; answer again, fixed\n\n"
-            talk += "\n".join(f"- {p}" for p in problems[:40])
-    return lessons, problems, stages
+    kept: dict[str, Any] = {}
+
+    def checker(answer: dict[str, Any]) -> tuple[Any, list[str]]:
+        lessons, problems, stages, skipped = _check(answer, mats, target)
+        kept.update(stages=stages, skipped=skipped)
+        return lessons, problems
+
+    lessons, problems = _ask(coach, talk, SCHEMA, checker)
+    return lessons or [], problems, kept.get("stages", []), kept.get("skipped", [])
+
+
+def _ask_stages(
+    coach: ChatBackend, name: str, goal: str, planned: list[str], mats: list[Material], target: int, language: str
+) -> tuple[list[tuple[str, list[Material]]], list[str], list[Skipped]]:
+    sections = [
+        ("Course", f"{name}\nGoal: {goal}"),
+        ("Stages already planned", "\n".join(f"- {x}" for x in planned) or "(none)"),
+        ("Material in study order", "\n\n".join(describe(m, max_level=_stage_level(m)) for m in mats)),
+    ]
+    _, block = data_block(sections)
+    talk = f"{prompts.coach('stages', language=language, minutes=str(target))}\n\n{block}\n"
+    kept: dict[str, Any] = {}
+
+    def checker(answer: dict[str, Any]) -> tuple[Any, list[str]]:
+        stages, problems, skipped = _check_stages(answer, mats)
+        kept["skipped"] = skipped
+        return stages, problems
+
+    stages, problems = _ask(coach, talk, STAGE_SCHEMA, checker)
+    if problems:
+        return [], problems, []
+    return stages or [], [], kept.get("skipped", [])
+
+
+def _stage_level(m: Material) -> int:
+    """Chapters, or sections too when a file has fewer than three chapters."""
+    return 1 if sum(1 for lv, _, _ in m.outline if lv == 1) >= 3 else 2
 
 
 def plan(
@@ -498,35 +861,108 @@ def plan(
     coach: ChatBackend | None,
     language: str,
 ) -> dict[str, Any]:
-    """Cut the course into lessons and store them. Returns how it went."""
-    mats = materials(conn, course_id)
+    """Cut the course into lessons and store them. Returns how it went (also the event
+    ``lessons_planned``, which the course page shows)."""
+    if coach is not None and _still_reading(conn, course_id):
+        # The cut is made again every few dozen pages read: by rules until the book is read, then
+        # once by the Coach, so a long scan does not cost the Coach's whole cut each time.
+        coach = None
+    mats, waiting = gather(conn, course_id, coach, language)
     target = int(params.get(conn, "lesson.minutes"))
-    if not mats:
-        return {"lessons": 0, "by": "none", "problems": []}
     course = conn.execute("SELECT * FROM course WHERE id = ?", (course_id,)).fetchone()
+    if not mats:
+        record_event(conn, "lessons_planned", "course", course_id, lessons=0, by="none", waiting=waiting)
+        return {"lessons": 0, "by": "none", "problems": [], "waiting": waiting}
     plan_row = conn.execute("SELECT plan FROM course_plan WHERE course_id = ?", (course_id,)).fetchone()
     course_plan = json.loads(plan_row["plan"]) if plan_row else {}
+    goal = course["goal"] or course_plan.get("goal", "")
+    planned_stages = [str(x.get("title", "")) for x in course_plan.get("stages", [])]
+    total = sum(m.total for m in mats)
     lessons: list[Lesson] = []
-    stages: list[str] = []
+    stage_titles: list[str] = []
     problems: list[str] = []
-    by = "cut"
-    if coach is not None:
-        goal = course["goal"] or course_plan.get("goal", "")
-        planned_stages = [str(x.get("title", "")) for x in course_plan.get("stages", [])]
-        lessons, problems, stages = ask_coach(coach, course["name"], goal, planned_stages, mats, target, language)
-        if lessons and not problems:
-            by = "coach"
-    if by != "coach":
-        lessons, stages, by = by_rules(mats, target), [], "cut"
-    made = store(conn, course_id, lessons, stages, by)
+    skipped: list[Skipped] = []
+    if total > STAGED * target:
+        stages: list[tuple[str, list[Material]]] = []
+        if coach is not None:
+            stages, problems, skipped = _ask_stages(coach, course["name"], goal, planned_stages, mats, target, language)
+            stages = _join_small(stages, target)
+        if not stages:
+            stages = rule_stages(mats, target)
+        for number, (title, parts) in enumerate(stages, start=1):
+            got: list[Lesson] = []
+            if coach is not None:
+                before = [x.title for x in lessons[-5:]]
+                got, trouble, _, gone = _ask_lessons(
+                    coach, course["name"], goal, [], parts, target, language, title, before
+                )
+                if trouble:
+                    problems += [f"{title}: {p}" for p in trouble]
+                    got = []
+                else:
+                    skipped += gone
+            if not got:
+                got = by_rules(parts, target)
+            for x in got:
+                x.stage = number
+            lessons += got
+            stage_titles.append(title)
+    else:
+        if coach is not None:
+            lessons, problems, stage_titles, skipped = _ask_lessons(
+                coach, course["name"], goal, planned_stages, mats, target, language
+            )
+            if problems:
+                lessons, stage_titles, skipped = [], [], []
+        if not lessons:
+            lessons, stage_titles = by_rules(mats, target), []
+    by = "coach" if any(x.by != "cut" for x in lessons) else "cut"
+    made = store(conn, course_id, lessons, stage_titles, by)
     # job_mark holds a time elsewhere; here it holds what the cut was made from.
     conn.execute(
         "INSERT INTO job_mark (key, fired_at) VALUES (?, ?) "
         "ON CONFLICT (key) DO UPDATE SET fired_at = excluded.fired_at",
         (f"lessons:{course_id}", signature(conn, course_id)),
     )
-    record_event(conn, "lessons_planned", "course", course_id, lessons=made, by=by)
-    return {"lessons": made, "by": by, "problems": problems[:20]}
+    how = {
+        "lessons": made,
+        "by": by,
+        "minutes": round(sum(x.minutes for x in lessons)),
+        "stages": len(stage_titles),
+        "files": [
+            {"title": m.title, "source": m.source, "kind": m.kind, "entries": len(m.outline), "pages": m.pages}
+            for m in mats
+        ],
+        "skipped": [{"title": s.title, "from": s.first, "to": s.last, "why": s.why} for s in skipped][:20],
+        "waiting": waiting,
+        "problems": problems[:20],
+    }
+    record_event(conn, "lessons_planned", "course", course_id, **how)
+    return how
+
+
+def _still_reading(conn: sqlite3.Connection, course_id: int) -> bool:
+    course = conn.execute("SELECT dir FROM course WHERE id = ?", (course_id,)).fetchone()
+    cdir = Path(course["dir"])
+    for r in conn.execute(
+        "SELECT * FROM course_file WHERE course_id = ? AND path IS NOT NULL AND category = 'slides' "
+        "AND lower(path) LIKE '%.pdf'",
+        (course_id,),
+    ):
+        pages = pages_of(cdir, int(r["id"]))
+        if pages and _reading(cdir, r, pages)[2]:
+            return True
+    return False
+
+
+def last_plan(conn: sqlite3.Connection, course_id: int) -> dict[str, Any] | None:
+    """How the course's lessons were last cut (the event ``lessons_planned``)."""
+    row = conn.execute(
+        "SELECT payload FROM event WHERE type = 'lessons_planned' AND entity = 'course' AND entity_id = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (course_id,),
+    ).fetchone()
+    return json.loads(row[0]) if row else None
 
 
 def signature(conn: sqlite3.Connection, course_id: int) -> str:
@@ -603,7 +1039,7 @@ def store(conn: sqlite3.Connection, course_id: int, lessons: list[Lesson], stage
                     stage,
                     stages[stage - 1] if stages and 0 < stage <= len(stages) else "",
                     before["brief"] if before is not None else "",
-                    by,
+                    lesson.by or by,
                     before["done_at"] if before is not None else None,
                 ),
             ).lastrowid

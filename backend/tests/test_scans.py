@@ -118,7 +118,7 @@ def test_main_reads_the_pages_and_the_text_is_kept_page_by_page(
     assert conn.execute("SELECT text_chars FROM course_file WHERE id = ?", (row["id"],)).fetchone()[0] > 0
     assert scanread.candidates(conn, cid) == [], "read once: never paid for twice"
     assert scanread.progress(conn, cid)[0] | {"title": ""} == {
-        "id": row["id"], "title": "", "done": 4, "total": 4, "finished": True, "stopped": ""
+        "id": row["id"], "title": "", "done": 4, "total": 4, "failed": 0, "finished": True, "stopped": ""
     }  # fmt: skip
     scan(conn, cid)  # the folder is looked at again: nothing changed, nothing read again
     assert scanread.candidates(conn, cid) == []
@@ -184,7 +184,15 @@ def test_the_whole_way_from_the_folder_to_lessons(ctx: Any, tmp_path: Path) -> N
     _scanned_pdf(mats / "scan.pdf", 2)
     self_service.refresh(ctx, made["id"])
     f = self_service.details(conn, made["id"])["files"][0]
-    assert f["reading"] == {"id": f["id"], "title": "scan.pdf", "done": 2, "total": 2, "finished": True, "stopped": ""}
+    assert f["reading"] == {
+        "id": f["id"],
+        "title": "scan.pdf",
+        "done": 2,
+        "total": 2,
+        "failed": 0,
+        "finished": True,
+        "stopped": "",
+    }
     assert f["chars"] > 0 and not f["unreadable"]
     assert conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (made["id"],)).fetchone()[0] >= 1
     assert len(eye.calls) == 1
@@ -228,3 +236,73 @@ def test_scanned_slides_of_a_chosen_canvas_course_are_read(conn: sqlite3.Connect
     assert [r["title"] for r in rows] == ["Lecture 3 (scan).pdf"]
     n, why = scanread.read_file(conn, Path(course["dir"]), rows[0], Seeing(), lambda: None, tmp_path)
     assert (n, why) == (2, "")
+
+
+def test_pages_are_drawn_whole_and_without_pdfium_the_picture_is_taken_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PDFium draws the page as it looks, whatever encodes its picture (a JBIG2 book gave no
+    picture before, 2026-11-27); where PDFium cannot load, the old way still works."""
+    pdf = _scanned_pdf(tmp_path / "scan.pdf", 1, "1")
+    assert scans.method() == "pdfium"
+    drawn = scans.picture(pdf, 1)
+    im = Image.open(io.BytesIO(drawn.data))
+    assert drawn.suffix == ".png" and im.mode == "L", "a black and white page goes as grey"
+    assert max(im.size) <= scans.MAX_SIDE
+
+    def no_pdfium(path: Path, page: int) -> scans.Picture:
+        raise scans._NoRenderer
+
+    monkeypatch.setattr(scans, "_render", no_pdfium)
+    taken = scans.picture(pdf, 1)
+    Image.open(io.BytesIO(taken.data)).verify()
+
+
+def test_pages_without_a_picture_are_not_read_and_are_tried_again_with_a_better_way(
+    conn: sqlite3.Connection, course: tuple[int, Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid, mats, cdir = course
+    _scanned_pdf(mats / "book.pdf", 4)
+    scan(conn, cid)
+    real = scans.picture
+    way = {"now": "pypdf"}
+
+    def picture(path: Path, page: int) -> scans.Picture:
+        if way["now"] == "pypdf" and page in (2, 3):
+            raise scans.NoPicture("the page picture is JBIG2")
+        return real(path, page)
+
+    monkeypatch.setattr(scans, "picture", picture)
+    monkeypatch.setattr(scans, "method", lambda: way["now"])
+    row = scanread.candidates(conn, cid)[0]
+    scratch = tmp_path / "pics"
+    scratch.mkdir()
+    eye = Seeing()
+    assert scanread.read_file(conn, cdir, row, eye, lambda: None, scratch) == (2, "")
+    got = scanread.progress(conn, cid)[0]
+    assert (got["done"], got["failed"], got["stopped"]) == (2, 2, "part_failed"), "said, not shown as done"
+    assert scanread.candidates(conn, cid) == [], "the same way would fail again"
+    way["now"] = "pdfium"  # this computer can now draw the pages
+    row = scanread.candidates(conn, cid)[0]
+    assert scanread.read_file(conn, cdir, row, eye, lambda: None, scratch) == (2, "")
+    got = scanread.progress(conn, cid)[0]
+    assert (got["done"], got["failed"], got["stopped"], got["finished"]) == (4, 0, "", True)
+    assert [len(c) for c in eye.calls] == [1, 1, 2], "only the pages that had failed are read the second time"
+
+
+def test_a_file_whose_failed_pages_were_once_counted_as_read_is_read_again(
+    conn: sqlite3.Connection, course: tuple[int, Path, Path], tmp_path: Path
+) -> None:
+    cid, mats, cdir = course
+    _scanned_pdf(mats / "book.pdf", 3)
+    scan(conn, cid)
+    row = conn.execute("SELECT * FROM course_file WHERE course_id = ?", (cid,)).fetchone()
+    old = {"hash": row["content_hash"], "read": [1, 2, 3], "total": 3, "pictures": [1, 2, 3], "finished": True,
+           "stopped": "", "failed": {"2": "the page picture is JBIG2", "3": "the page picture is JBIG2"}}  # fmt: skip
+    scanread._save_state(cdir, int(row["id"]), old)
+    assert scanread.progress(conn, cid)[0]["done"] == 1
+    row = scanread.candidates(conn, cid)[0]
+    scratch = tmp_path / "pics"
+    scratch.mkdir()
+    assert scanread.read_file(conn, cdir, row, Seeing(), lambda: None, scratch) == (2, "")
+    assert scanread.progress(conn, cid)[0]["done"] == 3

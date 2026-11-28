@@ -1,9 +1,10 @@
 """Pages without a text layer: scanned books, photographed notes (REQUIREMENTS §4.15 资料的读取).
 
-Code does not guess at the words: it takes the picture of each page out of the PDF (a scanned
-page is one picture) or uses the image file as it is, and an AI that can see reads it, formulas
-in LaTeX. Pictures are decoded by pypdf with Pillow (its ``image`` extra); without it, JPEG is
-passed on as it is and raw pixels are written as PNG here. What still cannot be taken out is
+Code does not guess at the words: it draws each PDF page as a picture (PDFium, through pypdfium2:
+every picture encoding a scanner uses, JBIG2 and fax included) or uses the image file as it is,
+and an AI that can see reads it, formulas in LaTeX. Where PDFium cannot be loaded or fails on a
+page, the picture is taken out of the page instead: pypdf with Pillow (its ``image`` extra), and
+without that JPEG as it is and raw pixels written as PNG here. What still cannot be had is
 reported with its reason."""
 
 from __future__ import annotations
@@ -57,6 +58,12 @@ def picture(path: Path, page: int) -> Picture:
     suffix = path.suffix.lower()
     if suffix in IMAGE_SUFFIXES:
         return Picture(path.read_bytes(), ".jpg" if suffix == ".jpeg" else suffix)
+    try:
+        return _render(path, page)
+    except _NoRenderer:
+        pass
+    except Exception as err:  # noqa: BLE001 - untrusted file: take the picture out of the page below
+        log.info("PDFium could not draw page %d: %s", page, type(err).__name__)
     from pypdf import PdfReader
 
     logging.getLogger("pypdf").setLevel(logging.ERROR)
@@ -76,6 +83,51 @@ def picture(path: Path, page: int) -> Picture:
 
 
 MAX_SIDE = 2000  # longer sides are scaled down: enough to read small print, not more to send
+DPI = 200  # small print and subscripts stay legible
+GREY_SPREAD = 12  # a drawn page whose colours differ less than this is sent as grey
+
+
+class _NoRenderer(Exception):
+    """pypdfium2 is not installed or its library does not load on this system (macOS before 13)."""
+
+
+def method() -> str:
+    """How pages become pictures here; a file read with a weaker way is tried again with a better one."""
+    try:
+        import pypdfium2  # noqa: F401
+    except (ImportError, OSError):
+        return "pypdf"
+    return "pdfium"
+
+
+def _render(path: Path, page: int) -> Picture:
+    """The whole page drawn as it looks, whatever encodes its pictures."""
+    try:
+        import pypdfium2 as pdfium
+    except (ImportError, OSError) as err:
+        raise _NoRenderer from err
+    import io
+
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        sheet = pdf[page - 1]
+        width, height = sheet.get_size()
+        scale = min(DPI / 72, MAX_SIDE / max(1.0, width, height))
+        im = sheet.render(scale=scale).to_pil()
+        sheet.close()
+    finally:
+        pdf.close()
+    out = io.BytesIO()
+    if _is_grey(im):
+        im.convert("L").save(out, format="PNG", optimize=True)
+        return Picture(out.getvalue(), ".png")
+    im.convert("RGB").save(out, format="JPEG", quality=85)
+    return Picture(out.getvalue(), ".jpg")
+
+
+def _is_grey(im: Any) -> bool:
+    small = im.convert("RGB").resize((96, 96))
+    return all(max(px) - min(px) < GREY_SPREAD for px in small.get_flattened_data())
 
 
 def _via_pillow(page: Any) -> Picture | None:

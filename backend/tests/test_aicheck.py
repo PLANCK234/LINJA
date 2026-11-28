@@ -106,8 +106,18 @@ class Smart:
             d = {
                 "stages": ["Threads", "Memory"],
                 "lessons": [
-                    {"title": "Races", "stage": 1, "goals": [], "parts": [{"file": "f1", "from": 3, "to": 40}]},
-                    {"title": "Memory", "stage": 2, "goals": [], "parts": [{"file": "f1", "from": 41, "to": 80}]},
+                    {
+                        "title": "Races",
+                        "stage": 1,
+                        "goals": ["spot a race", "fix one with a lock"],
+                        "parts": [{"file": "f1", "from": 3, "to": 40}],
+                    },
+                    {
+                        "title": "Memory",
+                        "stage": 2,
+                        "goals": ["explain a cache line", "spot false sharing"],
+                        "parts": [{"file": "f1", "from": 41, "to": 80}],
+                    },
                 ],
                 "skip": [{"file": "f1", "from": 1, "to": 2, "why": "front matter"}],
             }

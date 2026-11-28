@@ -30,7 +30,9 @@ log = logging.getLogger(__name__)
 BATCH = 3  # pages per call: enough context for a sentence across pages, small enough to be quick
 RECUT_EVERY = 30  # pages; the lessons are cut again so a long book can be studied while it is read
 # Stops that another pass would only repeat; "limit" and "no_ai" are tried again on the next look.
-FINAL = frozenset({"password", "damaged", "no_picture", "cannot_see", "unread"})
+# "part_failed": read to the end with some pages that gave no picture (they are tried again when
+# this computer has a better way to draw pages, scans.method()).
+FINAL = frozenset({"password", "damaged", "no_picture", "cannot_see", "unread", "part_failed"})
 _PAGE = re.compile(r"^=== page (\d+) ===\s*$", re.MULTILINE)
 
 
@@ -75,6 +77,15 @@ def reset(cdir: Path, file_id: int) -> None:
         _save_state(cdir, file_id, st)
 
 
+def _failed(st: dict[str, Any]) -> set[int]:
+    return {int(k) for k in (st.get("failed") or {})}
+
+
+def _retry_failed(st: dict[str, Any]) -> bool:
+    """Pages that gave no picture, tried with a weaker way than this computer now has."""
+    return bool(st.get("failed")) and st.get("tried_with") != scans.method()
+
+
 def _save_pages(cdir: Path, file_id: int, pages: list[str]) -> None:
     p = cdir / "_course" / "pages" / f"{file_id}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -103,7 +114,11 @@ def candidates(conn: sqlite3.Connection, course_id: int) -> list[sqlite3.Row]:
         if suffix != ".pdf" and suffix not in scans.IMAGE_SUFFIXES:
             continue
         st = state(cdir, int(row["id"]))
-        if st.get("hash") == row["content_hash"] and (st.get("finished") or st.get("stopped") in FINAL):
+        if (
+            st.get("hash") == row["content_hash"]
+            and (st.get("finished") or st.get("stopped") in FINAL)
+            and not _retry_failed(st)
+        ):
             continue  # done, or stopped for a reason only the student (or "read again") changes
         new = suffix == ".pdf" and st.get("hash") != row["content_hash"]
         pages = lessons.pages_of(cdir, int(row["id"]))
@@ -139,8 +154,9 @@ def progress(conn: sqlite3.Connection, course_id: int) -> list[dict[str, Any]]:
             {
                 "id": row["id"],
                 "title": row["title"],
-                "done": len(st.get("read", [])),
+                "done": len(set(st.get("read", [])) - _failed(st)),
                 "total": int(st.get("total", 0)),
+                "failed": len(_failed(st)),
                 "finished": bool(st.get("finished")),
                 "stopped": st.get("stopped", ""),
             }
@@ -184,8 +200,11 @@ def read_file(
     if "pictures" not in st:
         # Which pages are pictures is decided once, before any is read: "read again" reads the same.
         st["pictures"] = [n for n in range(1, total + 1) if len(pages[n - 1].strip()) < scans.TEXTLESS]
-    done = set(st.get("read", []))
-    todo = [n for n in st["pictures"] if n not in done]
+    failed = _failed(st)
+    # Pages without a picture were once counted as read (2026-11-27): they are not.
+    done = set(st.get("read", [])) - failed
+    retry = _retry_failed(st)
+    todo = [n for n in st["pictures"] if n not in done and (n not in failed or retry)]
     st.update(finished=False, stopped="")
     read_now = 0
     for start in range(0, len(todo), BATCH):
@@ -202,8 +221,8 @@ def read_file(
                 pic = scans.picture(path, n)
             except scans.NoPicture as err:
                 st.setdefault("failed", {})[str(n)] = str(err)
-                done.add(n)
                 continue
+            st.get("failed", {}).pop(str(n), None)
             target = scratch / f"{fid}-{n}{pic.suffix}"
             target.write_bytes(pic.data)
             files.append(target)
@@ -227,9 +246,14 @@ def read_file(
         chars = _write_text_cache(cdir, fid, "\n".join(p for p in pages if p.strip()))
         conn.execute("UPDATE course_file SET text_chars = ? WHERE id = ?", (chars, fid))
         record_event(conn, "scan_reading", "course", int(row["course_id"]), file=fid, done=len(done), total=total)
+    st["read"] = sorted(done)
     st["finished"] = True
-    if len(done) < total and not read_now:
-        st["stopped"] = "no_picture" if st.get("failed") else "unread"
+    st["tried_with"] = scans.method()
+    if st.get("failed"):
+        # Said, never shown as done: how many pages gave no picture, and why (REQUIREMENTS §4.15).
+        st["stopped"] = "part_failed" if done else "no_picture"
+    elif len(done) < len(st["pictures"]) and not read_now:
+        st["stopped"] = "unread"
     _save_state(cdir, fid, st)
     return read_now, ""
 
