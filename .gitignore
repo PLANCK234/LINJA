@@ -25,3 +25,4 @@ apps/desktop/src-tauri/runtime/
 
 # Project docs and the maintainer's agent rules stay on the maintainer's computer (2026-11-26).
 *.local.md
+tools/.schools-cache/

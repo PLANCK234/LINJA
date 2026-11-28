@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import shutil
 import sqlite3
 import threading
@@ -1121,39 +1120,17 @@ def list_files(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 # -------------------------------------------------------------- canvas login
 
 
-_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")
-_SCHOOL_NAMES = {
-    "type": "object",
-    "properties": {"names": {"type": "array", "items": {"type": "string"}}},
-    "required": ["names"],
-    "additionalProperties": False,
-}
-
-
 def find_schools(ctx: Context, q: str) -> dict[str, Any]:
-    """A school's Canvas address from a few words of its name (Settings, first-run guide). Canvas's
-    list knows schools by their English names; words in Chinese, Japanese or Korean go to Main first
-    for the English name, and without Main the student is told to type it in English."""
+    """A school's Canvas address from a few words of its name (Settings, first-run guide): first in
+    the list kept on this computer, English and Chinese names (linja/schools.py, owner 2026-11-28:
+    no AI translation, milliseconds); then Canvas's own search, for a school newer than the list."""
+    from linja import schools
     from linja.sources import canvas_api
 
-    found = canvas_api.find_schools(q)
-    tried: list[str] = []
-    if not found and _CJK.search(q):
-        tried = _school_names(ctx.backend(ctx.load_config(), "main"), q)
-        for name in tried:
-            found += [s for s in canvas_api.find_schools(name) if s not in found]
-    return {"schools": found[:8], "tried": tried}
-
-
-def _school_names(main: Any, q: str) -> list[str]:
-    task = prompts.main("school")
-    try:
-        result = main.complete(f"{task}\n\n## What the student typed\n\n{q.strip()[:80]}\n", _SCHOOL_NAMES)
-        data = result.data if isinstance(result.data, dict) else json.loads(str(result.text))
-    except Exception:  # noqa: BLE001 - no AI, no quota: the page asks for the English name instead
-        return []
-    names = [" ".join(str(n).split()) for n in data.get("names") or [] if isinstance(n, str)]
-    return [n for n in dict.fromkeys(names) if 2 <= len(n) <= 80 and not _CJK.search(n)][:3]
+    found = schools.search(q)
+    if not found:
+        found = canvas_api.find_schools(q)
+    return {"schools": found[:8], "tried": []}
 
 
 def canvas_login(ctx: Context, secret: str) -> dict[str, Any]:
@@ -3807,7 +3784,6 @@ def prepare_course(ctx: Context, conn: sqlite3.Connection, course_id: int, force
 
 
 def subjects_list() -> list[dict[str, str]]:
-    from linja import prompts
 
     areas = prompts.areas()
     return [

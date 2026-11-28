@@ -4,6 +4,7 @@ answers are shaped like the live one recorded in docs/spikes/canvas-school-searc
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -92,45 +93,91 @@ def test_the_search_through_the_api(client: TestClient, monkeypatch: pytest.Monk
     assert client.get("/api/sources/canvas/schools", params={"q": "Example"}, headers=H).status_code == 502
 
 
-class _Main:
-    def __init__(self, answer: Any) -> None:
-        self.answer, self.asked = answer, []
-
-    def complete(self, prompt: str, schema: Any = None) -> Any:
-        self.asked.append(prompt)
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        from linja.backends import ChatResult
-
-        return ChatResult(json.dumps(self.answer), self.answer)
+# Fictional schools: the list kept on this computer, English and Chinese names (linja/schools.py).
+LIST = [
+    ["The Example University of Science and Technology (Riverside)", "eust-rs.instructure.com",
+     ["示例科技大学（河畔）", "示例科大河畔"]],
+    ["Example Polytechnic University", "canvas.expoly.edu", ["示例理工大学"]],
+    ["Northfield University", "northfield.instructure.com", ["北原大学"]],
+    ["Northfield Community College", "nfcc.instructure.com", []],
+    ["Other Arts University", "arts.instructure.com", ["他乡艺术大学"]],
+]  # fmt: skip
 
 
-def test_main_gives_the_english_name() -> None:
-    from linja import services
+@pytest.fixture
+def kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from linja import schools
 
-    main = _Main({"names": ["Example University", "EU", "Example University", "示例大学", ""]})
-    assert services._school_names(main, "示例大学") == ["Example University", "EU"]
-    assert "示例大学" in main.asked[0]
-    assert services._school_names(_Main(RuntimeError("no AI")), "示例大学") == []
+    data = tmp_path / "schools.json"
+    data.write_text(json.dumps(LIST, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(schools, "DATA", data)
+    schools._schools.cache_clear()
+    schools._weights.cache_clear()
+    schools._counts.cache_clear()
+    yield
+    schools._schools.cache_clear()
+    schools._weights.cache_clear()
+    schools._counts.cache_clear()
 
 
-def test_words_in_chinese_are_searched_by_their_english_name(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("typed", "first"),
+    [
+        ("示例科技大学河畔", "The Example University of Science and Technology (Riverside)"),  # no brackets
+        ("示例科技大学（河畔）", "The Example University of Science and Technology (Riverside)"),
+        ("示例科大", "The Example University of Science and Technology (Riverside)"),  # its short name
+        ("科大河畔", "The Example University of Science and Technology (Riverside)"),  # in order, not whole
+        ("示例理工", "Example Polytechnic University"),
+        ("北原", "Northfield University"),
+        ("EUSTR", "The Example University of Science and Technology (Riverside)"),  # initials
+        ("example poly", "Example Polytechnic University"),
+        ("Northfield", "Northfield University"),
+    ],
+)
+def test_the_list_on_this_computer_knows_english_and_chinese_names(kept: None, typed: str, first: str) -> None:
+    from linja import schools
+
+    got = schools.search(typed)
+    assert got and got[0]["name"] == first, got
+    assert got[0]["url"].startswith("https://")
+
+
+def test_a_shared_word_like_university_alone_matches_nothing(kept: None) -> None:
+    from linja import schools
+
+    assert schools.search("大学") == [], "a word every name has names nothing"
+    assert [x["name"] for x in schools.search("他乡大学")][:1] == ["Other Arts University"]
+    assert schools.search("完全不相干") == []
+
+
+def test_canvas_is_asked_only_for_a_school_the_list_does_not_have(
+    kept: None, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from linja import services
+    asked: list[str] = []
 
     def search(q: str) -> list[dict[str, str]]:
-        return (
-            [{"name": "Example University", "url": "https://canvas.example.edu"}] if q == "Example University" else []
-        )
+        asked.append(q)
+        return [{"name": "Brand New College", "url": "https://bnc.instructure.com"}] if q == "Brand New" else []
 
     monkeypatch.setattr(canvas_api, "find_schools", search)
-    monkeypatch.setattr(services, "_school_names", lambda main, q: ["Example University"])
-    r = client.get("/api/sources/canvas/schools", params={"q": "示例大学"}, headers=H).json()
-    assert r == {
-        "schools": [{"name": "Example University", "url": "https://canvas.example.edu"}],
-        "tried": ["Example University"],
-    }
-    # English words go straight to the list; Main is not asked.
-    monkeypatch.setattr(services, "_school_names", lambda main, q: pytest.fail("Main asked"))
-    assert client.get("/api/sources/canvas/schools", params={"q": "Nowhere"}, headers=H).json()["schools"] == []
+    r = client.get("/api/sources/canvas/schools", params={"q": "示例科大"}, headers=H).json()
+    assert r["schools"][0]["url"] == "https://eust-rs.instructure.com" and r["tried"] == [] and asked == []
+    r = client.get("/api/sources/canvas/schools", params={"q": "Brand New"}, headers=H).json()
+    assert r["schools"] == [{"name": "Brand New College", "url": "https://bnc.instructure.com"}] and asked == [
+        "Brand New"
+    ]
+
+
+def test_the_list_that_ships_is_there_and_quick() -> None:
+    import time
+
+    from linja import schools
+
+    schools._schools.cache_clear()
+    schools._weights.cache_clear()
+    schools._counts.cache_clear()
+    assert schools.available(), "backend/linja/data/schools.json (tools/schools.py)"
+    start = time.perf_counter()
+    schools.search("示例")
+    schools.search("university")
+    assert time.perf_counter() - start < 2, "a search is a moment, not an AI call"
