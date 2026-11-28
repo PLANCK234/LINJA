@@ -265,3 +265,76 @@ def test_nothing_read_yet_cuts_nothing_and_says_so(conn: sqlite3.Connection, tmp
     scan(conn, cid)
     how = lessons.plan(conn, cid, None, "English")
     assert (how["lessons"], how["waiting"]) == (0, [{"title": "scan.pdf", "pages": 20, "whole": False}])
+
+
+def test_a_course_of_ones_own_keeps_what_matters_most_in_at_most_its_lessons(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """Owner, 2026-11-28: at most 20 lessons (lessons.max); more material is condensed to what matters."""
+    from linja import params
+
+    cid, mats, _ = _course_with(conn, tmp_path, "Parallel")
+    chapter_book(mats / "book.pdf", CHAPTERS, 300)
+    scan(conn, cid)
+    fid = conn.execute("SELECT id FROM course_file WHERE course_id = ?", (cid,)).fetchone()[0]
+    params.set_value(conn, "lessons.max", 6, "user")  # 300 pages are about 15 lessons: condense to 6
+    share = {"Threads": 3, "Memory": 2, "Messages": 1}
+
+    def survey(prompt: str) -> dict[str, Any]:
+        return {"files": [{"file": f"f{fid}", "kind": "textbook", "pace": 1.0, "entries": [
+            {"level": 1, "title": t, "page": p} for t, p in CHAPTERS]}]}  # fmt: skip
+
+    def stages(prompt: str) -> dict[str, Any]:
+        assert "At most 6 lessons" in prompt and "Condense" in prompt
+        return {"stages": [
+            {"title": t.split(" ", 2)[2], "lessons": share[t.split(" ", 2)[2]],
+             "parts": [{"file": f"f{fid}", "from": p, "to": p + 99}]} for t, p in CHAPTERS
+        ], "skip": []}  # fmt: skip
+
+    def lessons_for(prompt: str) -> dict[str, Any]:
+        first, last = map(int, re.search(r"this part is pages (\d+)-(\d+)", prompt).groups())  # type: ignore[union-attr]
+        n = int(re.search(r"At most (\d+) lessons", prompt).group(1))  # type: ignore[union-attr]
+        keep = [{"title": f"Key topic from p. {a}", "stage": 1, "goals": ["a", "b"], "weight": "core",
+                 "parts": [{"file": f"f{fid}", "from": a, "to": a + 19}]} for a in range(first, first + 20 * n, 20)]  # fmt: skip
+        end = first + 20 * n
+        return {"stages": [], "lessons": keep,
+                "skip": [{"file": f"f{fid}", "from": end, "to": last, "why": "condensed: background"}]}  # fmt: skip
+
+    how = lessons.plan(conn, cid, Coach(survey, stages, lessons_for), "English")
+    assert (how["lessons"], how["most"], how["problems"]) == (6, 6, [])
+    assert how["condensed"] > 300, "what was left out is said"
+    units = conn.execute("SELECT * FROM learning_unit WHERE course_id = ? ORDER BY position", (cid,)).fetchall()
+    assert [u["stage_title"] for u in units] == ["Threads"] * 3 + ["Memory"] * 2 + ["Messages"]
+
+
+def test_the_check_holds_the_lesson_count_and_what_a_condensed_cut_keeps() -> None:
+    m = lessons.Material("f1", 1, "book.pdf", 100, [2.0] * 100, [(1, "Chapter 1", 1)], "textbook", "contents")
+
+    def answer(spans: list[tuple[int, int]], skip: tuple[int, int] | None = None) -> dict[str, Any]:
+        return {"stages": [], "lessons": [
+            {"title": f"T{a}", "stage": 1, "goals": ["a", "b"], "parts": [{"file": "f1", "from": a, "to": b}]}
+            for a, b in spans
+        ], "skip": [{"file": "f1", "from": skip[0], "to": skip[1], "why": "condensed"}] if skip else []}  # fmt: skip
+
+    five = [(a, a + 19) for a in range(1, 101, 20)]
+    assert lessons.check(answer(five), [m], 40)[1] == []
+    problems = lessons._check(answer(five), [m], 40, most=3)[1]
+    assert any("at most 3" in p for p in problems), "200 min in 3 lessons: condense"
+    kept = lessons._check(answer(five[:3], (61, 100)), [m], 40, most=3)[1]
+    assert kept == [], "a condensed cut may skip more than a fifth"
+    little = lessons._check(answer(five[:1], (21, 100)), [m], 40, most=3)[1]
+    assert any("keep at least" in p for p in little), "but not keep almost nothing"
+
+
+def test_without_the_coach_lessons_are_joined_down_to_the_cap(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    from linja import params
+
+    cid, mats, _ = _course_with(conn, tmp_path, "Parallel")
+    chapter_book(mats / "book.pdf", CHAPTERS, 300)
+    scan(conn, cid)
+    params.set_value(conn, "lessons.max", 6, "user")
+    how = lessons.plan(conn, cid, None, "English")
+    units = conn.execute("SELECT * FROM learning_unit WHERE course_id = ?", (cid,)).fetchall()
+    assert len(units) == 6 and any("joined into 6" in p for p in how["problems"])
+    covered = conn.execute("SELECT MIN(page_from), MAX(page_to) FROM unit_part").fetchone()
+    assert tuple(covered) == (1, 300), "the rules leave nothing out: they cannot tell what matters"

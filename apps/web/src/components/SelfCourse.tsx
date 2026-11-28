@@ -147,6 +147,9 @@ function LessonCutNote({ how }: { how: LessonCut }) {
       </summary>
       <div className="stack stack-tight">
         <p className="muted small">{t(how.by === "coach" ? "self.how.by.coach" : "self.how.by.cut")}</p>
+        {(how.condensed ?? 0) > 0 && (
+          <p className="muted small">{t("self.how.condensed", { most: how.most ?? 0, hours: Math.round((how.condensed ?? 0) / 6) / 10 })}</p>
+        )}
         {how.weights && (how.weights.core > 0 || how.weights.minor > 0) && (
           <p className="muted small">
             {t("self.how.weights", { core: how.weights.core, minor: how.weights.minor })}

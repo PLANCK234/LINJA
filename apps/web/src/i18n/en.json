@@ -1424,7 +1424,7 @@
   "rules.by.user": "set by you",
   "rules.key.lesson.minutes": "Minutes per lesson",
   "rules.key.lessons.ahead": "Lessons prepared ahead",
-  "rules.key.points.per_file": "Knowledge points per deck or lesson",
+  "rules.key.points.per_file": "Knowledge points per deck (0: as many as there are)",
   "rules.key.questions.per_file": "Questions per deck or lesson",
   "rules.key.questions.per_point": "Questions per knowledge point",
   "rules.key.review.days": "Review after (days)",
@@ -1536,5 +1536,7 @@
   "chat.mode.redoSend": "Send and redo",
   "chat.mode.carryOnSend": "Send and carry on",
   "chat.mode.cancel": "Cancel",
-  "chat.mode.queued": "Sent. The Solver starts now; Main reports here."
+  "chat.mode.queued": "Sent. The Solver starts now; Main reports here.",
+  "rules.key.lessons.max": "Most lessons in a course of your own",
+  "self.how.condensed": "The material is worth more than {most} lessons: about {hours} h that matter less for your goal were left out (listed under skipped; the material is still in its folder)."
 }

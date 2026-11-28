@@ -29,7 +29,10 @@ class Param:
 PARAMS: dict[str, Param] = {
     "lesson.minutes": Param(40, "int", 15, 120),  # how long one lesson is meant to take
     "lessons.ahead": Param(6, "int", 1, 60),  # lessons prepared ahead of the student (points, questions)
-    "points.per_file": Param(12, "int", 4, 40),  # knowledge points per slide deck (per lesson of a book)
+    "lessons.max": Param(20, "int", 3, 60),  # most lessons a course of one's own is cut into (owner, 2026-11-28)
+    # Knowledge points per deck (per lesson of a book): 0, as many as the material teaches (owner,
+    # 2026-11-28: "有多少知识点就提取多少"); a number only if Main or the student sets one.
+    "points.per_file": Param(0, "int", 0, 60),
     "questions.per_file": Param(30, "int", 5, 100),  # active questions per deck (per lesson)
     "questions.per_point": Param(4, "int", 1, 12),  # active questions per knowledge point
     "review.days": Param([1, 2, 4, 7, 15], "intlist", 1, 120),  # spaced review intervals

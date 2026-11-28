@@ -1424,7 +1424,7 @@
   "rules.by.user": "你改的",
   "rules.key.lesson.minutes": "每节课的分钟数",
   "rules.key.lessons.ahead": "提前准备几节课",
-  "rules.key.points.per_file": "每份课件或每节课的知识点上限",
+  "rules.key.points.per_file": "每份课件的知识点数（0 表示有多少提多少）",
   "rules.key.questions.per_file": "每份课件或每节课的题目上限",
   "rules.key.questions.per_point": "每个知识点的题目上限",
   "rules.key.review.days": "复习间隔（天）",
@@ -1536,5 +1536,7 @@
   "chat.mode.redoSend": "发送并从头重做",
   "chat.mode.carryOnSend": "发送并接着做",
   "chat.mode.cancel": "取消",
-  "chat.mode.queued": "已发送，Solver 现在开始，Main 会在这里汇报。"
+  "chat.mode.queued": "已发送，Solver 现在开始，Main 会在这里汇报。",
+  "rules.key.lessons.max": "自学课程最多拆几节",
+  "self.how.condensed": "资料超过 {most} 节课的量：对你的目标不那么重要的约 {hours} 小时内容没拆进课（列在跳过的页里，资料本身还在文件夹中）。"
 }

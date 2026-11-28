@@ -310,6 +310,9 @@ export type LessonCut = {
   minutes?: number;
   stages?: number;
   weights?: { core: number; normal: number; minor: number };
+  // A course of one's own: at most `most` lessons; minutes of material left out to keep within it.
+  most?: number | null;
+  condensed?: number;
   files?: { id?: number; title: string; source: "bookmarks" | "contents" | "headings" | "none"; kind: string; entries: number; pages: number; whole?: boolean }[];
   skipped?: { title: string; from: number; to: number; why: string }[];
   // whole: cut by its structure already; its pages are read in the order the lessons need them.

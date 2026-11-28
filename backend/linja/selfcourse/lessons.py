@@ -413,8 +413,8 @@ STAGE_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["title", "parts"],
-                "properties": {"title": {"type": "string"}, "parts": _PARTS},
+                "required": ["title", "lessons", "parts"],
+                "properties": {"title": {"type": "string"}, "lessons": {"type": "integer"}, "parts": _PARTS},
             },
         },
         "skip": _SKIP,
@@ -491,7 +491,10 @@ def _parts(
 
 
 def _coverage(
-    mats: list[Material], used: dict[tuple[str, int], list[tuple[int, int, int]]], problems: list[str]
+    mats: list[Material],
+    used: dict[tuple[str, int], list[tuple[int, int, int]]],
+    problems: list[str],
+    condense: bool = False,
 ) -> None:
     """Every page of every part in exactly one lesson or skipped; neighbours may share one page."""
     for m in mats:
@@ -524,7 +527,7 @@ def _coverage(
             problems.append(f"{m.key} ({m.title}): pages {_ranges(sorted(twice))} are in more than one lesson")
         skipped = {n for n in range(m.lo, m.hi + 1) if owner.get(n) == {-1}}
         size = m.hi - m.lo + 1
-        if size >= 10 and len(skipped) > MOST_SKIPPED * size:
+        if size >= 10 and len(skipped) > MOST_SKIPPED * size and not condense:
             problems.append(
                 f"{m.key} ({m.title}): {len(skipped)} of its {size} pages are skipped; skip only front matter, "
                 "contents, index, bibliography or a duplicate, and put the rest into lessons"
@@ -559,8 +562,12 @@ def check(answer: dict[str, Any], mats: list[Material], target: int) -> tuple[li
 
 
 def _check(
-    answer: dict[str, Any], mats: list[Material], target: int
+    answer: dict[str, Any], mats: list[Material], target: int, most: int | None = None
 ) -> tuple[list[Lesson], list[str], list[str], list[Skipped]]:
+    """``most``: at most this many lessons (a course of one's own, REQUIREMENTS §4.15 最多 20 节); when
+    the material is worth more, the Coach keeps what matters most and skips the rest."""
+    whole = sum(m.total for m in mats)
+    condense = most is not None and whole > most * target
     by_key = _windows(mats)
     problems: list[str] = []
     made: list[tuple[Lesson, list[tuple[Material, int | None, int | None]]]] = []
@@ -589,7 +596,22 @@ def _check(
         if len(goals) < GOALS[0]:
             problems.append(f"{where}: give {GOALS[0]} to {GOALS[1]} goals")
     skipped = _skips(answer.get("skip") or [], by_key, used)
-    _coverage(mats, used, problems)
+    _coverage(mats, used, problems, condense)
+    if most is not None and len(made) > most:
+        problems.append(
+            f"{len(made)} lessons: at most {most}. Keep what matters most for the goal and skip the rest "
+            "(say why in skip)"
+            if condense
+            else f"{len(made)} lessons: at most {most}; join neighbours"
+        )
+    if condense and most is not None:
+        kept = sum(lesson.minutes for lesson, _ in made)
+        least = SHORTEST * min(whole, most * target)
+        if kept < least:
+            problems.append(
+                f"the lessons keep only about {round(kept)} min of {round(whole)}: keep at least {round(least)} "
+                f"min, in up to {most} lessons"
+            )
     skip_ends = {(s.title, s.last) for s in skipped}
     lo, hi = SHORTEST * target, LONGEST * target
     for i, (lesson, parts) in enumerate(made):
@@ -646,11 +668,13 @@ def _title_problems(
 
 
 def _check_stages(
-    answer: dict[str, Any], mats: list[Material]
-) -> tuple[list[tuple[str, list[Material]]], list[str], list[Skipped]]:
+    answer: dict[str, Any], mats: list[Material], most: int | None = None, target: int = 40
+) -> tuple[list[tuple[str, list[Material]]], list[str], list[Skipped], list[int]]:
+    """The stages, the problems with them, what is skipped, and how many lessons each stage gets."""
     by_key = _windows(mats)
     problems: list[str] = []
     stages: list[tuple[str, list[Material]]] = []
+    counts: list[int] = []
     used: dict[tuple[str, int], list[tuple[int, int, int]]] = {}
     titles: set[str] = set()
     for i, raw in enumerate(answer.get("stages") or []):
@@ -669,12 +693,16 @@ def _check_stages(
             used.setdefault((m.key, m.lo), []).append((first or 0, last or 0, len(stages)))
         windows = [m if first is None else m.window(first, last or first) for m, first, last in parts]
         stages.append((title or f"Stage {i + 1}", windows))
+        counts.append(max(1, int(raw.get("lessons") or 1)))
+    if most is not None and sum(counts) > most:
+        problems.append(f"the stages have {sum(counts)} lessons in all: at most {most}")
+    condense = most is not None and sum(m.total for m in mats) > most * target
     skipped = _skips(answer.get("skip") or [], by_key, used)
     # Stages may not share pages at all; reuse the lesson rule with neighbours far apart.
     for key, spans in used.items():
         used[key] = [(a, b, 2 * idx if idx >= 0 else idx) for a, b, idx in spans]
-    _coverage(mats, used, problems)
-    return stages, problems, skipped
+    _coverage(mats, used, problems, condense)
+    return stages, problems, skipped, counts
 
 
 def _ranges(pages: list[int]) -> str:
@@ -768,6 +796,21 @@ def by_rules(mats: list[Material], target: int) -> list[Lesson]:
     return out
 
 
+def _join_to(lessons: list[Lesson], most: int) -> list[Lesson]:
+    """Neighbouring lessons joined, the shortest pair first (the same stage preferred), until there
+    are at most ``most``: the rules cannot tell what to leave out, so nothing is."""
+    out = list(lessons)
+    while len(out) > most:
+        pairs = range(len(out) - 1)
+        same = [i for i in pairs if out[i].stage == out[i + 1].stage]
+        i = min(same or pairs, key=lambda k: out[k].minutes + out[k + 1].minutes)
+        a, b = out[i], out[i + 1]
+        weight = a.weight if a.weight == b.weight else "normal"
+        goals = (a.goals + b.goals)[: GOALS[1]]
+        out[i : i + 2] = [Lesson(a.title, a.stage, goals, a.parts + b.parts, a.minutes + b.minutes, a.by, weight)]
+    return out
+
+
 def rule_stages(mats: list[Material], target: int) -> list[tuple[str, list[Material]]]:
     """Stages without the Coach: a book's chapters, other files one by one; small ones joined."""
     stages: list[tuple[str, list[Material]]] = []
@@ -849,6 +892,7 @@ def _ask_lessons(
     language: str,
     stage: str = "",
     before: list[str] | None = None,
+    most: int | None = None,
 ) -> tuple[list[Lesson], list[str], list[str], list[Skipped]]:
     sections = [("Course", f"{name}\nGoal: {goal}")]
     if stage:
@@ -858,12 +902,14 @@ def _ask_lessons(
     else:
         sections.append(("Stages already planned", "\n".join(f"- {x}" for x in planned_stages) or "(none)"))
     sections.append(("Material in study order", "\n\n".join(describe(m, heads=True) for m in mats)))
+    if most is not None:
+        sections.append(("Limit", _limit(mats, target, most)))
     _, block = data_block(sections)
     talk = f"{prompts.coach('lessons', language=language, minutes=str(target))}\n\n{block}\n"
     kept: dict[str, Any] = {}
 
     def checker(answer: dict[str, Any]) -> tuple[Any, list[str]]:
-        lessons, problems, stages, skipped = _check(answer, mats, target)
+        lessons, problems, stages, skipped = _check(answer, mats, target, most)
         kept.update(stages=stages, skipped=skipped)
         return lessons, problems
 
@@ -871,27 +917,50 @@ def _ask_lessons(
     return lessons or [], problems, kept.get("stages", []), kept.get("skipped", [])
 
 
+def _limit(mats: list[Material], target: int, most: int) -> str:
+    whole = round(sum(m.total for m in mats))
+    if whole <= most * target:
+        return f"At most {most} lessons."
+    return (
+        f"At most {most} lessons, and the material is worth about {whole} min, more than {most} lessons of "
+        f"{target} min. Condense: keep what matters most for the goal, in up to {most} lessons, and list the "
+        'rest in skip with the reason ("condensed: ...").'
+    )
+
+
 def _ask_stages(
-    coach: ChatBackend, name: str, goal: str, planned: list[str], mats: list[Material], target: int, language: str
-) -> tuple[list[tuple[str, list[Material]]], list[str], list[Skipped]]:
+    coach: ChatBackend,
+    name: str,
+    goal: str,
+    planned: list[str],
+    mats: list[Material],
+    target: int,
+    language: str,
+    most: int | None = None,
+) -> tuple[list[tuple[str, list[Material]]], list[str], list[Skipped], dict[str, int]]:
+    """Stages, problems, what is skipped, and lessons per stage (by title) when there is a cap."""
     sections = [
         ("Course", f"{name}\nGoal: {goal}"),
         ("Stages already planned", "\n".join(f"- {x}" for x in planned) or "(none)"),
         ("Material in study order", "\n\n".join(describe(m, max_level=_stage_level(m)) for m in mats)),
     ]
+    if most is not None:
+        sections.append(("Limit", _limit(mats, target, most)))
     _, block = data_block(sections)
     talk = f"{prompts.coach('stages', language=language, minutes=str(target))}\n\n{block}\n"
     kept: dict[str, Any] = {}
 
     def checker(answer: dict[str, Any]) -> tuple[Any, list[str]]:
-        stages, problems, skipped = _check_stages(answer, mats)
-        kept["skipped"] = skipped
+        stages, problems, skipped, counts = _check_stages(answer, mats, most, target)
+        kept.update(skipped=skipped, counts=counts)
         return stages, problems
 
     stages, problems = _ask(coach, talk, STAGE_SCHEMA, checker)
     if problems:
-        return [], problems, []
-    return stages or [], [], kept.get("skipped", [])
+        return [], problems, [], {}
+    stages = stages or []
+    shares = {title: n for (title, _), n in zip(stages, kept.get("counts", []), strict=False)}
+    return stages, [], kept.get("skipped", []), shares
 
 
 def _stage_level(m: Material) -> int:
@@ -925,23 +994,35 @@ def plan(
     goal = course["goal"] or course_plan.get("goal", "")
     planned_stages = [str(x.get("title", "")) for x in course_plan.get("stages", [])]
     total = sum(m.total for m in mats)
+    # A course of one's own is at most lessons.max lessons (REQUIREMENTS §4.15); Canvas follows lectures.
+    most = int(params.get(conn, "lessons.max")) if course["source"] == "self" else None
+    condensing = most is not None and total > most * target
     lessons: list[Lesson] = []
     stage_titles: list[str] = []
     problems: list[str] = []
     skipped: list[Skipped] = []
     if total > STAGED * target:
         stages: list[tuple[str, list[Material]]] = []
+        shares: dict[str, int] = {}
         if coach is not None:
-            stages, problems, skipped = _ask_stages(coach, course["name"], goal, planned_stages, mats, target, language)
-            stages = _join_small(stages, target)
+            stages, problems, skipped, shares = _ask_stages(
+                coach, course["name"], goal, planned_stages, mats, target, language, most
+            )
+            if not condensing:  # when condensing, the Coach's share of lessons per stage stands
+                stages = _join_small(stages, target)
         if not stages:
             stages = rule_stages(mats, target)
         for number, (title, parts) in enumerate(stages, start=1):
             got: list[Lesson] = []
             if coach is not None:
                 before = [x.title for x in lessons[-5:]]
+                # Condensing: each stage keeps the lessons the Coach gave it (by its minutes if none);
+                # otherwise only the course's total is held to the cap (_join_to below).
+                share = None
+                if condensing and most is not None:
+                    share = shares.get(title) or max(1, round(most * sum(m.total for m in parts) / total))
                 got, trouble, _, gone = _ask_lessons(
-                    coach, course["name"], goal, [], parts, target, language, title, before
+                    coach, course["name"], goal, [], parts, target, language, title, before, share
                 )
                 if trouble:
                     problems += [f"{title}: {p}" for p in trouble]
@@ -957,12 +1038,15 @@ def plan(
     else:
         if coach is not None:
             lessons, problems, stage_titles, skipped = _ask_lessons(
-                coach, course["name"], goal, planned_stages, mats, target, language
+                coach, course["name"], goal, planned_stages, mats, target, language, most=most
             )
             if problems:
                 lessons, stage_titles, skipped = [], [], []
         if not lessons:
             lessons, stage_titles = by_rules(mats, target), []
+    if most is not None and len(lessons) > most:
+        problems.append(f"{len(lessons)} lessons were joined into {most}: the rules cannot tell what matters most")
+        lessons = _join_to(lessons, most)
     by = "coach" if any(x.by != "cut" for x in lessons) else "cut"
     for x in lessons:
         if x.by == "cut":
@@ -986,6 +1070,8 @@ def plan(
         "minutes": round(sum(x.minutes for x in lessons)),
         "stages": len(stage_titles),
         "weights": {w: sum(1 for x in lessons if x.weight == w) for w in WEIGHTS},
+        "most": most,
+        "condensed": max(0, round(total - sum(x.minutes for x in lessons))) if most and total > most * target else 0,
         "files": [
             {
                 "id": m.file_id,

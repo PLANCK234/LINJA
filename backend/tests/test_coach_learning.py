@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from linja import prompts, services
+from linja import params, prompts, services
 from linja.backends import ChatResult, Usage
 from linja.core import db
 from linja.learning import batches, external, practice, runner, weekly
@@ -621,7 +621,14 @@ def test_each_lecture_has_bounded_points_and_questions(conn: sqlite3.Connection,
     chat = FakeCoach(points=many)
     batches.run_batch(conn, batches.request(conn, course_id, "materials_changed", changed), chat)
     per_file = [r[0] for r in conn.execute("SELECT COUNT(*) FROM knowledge_point GROUP BY source_file_id")]
-    assert per_file and max(per_file) <= batches.MAX_POINTS_PER_FILE
+    assert per_file and max(per_file) == len(many), "no fixed number: every point the material teaches"
+    params.set_value(conn, "points.per_file", 4, "user")  # a number only when someone sets one
+    conn.execute("DELETE FROM question")
+    conn.execute("DELETE FROM knowledge_point")
+    conn.execute("UPDATE course_file SET learned_hash = NULL")
+    batches.run_batch(conn, batches.request(conn, course_id, "materials_changed", changed), chat)
+    per_file = [r[0] for r in conn.execute("SELECT COUNT(*) FROM knowledge_point GROUP BY source_file_id")]
+    assert per_file and max(per_file) <= 4
     kept = {r[0] for r in conn.execute("SELECT title FROM knowledge_point")}
     assert {"Point 0", "Point 1", "Point 2"} <= kept  # the most important survive the cap
     for _ in range(3):  # automatic batches never pile up past the caps

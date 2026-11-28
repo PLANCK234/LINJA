@@ -17,6 +17,11 @@ How to cut:
   new topic, example or heading begins.
 - A long book is many lessons. Count: the minutes of the material divided by {minutes} is about the number of
   lessons. Never put a whole chapter into one lesson when it takes longer than that.
+- A "Limit" in the data block caps the number of lessons. When it says to condense, the material is worth
+  more than that many lessons: keep what matters most for the goal (its core sections, worked examples,
+  exercises the goal needs), cut those into lessons of the usual length, and list the rest in "skip" with the
+  reason ("condensed: background the goal does not use"). Do not stretch lessons past 1.4 times {minutes} to
+  fit everything in, and do not keep so little that the limit is far from used.
 - Every page is either in exactly one lesson or listed in "skip" with the reason. Skip only what is not for
   study: cover, copyright, preface, contents, index, bibliography, a duplicate version of another file (at
   most a fifth of a file). Two lessons in a row may share one page where a section ends mid-page.

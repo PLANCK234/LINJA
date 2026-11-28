@@ -41,7 +41,6 @@ SKIP_KINDS = {"announcement"}  # administrative; rules already reach Main via th
 # REQUIREMENTS §4.10 每一讲都出题 (owner, 2026-11-21): the Coach learns from slides (and assignment
 # notes and supplements); the syllabus and other resources reach Main's plan, not questions.
 LEARN_CATEGORIES = {"slides"}
-MAX_POINTS_PER_FILE = 12
 MAX_QUESTIONS_PER_FILE = 30  # owner, 2026-11-22: at most 30 per PPT/PDF unless the student asks
 # When the student asks for more (the course chat, "再出一批"), one batch may add this many
 # per file and per point on top of what is there; those questions never retire.
@@ -49,10 +48,22 @@ ASKED_PER_FILE = 20
 ASKED_PER_POINT = 3
 _NOT_ASKED = "NOT EXISTS (SELECT 1 FROM learning_batch b WHERE b.id = q.batch_id AND b.reason = 'user')"
 MAX_QUESTIONS_PER_POINT = 4  # active questions, earlier batches included
-POINTS_LIMIT_NOTE = (
-    f"At most {MAX_POINTS_PER_FILE} knowledge points per file: the most important ones. "
-    "Every lecture gets its own points; do not spend them on course administration (grading, schedule, outcomes)."
-)
+
+
+def points_note(cap: int) -> str:
+    """What the Coach is told about how many points (owner, 2026-11-28: "有多少知识点就提取多少"; no fixed
+    number unless Main or the student set one with points.per_file)."""
+    how_many = (
+        f"At most {cap} knowledge points per file: the most important ones. "
+        if cap
+        else "Take every knowledge point the material really teaches, as many as there are: no padding, no "
+        "repeats, nothing it only mentions in passing; judge each one's importance honestly. "
+    )
+    return how_many + (
+        "Every lecture gets its own points; do not spend them on course administration (grading, schedule, outcomes)."
+    )
+
+
 SCALE_RANGE = (0.5, 1.5)
 MAX_SUPPLEMENTS = 3
 
@@ -571,7 +582,7 @@ def run_batch(
                 r["title"] for r in conn.execute("SELECT title FROM knowledge_point WHERE course_id = ?", (course_id,))
             ]
             focus = "\n".join(x for x in [user_focus, *dict.fromkeys(p.focus for p in chunk if p.focus)] if x)
-            focus = "\n".join(x for x in [focus, POINTS_LIMIT_NOTE] if x)
+            focus = "\n".join(x for x in [focus, points_note(points_cap)] if x)
             points, usage = coach.extract_points(
                 chat, [(p.title, p.text) for p in chunk], titles, language, focus, guide_points
             )
@@ -595,7 +606,7 @@ def run_batch(
                     fid = next(iter(only_fid))
                 lesson = next((p.unit for p in chunk if p.unit is not None), None)
                 if lesson is not None and pt["title"].strip()[:200] not in known:
-                    if per_unit.get(lesson, 0) >= points_cap:
+                    if points_cap and per_unit.get(lesson, 0) >= points_cap:
                         continue
                     per_unit[lesson] = per_unit.get(lesson, 0) + 1
                 elif fid is not None and pt["title"].strip()[:200] not in known:
@@ -603,7 +614,7 @@ def run_batch(
                         per_file[fid] = conn.execute(
                             "SELECT COUNT(*) FROM knowledge_point WHERE source_file_id = ?", (fid,)
                         ).fetchone()[0]
-                    if per_file[fid] >= points_cap * lessons_in(conn, fid):
+                    if points_cap and per_file[fid] >= points_cap * lessons_in(conn, fid):
                         continue  # one lecture must not take the whole batch
                     per_file[fid] += 1
                 source = pt["source"] if origin == "course" else f"{chunk[0].title} · {pt['source']}"
@@ -934,12 +945,16 @@ def retire_extra_questions(conn: sqlite3.Connection, course_id: int) -> int:
         + "))",
         (course_id, course_id, *sorted(LEARN_CATEGORIES)),
     ).rowcount
-    # Points past the per-file cap (by importance): their questions retire, the points stay.
-    for fid, n in conn.execute(
-        "SELECT source_file_id, COUNT(*) FROM knowledge_point WHERE course_id = ? AND source_file_id IS NOT NULL "
-        "GROUP BY source_file_id",
-        (course_id,),
-    ).fetchall():
+    # Points past the per-file cap, when one is set (by importance): their questions retire, the points stay.
+    for fid, n in (
+        []
+        if not points_cap
+        else conn.execute(
+            "SELECT source_file_id, COUNT(*) FROM knowledge_point WHERE course_id = ? AND source_file_id IS NOT NULL "
+            "GROUP BY source_file_id",
+            (course_id,),
+        ).fetchall()
+    ):
         cap = points_cap * lessons_in(conn, fid)
         if n <= cap:
             continue
