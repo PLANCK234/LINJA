@@ -566,6 +566,8 @@
   "courses.menu.folder": "在文件夹中打开",
   "courses.menu.download": "下载全部资料",
   "courses.menu.learn": "整理知识并出题",
+  "courses.menu.coach": "让 Coach 整理这门课",
+  "courses.note.coach": "已让 Coach 整理 {code}：先重新拆课，再准备每节的知识点和题。扫描书还没识别完的页，识别完会再拆。",
   "courses.menu.stop": "停止整理",
   "courses.note.stopped": "{code} 不再整理；Coach 会在手头这一段做完后停下。",
   "courses.menu.hide": "隐藏这门课",

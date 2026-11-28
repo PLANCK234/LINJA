@@ -43,8 +43,14 @@ Translator (translates ahead of time) and the Solver (helps with Canvas assignme
 ## A course of one's own
 
 - Open it: "Courses | 课程" → click the course (a course window opens). Right-click a course for "Open the
-  workspace | 打开课程窗口", "Build knowledge and questions | 整理知识并出题" (organise only this course),
-  "Download all material | 下载全部资料", "Hide this course | 隐藏这门课".
+  workspace | 打开课程窗口", "Build knowledge and questions | 整理知识并出题" (organise only this course;
+  for a course of one's own it reads "Let the Coach organise this course | 让 Coach 整理这门课": the Coach
+  cuts the lessons again, even while a scanned book is still being read, then prepares them),
+  "Download all material | 下载全部资料", "Hide this course | 隐藏这门课". Under "Your material | 你的资料",
+  "How the lessons were cut | 这次是怎么拆的" shows where the structure came from, what was skipped and why.
+- Assignment files the teacher put elsewhere (a zip in a "Courseworks" folder of Files, a module, a page):
+  before working on an assignment Main looks through the whole course for them, copies them into the
+  assignment's folder and says in the assignment's chat what it found and where.
 - Material: in the course, "Your material | 你的资料" → "Open the material folder | 打开资料文件夹", put files
   in (PDF, PPTX, DOCX, Markdown, code, photos). LINJA looks every few minutes; "Sort it now | 现在整理" looks
   at once. Scanned pages show the AI's reading progress next to the file; if it stopped, the reason and

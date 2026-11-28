@@ -91,7 +91,7 @@ def _refresh(ctx: services.Context, conn: sqlite3.Connection, course_id: int, re
                 coach = ctx.backend(cfg, "coach")
             except Exception as err:  # noqa: BLE001 - no model: the rules cut the lessons, said in the event
                 log.info("no Coach for the lessons: %s", err)
-        lessons.plan(conn, course_id, coach, _language())
+        lessons.plan(conn, course_id, coach, _language(), asked=True)  # the student asked
     count = conn.execute("SELECT COUNT(*) FROM learning_unit WHERE course_id = ?", (course_id,)).fetchone()[0]
     view.rebuild(conn, course_id)
     if report.touched and plan.wanted(conn, course_id):

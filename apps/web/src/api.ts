@@ -935,6 +935,8 @@ const EVENT_TYPES = [
   "assignment_added_locally",
   "assignment_changed",
   "assignment_discovered",
+  "assignment_file_failed",
+  "assignment_files_found",
   "candidate_set",
   "canvas_logged_in",
   "chat_continue",

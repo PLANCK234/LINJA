@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
+from linja import assignment_files
 from linja.backends import BackendError, ChatBackend, SolverBackend, Usage
 from linja.core import todos
 from linja.core.db import record_event, utcnow
@@ -786,6 +787,13 @@ class Orchestrator:
                 )
             ],
         )
+        # The assignment's files wherever the course keeps them, before Main judges whether work
+        # can start (REQUIREMENTS §4.9.1 找齐作业文件).
+        found = assignment_files.find(
+            self.conn, a, adir, assignment_text, self.chat, self.fetch_library, language_name(default_language())
+        )
+        if found:
+            self._progress(aid, run_id, "files_found", files=found)
         analysis = main_role.analyze(self.chat, self._analysis_sections(a, adir, assignment_text), self._student(aid))
         self.usage.add(analysis.usage)
         # Named-but-unlinked course files are fetched before deciding whether work can

@@ -192,6 +192,7 @@
   "main.retry.again": "重新开始这次运行",
   "main.none": "无",
   "main.progress.analyzed": "**Main 分析完成**：{summary}\n类别：{category}；交付物：{deliverables}\n挑选了 {materials} 份课程资料给 Solver；找到 {policy} 条 AI 使用条款。",
+  "main.progress.filesFound": "**Main 在课程的其他地方找到了这份作业的文件**，已复制到作业文件夹：\n{items}",
   "main.progress.humanOnly": "只能由你完成的部分：{items}",
   "main.progress.cannotStart": "暂时无法开始：{reason}",
   "main.progress.solved": "**Solver 第 {round} 轮结束**：{status}。{summary}",

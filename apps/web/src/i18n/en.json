@@ -566,6 +566,8 @@
   "courses.menu.folder": "Open in folder",
   "courses.menu.download": "Download all material",
   "courses.menu.learn": "Build knowledge and questions",
+  "courses.menu.coach": "Let the Coach organise this course",
+  "courses.note.coach": "The Coach is organising {code}: it cuts the lessons again, then prepares the points and questions of each. Pages of a scan still being read are cut once they are read.",
   "courses.menu.stop": "Stop organising",
   "courses.note.stopped": "{code} is no longer organised; the Coach stops after the piece it is on.",
   "courses.menu.hide": "Hide this course",

@@ -192,6 +192,7 @@
   "main.retry.again": "started the run again",
   "main.none": "none",
   "main.progress.analyzed": "**Main finished the analysis**: {summary}\nCategory: {category}; deliverables: {deliverables}\n{materials} course files picked for the Solver; {policy} AI-use rules found.",
+  "main.progress.filesFound": "**Main found this assignment's files elsewhere in the course** and put copies in its folder:\n{items}",
   "main.progress.humanOnly": "Only you can do: {items}",
   "main.progress.cannotStart": "Cannot start yet: {reason}",
   "main.progress.solved": "**Solver finished round {round}**: {status}. {summary}",

@@ -860,10 +860,12 @@ def plan(
     course_id: int,
     coach: ChatBackend | None,
     language: str,
+    asked: bool = False,
 ) -> dict[str, Any]:
     """Cut the course into lessons and store them. Returns how it went (also the event
-    ``lessons_planned``, which the course page shows)."""
-    if coach is not None and _still_reading(conn, course_id):
+    ``lessons_planned``, which the course page shows). ``asked``: the student asked for the
+    Coach's cut, so it is made even while a book is still being read."""
+    if coach is not None and not asked and _still_reading(conn, course_id):
         # The cut is made again every few dozen pages read: by rules until the book is read, then
         # once by the Coach, so a long scan does not cost the Coach's whole cut each time.
         coach = None

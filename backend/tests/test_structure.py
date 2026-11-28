@@ -223,6 +223,9 @@ def test_a_book_still_being_read_is_cut_as_far_as_it_is_read(conn: sqlite3.Conne
     coach = Coach()  # would fail if asked: the Coach cuts once the book is read
     how = lessons.plan(conn, cid, coach, "English")
     assert coach.prompts == [] and how["by"] == "cut"
+    asked = Coach(survey=lambda _: {"files": []}, lessons_for=lambda _: {})
+    lessons.plan(conn, cid, asked, "English", asked=True)
+    assert asked.prompts, "the student asked: the Coach cuts what is read so far"
     assert how["waiting"] == [{"title": "scan.pdf", "pages": 10}]
     last = conn.execute("SELECT MAX(page_to) FROM unit_part WHERE course_file_id = ?", (fid,)).fetchone()[0]
     assert last == 30, "pages not read yet are not cut"

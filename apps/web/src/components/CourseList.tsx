@@ -283,7 +283,10 @@ export function CourseMenu({
     },
     course.learning === "pending" || course.learning === "running"
       ? { key: "stop", label: t("courses.menu.stop"), act: () => run(api.stopLearning(course.id), t("courses.note.stopped", { code })) }
-      : { key: "learn", label: t("courses.menu.learn"), act: () => run(api.learn(course.id), t("courses.note.learn", { code })) },
+      : course.source === "self"
+        ? // A course of one's own: the Coach cuts the lessons again, then prepares them (REQUIREMENTS §4.15).
+          { key: "learn", label: t("courses.menu.coach"), act: () => run(api.selfReplan(course.id), t("courses.note.coach", { code })) }
+        : { key: "learn", label: t("courses.menu.learn"), act: () => run(api.learn(course.id), t("courses.note.learn", { code })) },
     course.hidden
       ? { key: "unhide", label: t("courses.menu.unhide"), act: () => run(api.setCourseHidden(course.id, false)) }
       : { key: "hide", label: t("courses.menu.hide"), act: () => run(api.setCourseHidden(course.id, true), t("courses.note.hidden", { code })) },

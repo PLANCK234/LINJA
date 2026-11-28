@@ -3419,6 +3419,16 @@ def main_narrates(conn: sqlite3.Connection, aid: int, run_id: int, what: str, d:
             text += "\n" + tr("main.progress.humanOnly", items=items(d["human_only"]))
         if not d["can_start"]:
             text += "\n" + tr("main.progress.cannotStart", reason=d["reason"])
+    elif what == "files_found":
+        text = tr(
+            "main.progress.filesFound",
+            items="\n".join(
+                f"- {f['name']}"
+                + (f" ({f['where']})" if f.get("where") else "")
+                + (f": {f['why']}" if f.get("why") else "")
+                for f in d["files"]
+            ),
+        )
     elif what == "solved":
         text = tr("main.progress.solved", round=d["round"], status=d["status"], summary=d["summary"] or "-")
         if d["left"]:

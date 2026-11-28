@@ -152,6 +152,8 @@ class FakeChat:
         self.fail = fail
         self.distill_text = distill_text
         self.prompts: list[str] = []
+        self.file_prompts: list[str] = []
+        self.files_reply: dict[str, Any] = {"files": [], "missing": []}
         # Main's decisions at each step (REQUIREMENTS §4.12.0); empty: take LINJA's default.
         self.decisions: list[dict[str, Any]] = []
         # Solver chat replies (REQUIREMENTS §4.12): what the fake Solver answers next.
@@ -165,6 +167,10 @@ class FakeChat:
     def complete(self, prompt: str, schema: dict[str, Any] | None = None) -> ChatResult:
         from linja.backends import BackendError
 
+        if schema is not None and {"files", "missing"} <= set(schema.get("properties", {})):
+            # Finding the assignment's files (assignment_files.py): kept apart from the other calls.
+            self.file_prompts.append(prompt)
+            return ChatResult(json.dumps(self.files_reply), self.files_reply, Usage(1, 0, 1, 0))
         self.prompts.append(prompt)
         if self.fail > 0:
             self.fail -= 1
