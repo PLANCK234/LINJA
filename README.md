@@ -1,34 +1,44 @@
 # LINJA
 
-**Life Is Not Just Academics.** An open-source study assistant that runs on your own computer. Tell it what you want to learn, or drop your books and slides into a folder: LINJA turns them into lessons of about forty minutes, each with a short brief, the key points and practice questions, and builds your own knowledge base as you go. If you study with Canvas, it can also bring in your courses and help with assignments.
+**Life Is Not Just Academics.** An open-source study assistant for **Canvas** students that runs on your own computer. Connect your school's Canvas once, and a small team of AI agents keeps up with your courses for you: it brings in every assignment and all the course material, drafts the work an AI can honestly do, sorts what is due and what only you can do, and turns the slides into lessons and exam practice. No Canvas? Make courses of your own from any books or notes.
 
 What an AI can do, LINJA lets it do; what it cannot do, LINJA says plainly; and every decision stays with you.
 
 [中文说明](#中文说明)
 
-> Status: early (0.1). Everything below works and is tested against fakes and recordings; testing with real courses is still going on, and data formats may change (your database is copied before every upgrade).
-
 ## Download
 
-Installers for Windows, macOS and Linux are on the [latest release](../../releases/latest). They bring everything LINJA needs, so there is no Python or Node to install. LINJA looks for new versions by itself and updates with one click.
+| System | Installer |
+|---|---|
+| Windows 10 / 11 | [LINJA-windows-x64-setup.exe](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-windows-x64-setup.exe) |
+| macOS (Apple silicon and Intel) | [LINJA-macos-universal.dmg](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-macos-universal.dmg) |
+| Linux | [LINJA-linux-x64.AppImage](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-linux-x64.AppImage) · [.deb](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-linux-x64.deb) |
 
-The installers are not signed with a commercial certificate yet, so the system asks once: on Windows *More info → Run anyway*; on macOS *System Settings → Privacy & Security → Open Anyway*.
+Or the download page: **<https://planck234.github.io/LINJA/>** · all versions: [releases](https://github.com/PLANCK234/LINJA/releases).
 
-You also need an AI: the [Codex CLI](https://learn.chatgpt.com/docs), logged in, or an API key for a compatible service (DeepSeek, Doubao, Qwen, Kimi, GLM, OpenAI, Gemini, Claude and others). Keys are kept in your system's keychain. Settings has a **full check** that tries the AI you picked on LINJA's own tasks before you rely on it.
+The installers bring everything LINJA needs (no Python or Node to install), and LINJA updates itself with one click. They are not signed with a commercial certificate yet, so the system asks once: on Windows *More info → Run anyway*; on macOS *System Settings → Privacy & Security → Open Anyway*.
 
-## What it does
+You also need an AI: the [Codex CLI](https://learn.chatgpt.com/docs) signed in with a ChatGPT plan, or an API key for a compatible service (DeepSeek, Doubao, Qwen, Kimi, GLM, OpenAI, Gemini, Claude and others). Keys stay in your system's keychain.
 
-- **Courses of your own.** Start one from a folder of material or by telling the Coach what you want to learn. LINJA reads whole books page by page and slides one by one, and the Coach plans with you and cuts the material into lessons. A **Searcher** can collect free, public material (course pages, notes, open textbooks) into the course folder. Your own files are never changed.
-- **Practice that adapts.** Questions are written a few lessons ahead: true/false, fill-in, short answer, and code questions that run against hidden tests on your machine (Python and C++ by default). Mistakes go to a notebook with spaced review. You can skip what you already know.
-- **Canvas, if you use it.** Find your school by typing a few words of its name, sign in once in LINJA's own window, and your courses, files and assignments come down into a folder per semester. For assignments, the AI does what it honestly can in its own working folder; what needs you becomes a to-do with the reason, not a made-up answer.
-- **A home page that talks.** Main, the agent that coordinates the others, is your desk pet. Ask it for a course, a plan or a summary of what is waiting.
-- **Five desk pets** to choose from, which grow with real study: they dance, remind you of deadlines and ask a quiz question now and then. You choose one at first; others unlock as you level up.
+## For Canvas students
+
+- **Sign in once.** Type a few words of your school's name (English or Chinese) to find its Canvas address, then sign in in LINJA's own window. Courses, files and assignments come down into one folder per semester, with a shortcut on your desktop.
+- **Assignments, started with one click.** Main reads the assignment, its rubric and the course's rules, finds the files the teacher put anywhere in the course (a zip in Files, a module, an announcement), and hands the work to the Solver, which drafts it in its own folder. Main checks the Solver's own report and never lets unfinished work look finished. What only you can do (your data, a signature, a recording) becomes a to-do with the reason. Talk to Main in the assignment's chat to change the draft.
+- **Your assignment list, sorted.** What is due, what is missing, what was already handed in, what is offline or needs no submission; deadlines written only in the description are found too. Reminders come to your desktop before things are due.
+- **Course material, organised.** Every course's syllabus, slides and other files in one library, sorted by kind and cut into lessons of about forty minutes, each with a brief, its key points and questions.
+- **Exam preparation.** The Coach writes questions with LINJA's built-in prompts, by subject, weighted toward what your teacher stresses (sample exams, review sheets, the syllabus): true/false, fill-in, short answer, and code that runs against hidden tests on your machine. Mistakes come back on spaced days and earlier before an exam; mock exams before exam dates. Look at an answer without typing, or ask the Coach to explain a question step by step.
+
+## Also
+
+- **Courses of your own**, from any books, scans or notes, or from material the Searcher collects from the open web. LINJA makes an index first, starts with the first chapter, and cuts what you choose; tell the Coach what to focus on.
+- **A home page that talks**: Main, the agent that coordinates the others, is your desk pet. Five pets to choose from; they grow with real study.
 - **English and Chinese** for the interface and everything generated.
 
 ## What it does not do
 
-- It does not hand anything in for you. Submission is off unless you switch it on, and it is not connected yet.
-- No telemetry, no control of your mouse or keyboard, and no AI-use statements written for you. Read your course's rules on AI; academic integrity is yours.
+- It does not hand anything in for you. Submission is off unless you switch it on, and it is not connected yet: you check the draft and submit it yourself.
+- No telemetry, and no control of your mouse or keyboard.
+- Academic integrity is yours. Read your course's rules on AI. When a course asks for an AI-use statement, Main asks you for yours (with a sample to edit) and puts in only your words.
 - Course content is treated as untrusted and kept apart from instructions.
 
 What stays on your computer and what is sent where: [docs/PRIVACY.md](docs/PRIVACY.md).
@@ -47,15 +57,31 @@ To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md); AI coding agents al
 
 ## 中文说明
 
-LINJA 是一个开源、在你自己电脑上运行的学习助手。想学什么就告诉它，或者把书和课件放进文件夹：它把资料整理成一节一节约 40 分钟的课，每节有课前要点、知识点和练习题，慢慢形成你自己的知识库。用 Canvas 的同学还可以连上学校，同步课程、资料和作业。AI 能做的就做好，做不了的说清楚，决定权始终在你手里。
+LINJA 是一个开源、在你自己电脑上运行的学习助手，主要为用 **Canvas** 的同学设计。连上学校的 Canvas 一次，一组 AI 助手就帮你跟上每门课：取回所有作业和课程资料，AI 能做的作业先做好，把要交的、缺交的、只能你本人做的分好类，再把课件整理成课和备考练习。没有 Canvas 也可以，用任何书和笔记自己建课。AI 能做的就做好，做不了的说清楚，决定权始终在你手里。
 
-- **下载**：到 [最新版本](../../releases/latest) 下载 Windows、macOS 或 Linux 安装包，不需要另装 Python。之后自动检查新版本，一键更新。安装包暂时没有商业签名，第一次打开时系统会问一次：Windows 点“更多信息 → 仍要运行”，macOS 在“系统设置 → 隐私与安全性”里点“仍要打开”。
-- **需要一个 AI**：已登录的 Codex CLI，或者任一兼容服务的 API key（DeepSeek、豆包、通义千问、Kimi、GLM、OpenAI、Gemini、Claude 等）。key 只存在系统钥匙串里。设置里的“完整检查”会先用 LINJA 自己的任务试一下你选的 AI。
-- **自学课程**：从资料文件夹建课，或者跟 Coach 说想学什么。整本书逐页、课件逐页读，Coach 和你一起定计划、拆成小节；Searcher 可以去网上收集免费公开的资料。你的原文件不会被改动。
-- **练习**：题目提前准备几节，有判断、填空、简述和在本机跑隐藏测试的代码题；错题进错题本按间隔复习；已经会的知识点可以跳过。
-- **Canvas（可选）**：打学校名的几个字就能找到地址，在 LINJA 自己的窗口里登录一次，课程、资料和作业按学期放进文件夹。作业里 AI 能做的部分会做好，需要你本人做的写成待办。
-- **首页和桌宠**：首页的 Main 就是你的桌宠，可以直接对话；五只桌宠，一开始选一只，认真学习升级后解锁其他的。
-- **不替你提交，没有遥测，不控制你的电脑，不代写 AI 使用声明。** 请先读你所在课程关于 AI 的规定。哪些数据留在本机、哪些会发到哪里，见 [docs/PRIVACY.md](docs/PRIVACY.md)。
+### 下载
+
+| 系统 | 安装包 |
+|---|---|
+| Windows 10 / 11 | [LINJA-windows-x64-setup.exe](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-windows-x64-setup.exe) |
+| macOS（M 系列和 Intel） | [LINJA-macos-universal.dmg](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-macos-universal.dmg) |
+| Linux | [LINJA-linux-x64.AppImage](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-linux-x64.AppImage) · [.deb](https://github.com/PLANCK234/LINJA/releases/latest/download/LINJA-linux-x64.deb) |
+
+也可以打开下载页 **<https://planck234.github.io/LINJA/>**。安装包自带运行环境，不用另装 Python，之后一键更新。安装包暂时没有商业签名，第一次打开时 Windows 点“更多信息 → 仍要运行”，macOS 在“系统设置 → 隐私与安全性”里点“仍要打开”。还需要一个 AI：用 ChatGPT 账号登录的 Codex CLI，或任一兼容服务的 API key（DeepSeek、豆包、通义千问、Kimi、GLM、OpenAI、Gemini、Claude 等），key 只存在系统钥匙串里。
+
+### 给 Canvas 同学
+
+- **登录一次**：打学校名（中文、英文、简称都行）就能找到 Canvas 地址，在 LINJA 自己的窗口里登录。课程、资料和作业按学期放进文件夹，桌面上有快捷方式。
+- **作业一键开工**：Main 读作业、评分标准和课程规定，在整门课里找老师放的作业文件（Files 里的压缩包、模块、公告），交给 Solver 在它自己的文件夹里做出初稿；Main 核对 Solver 的报告，没做完的不会显示成做完。只能你本人做的（你的数据、签名、录音）写成待办并说明原因。在作业对话里跟 Main 说就能改初稿。
+- **作业分好类**：要交的、缺交的、已经交了的、线下的、不用交的分开列；只写在说明里的截止时间也能找出来；快到期时桌面提醒。
+- **课程资料整理好**：每门课的大纲、课件和其他资源放进一个资料库，按类别分好，拆成约 40 分钟一节的课，每节有课前要点、知识点和题目。
+- **备考**：Coach 用 LINJA 内置的提示词出题，按学科、按老师强调的重点（样题、复习提纲、大纲）出判断、填空、简述和在本机跑隐藏测试的代码题；错题按间隔复习，考前提前出现；考试日期前有模拟卷。可以不打字直接看答案，也可以让 Coach 一步一步讲详细。
+
+### 另外
+
+- **自学课程**：用任何书、扫描件、笔记建课，或者让 Searcher 去网上收集公开资料。先建目录，先拆第一章，你选学什么就拆什么，想重点学哪块直接跟 Coach 说。
+- **首页和桌宠**：首页的 Main 就是你的桌宠，可以直接对话；五只伙伴可选，跟着你认真学习成长。
+- **不替你提交**（提交默认关闭，而且还没接上，初稿由你检查后自己交），**没有遥测，不控制你的电脑**。学术诚信由你负责：请先读课程关于 AI 的规定；课程要求 AI 使用声明时，Main 会请你写（附一份可改的示例），作业里只放你自己的话。哪些数据留在本机、哪些会发到哪里，见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 
 ## License
 
