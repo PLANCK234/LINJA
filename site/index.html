@@ -147,7 +147,7 @@
       </p>
     </main>
     <script>
-      // The same page for every system: it starts the right download by itself.
+      // The same page for every system: it offers the right download first; the visitor clicks.
       // owner.github.io/repo/ -> owner/repo; the release workflow may also write it in.
       const WRITTEN = "__LINJA_REPO__";
       const repo = WRITTEN.includes("/")
@@ -239,15 +239,13 @@
         lang = lang === "zh" ? "en" : "zh";
         draw();
       };
+      $("go").addEventListener("click", () => {
+        started = true; // the visitor's own click: say what happens next
+        draw();
+      });
       draw();
-      // ?nodownload: only look at the page.
-      if (os !== "phone" && !location.search.includes("nodownload")) {
-        setTimeout(() => {
-          started = true;
-          draw();
-          location.href = $("go").href;
-        }, 800);
-      }
+      // Nothing downloads by itself (owner, 2026-11-29): the page suggests the file for this system and
+      // waits for the visitor to choose.
     </script>
   </body>
 </html>
